@@ -1,0 +1,81 @@
+# Revizyon İlerleme Kaydı
+
+Durum değerleri: NOT_STARTED · IN_PROGRESS · REVISED · VALIDATED · BLOCKED · COMPLETED
+
+Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatör tarafından güncellenir.
+
+## Genel aşamalar
+
+| Aşama | Kapsam | Durum | Not |
+|---|---|---|---|
+| 0 · Proje denetimi | Depo, araçlar, başlangıç build | COMPLETED | Klon `tr-revizyon` dalı; Quarto 1.11.9; baseline `make check` ve `quarto render tr` geçti |
+| 1 · Editoryal temel | Ana sayfa, önsöz, künye, kararlar | IN_PROGRESS | |
+| 2 · Temeller | 01–05 | NOT_STARTED | |
+| 3 · Dil modelleri | 06–10 | NOT_STARTED | |
+| 4 · Temel NLP | 11–16 | NOT_STARTED | |
+| 5 · LLM uygulamaları | 17–22 | NOT_STARTED | |
+| 6 · Ajanlar | 23–30 | NOT_STARTED | |
+| 7 · Üretim | 31–38 | NOT_STARTED | |
+| 8 · Bitirme | 39 | NOT_STARTED | |
+| 9 · Ekler | A–F | NOT_STARTED | |
+| 10 · Global tutarlılık | Tüm kitap | NOT_STARTED | |
+| 11 · Final doğrulama | Build, bağlantı, tarayıcı | NOT_STARTED | |
+
+## Bölümler
+
+| No | Bölüm | Dosya | Satır (önce) | Durum | Değişiklik özeti | Görsel | Kod | Kaynak | Test | Bekleyen | Bağımlılık |
+|---|---|---|---:|---|---|---|---|---|---|---|---|
+| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | NOT_STARTED | | | | | | | |
+| 02 | Veri Olarak Metin: Token'lar, Normalleştirme, Zipf | `02-metin-veri.qmd` | 2655 | NOT_STARTED | | | | | | | |
+| 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | NOT_STARTED | | | | | | | |
+| 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | NOT_STARTED | | | | | | | |
+| 05 | Veri, Etiketleme ve Referans Etiketler | `05-veri-etiketleme.qmd` | 1746 | NOT_STARTED | | | | | | | |
+| 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | NOT_STARTED | | | | | | | |
+| 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | NOT_STARTED | | | | | | | |
+| 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | NOT_STARTED | | | | | | | |
+| 09 | Eğitim Sonrası: Uyarlama ve Hizalama | `09-egitim-sonrasi.qmd` | 2499 | NOT_STARTED | | | | | | | |
+| 10 | Akıl Yürüten Modeller ve Test Anında Hesaplama | `10-akil-yuruten-modeller.qmd` | 2898 | NOT_STARTED | | | | | | | |
+| 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | NOT_STARTED | | | | | | | |
+| 12 | Metin Sınıflandırma | `12-siniflandirma.qmd` | 3749 | NOT_STARTED | | | | | | | |
+| 13 | Dizi Etiketleme ve Bilgi Çıkarma | `13-dizi-etiketleme.qmd` | 2467 | NOT_STARTED | | | | | | | |
+| 14 | Özetleme | `14-ozetleme.qmd` | 1962 | NOT_STARTED | | | | | | | |
+| 15 | Makine Çevirisi | `15-makine-cevirisi.qmd` | 1564 | NOT_STARTED | | | | | | | |
+| 16 | Türkçe ve Morfolojik Olarak Zengin Diller | `16-turkce-nlp.qmd` | 1614 | NOT_STARTED | | | | | | | |
+| 17 | Prompting ve Bağlam İçi Öğrenme | `17-promptlama.qmd` | 1411 | NOT_STARTED | | | | | | | |
+| 18 | Kod Çözme ve Yapılandırılmış Çıktı | `18-cozumleme.qmd` | 1445 | NOT_STARTED | | | | | | | |
+| 19 | Erişim: Üretimden Önce Arama | `19-erisim.qmd` | 1478 | NOT_STARTED | | | | | | | |
+| 20 | Erişimle Zenginleştirilmiş Üretim (RAG) | `20-erisimle-uretim.qmd` | 1467 | NOT_STARTED | | | | | | | |
+| 21 | Çok Modlu Modeller | `21-cok-modlu.qmd` | 1205 | NOT_STARTED | | | | | | | |
+| 22 | LLM Sistemlerini Değerlendirmek | `22-llm-degerlendirme.qmd` | 1431 | NOT_STARTED | | | | | | | |
+| 23 | Ajan Anatomisi: Döngü, Durum ve Denetim | `23-ajan-anatomisi.qmd` | 1241 | NOT_STARTED | | | | | | | |
+| 24 | API Tasarımı Olarak Araç Tasarımı | `24-arac-tasarimi.qmd` | 1156 | NOT_STARTED | | | | | | | |
+| 25 | Bağlam Mühendisliği | `25-baglam-muhendisligi.qmd` | 1106 | NOT_STARTED | | | | | | | |
+| 26 | Bellek Mimarileri | `26-bellek.qmd` | 1039 | NOT_STARTED | | | | | | | |
+| 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | NOT_STARTED | | | | | | | |
+| 28 | Çok Ajanlı Örüntüler | `28-cok-ajanli.qmd` | 983 | NOT_STARTED | | | | | | | |
+| 29 | Ajan Tabanlı RAG | `29-ajan-rag.qmd` | 883 | NOT_STARTED | | | | | | | |
+| 30 | Ajanları Değerlendirmek | `30-ajan-degerlendirme.qmd` | 944 | NOT_STARTED | | | | | | | |
+| 31 | Servis ve Çıkarım Altyapısı | `31-servis.qmd` | 1318 | NOT_STARTED | | | | | | | |
+| 32 | Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim | `32-gecit.qmd` | 1215 | NOT_STARTED | | | | | | | |
+| 33 | Dağıtım Topolojileri ve Güvenilirlik | `33-dagitim-guvenilirlik.qmd` | 1074 | NOT_STARTED | | | | | | | |
+| 34 | Ajanlar için Gözlemlenebilirlik | `34-gozlemlenebilirlik.qmd` | 1066 | NOT_STARTED | | | | | | | |
+| 35 | Üretimde Değerlendirme | `35-uretim-degerlendirme.qmd` | 1246 | NOT_STARTED | | | | | | | |
+| 36 | Araç Kullanan Ajanlar için Güvenlik | `36-ajan-guvenligi.qmd` | 1090 | NOT_STARTED | | | | | | | |
+| 37 | Korkuluklar ve İnsan Gözetimi | `37-korkuluklar-gozetim.qmd` | 1147 | NOT_STARTED | | | | | | | |
+| 38 | Yönetişim, Uyum ve FinOps | `38-yonetisim-finops.qmd` | 1007 | NOT_STARTED | | | | | | | |
+| 39 | Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak | `39-vaka-calismasi.qmd` | 781 | NOT_STARTED | | | | | | | |
+| Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | NOT_STARTED | | | | | | | |
+| Ek B | Matematik Hatırlatıcısı | `b-matematik.qmd` | 237 | NOT_STARTED | | | | | | | |
+| Ek C | Sözlük · Glossary (TR ↔ EN) | `c-sozluk.qmd` | 391 | NOT_STARTED | | | | | | | |
+| Ek D | Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri | `d-bitirme-projesi.qmd` | 262 | NOT_STARTED | | | | | | | |
+| Ek E | Ders Planı ve Hafta Haritası | `e-ders-plani.qmd` | 185 | NOT_STARTED | | | | | | | |
+| Ek F | Türkçe NLP Veri Kümeleri ve Araçları | `f-turkce-kaynaklar.qmd` | 176 | NOT_STARTED | | | | | | | |
+
+## Giriş sayfaları
+
+| Sayfa | Dosya | Durum | Değişiklik özeti |
+|---|---|---|---|
+| Ana sayfa | `tr/index.qmd` | NOT_STARTED | |
+| Önsöz | `tr/preface.qmd` | NOT_STARTED | |
+| Künye | `tr/cite.qmd` | NOT_STARTED | |
+| Kitap ayarı | `tr/_quarto.yml` | NOT_STARTED | |
