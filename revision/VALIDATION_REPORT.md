@@ -22,6 +22,12 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 | `quarto render tr` (izole kopya) | Geçti, 57,6 sn, uyarı yok |
 | Türkçe defter deposu | `bbardakk/uygulamali-dogal-dil-isleme-notebooks` herkese açık; `tr/chapters/` altında yalnız 01, 02, 03, 04, 05, 08 defterleri var |
 
+## Süreç notları
+
+- **Bölüm 06:** Editör, Jurafsky & Martin SLP3 3. bölümün herkese açık PDF'ini bir kez onay almadan `curl` ile indirdi ve açmadan sildi; bir WebFetch denemesi de PDF'i araç çıktı klasörüne kaydetti. Bu dosyalardan içerik alınmadı. Sonraki editörlere dosya indirmemeleri hatırlatıldı.
+- **Bölüm 04:** Uzun bağımlılık cümlesi ("Paket mağazadan geçen hafta yola çıkmasına rağmen gecikti") UDPipe 2 çevrimiçi hizmetiyle çözümlendi (kurgusal cümle; kişisel veri yok).
+- **Kitap geneli (mobil):** Dar ekranda tablo ve uzun formül taşması `tr/_includes/tr-styles.html` ile çözüldü (tema dosyaları İngilizceyle aynı kalmak zorunda). Tarayıcıda 375 px'te Faz 11'de yeniden doğrulanacak.
+
 ## Bölüm doğrulamaları
 
 (Bölüm raporlarından toplanır.)
@@ -105,6 +111,30 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
   - "Temizlik gerçekte ne kazandırdı" kısmındaki iki not,
   - bütçe bölümünün emek paragrafı.
 
+### 06 · Dil Modelleri: Saymaktan Sinir Ağlarına
+
+- **make check:** tam hedef, başka bölümlerdeki sorunlar yüzünden `check-links` adımında duruyor (05: `calderon2025alternative`; 07: `jain2019attention`, `wiegreffe2019attention`; 08: `penedo2025fineweb2`). Kalan hedefler tek tek çalıştırıldı:
+  - `check-glossary-use`, `check-ojs`, `check-tables`, `check-themes`, `glossary-check`, `check-numbering`: geçti.
+  - `check-markdown` ve `check-suffixes`: başka dosyalardaki sorunlar yüzünden hata veriyor (05, 35, Ek A).
+  - `check-links`, `check-markdown`, `check-suffixes` çıktılarında **06 dosyasına ait satır yok.**
+- **Sandbox render** (`quarto render chapters/06-dil-modelleri.qmd`, ayrı kopyada; son sürümle yeniden yapıldı): çıkış kodu 0. 32 uyarının hepsi tek dosya render'ında beklenen "Unable to resolve crossref" uyarısı; başka uyarı yok. Sandbox silindi.
+- **SVG XML ayrıştırma:** kaynakta ve render edilmiş HTML'de 4/4 SVG `xml.etree` ile ayrıştı.
+- **Tarayıcı (yerel sunucu, sandbox çıktısı):**
+  - İki OJS aracı hatasız yüklendi; varsayılanlar ve uç durumlar (0, $10^{-6}$; 4 ve 239.055 olay; cümle ve bağlam değişimi) denendi.
+  - 375 px genişlikte araçların SVG'leri sığıyor.
+  - Koyu temada yeni ağaç şekli ve sayfa doğru renklerle görünüyor.
+- **Çapalar:** `#sec-dil-modelleri`, `#felaket`, `#düzleştirme-başka-bir-adla-düzenlileştirmedir` ve `#sayım-modelinin-asla-yapamayacağı-iki-şey` korundu. `#sec-dil-modelleri-sezgi` ve `#sec-dil-modelleri-mulakat` eklendi.
+- **Ek eşleri:** bütün `@sec-` ekleri basılan numarayla elle eşleştirildi (3'te, 4'teki, 5'in, 7'den, 7'nin, 8'deki, 10'a, 18'de, 22'de); `check-suffixes` 06 için sorun bildirmiyor.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Mobil:** 375 px'te üç formül hâlâ birkaç piksel taşıyor; bunlar özgün metindeki formüller (Markov yaklaşımı 372 px, karışım 367 px) ve üç mesaj çarpımı (352 px). Kitap genelinde MathJax ekran formülleri taşma kaydırması almıyor. Tema dosyaları bu bölümün yetkisinde değil; ortak bir `mjx-container { overflow-x: auto }` kuralı önerilir.
+- Karar tablosu tek dosya render'ında 396 px (çözülmemiş `?@sec-on-egitim'de` yüzünden). Tam kitap render'ında daralması beklenir, ama denenmedi.
+- Tam kitap render'ı (`quarto render tr`) bu turda yasak olduğu için yapılmadı.
+- PyTorch kodu ve bütün derlem ölçümleri yeniden çalıştırılmadı (özgün sayılar korundu).
+- Koyu tema yalnız yeni SVG için ekran görüntüsüyle denendi; OJS çubuk renkleri sayfa yüklenirken okunuyor. Kullanıcı temayı sonradan değiştirirse renkler sayfa yenilenene kadar güncellenmiyor (kitaptaki mevcut `figVars` deseni).
+- Video süreleri ("yaklaşık iki saat", "10 dakikadan kısa") sayfadan ölçülmedi; özgün metindeki bilgiyle tutarlı yazıldı.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 - `make glossary-check`: “c-sozluk.qmd is up to date (239 terms)”. Üretilen bölge değişmedi.
@@ -132,4 +162,39 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - `glossary.csv` ve `TR_GROUPS` önerileri (aşağıda) koordinatör onayı bekliyor. Onaydan sonra sırayla `make glossary`, `make glossary-check` ve `make check-glossary-use` koşulmalı. İngilizce `c-glossary.qmd` de yeniden üretilecek: A ve E önerileri EN notlarını da değiştirir.
 - B uygulanınca `#sec-sozluk-karisanlar` altındaki “iki grup başlığı … henüz yansıtmıyor” cümlesi silinmeli.
 - Dizin bağlantısından satıra kaydırma görünür bir tarayıcıda gözle kontrol edilmedi.
+
+### Ek D · Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri
+
+- `check-suffixes`: kendi dosyamda 0.
+- `check-tables` OK, `check-markdown` OK (kendi dosyamda).
+- `make check`: `check-links` Bölüm 08 yüzünden durdu (başka editör). Diğer hedefler tek tek koşuldu, kendi dosyama ait satır yok.
+- SVG XML ayrıştırma (`xml.etree`): OK. `id` benzersiz (`ekd-ok`).
+- Tarayıcıda geometri (sandbox): metin taşması 0, viewBox dışı metin 0, ok–metin çakışması 0.
+- Sandbox render: uyarı yok, çözülmemiş çapraz gönderme 0.
+- Tutarlılık: ağırlık toplamı 100. Haftalar 5/8/11/14 Ek E ile aynı. Final %55 Ek E ile aynı. Sözlü kontrolün yeri Ek E ile hizalandı (gösterimden sonra on dakika).
+
+**Bekleyen / doğrulanamayan.**
+
+- Örnek veri dosyaları (`data/siparisler.json` vb.) kitapta ya da defter deposunda yok. Görev tanımı öğrencinin bunları kurgusal olarak oluşturmasını varsayıyor. Bölüm 39 bir başlangıç verisi yayımlarsa bağlantı eklenmeli.
+- Gerçek bir öğrenci teslimiyle bantlar sınanmadı. Bant yüzdeleri değerlendirme ekseninin oranlarından türetildi.
+
+### Ek E · Ders Planı ve Hafta Haritası
+
+- `check-suffixes`: kendi dosyamda 0. Rendered metinde örnekler: “Bölüm E.3'e”, “Bölüm D.4'te”, “Bölüm D.6'da”, “Bölüm 16.5'teki”, “Ek A'da”.
+- `check-tables` OK, `check-markdown` OK (kendi dosyamda).
+- `make check`: `check-links` Bölüm 08 yüzünden durdu (başka editör). Diğer hedefler tek tek koşuldu, kendi dosyama ait satır yok.
+- SVG XML ayrıştırma: OK, `id` benzersiz.
+- Tarayıcıda geometri (sandbox): metin taşması 0, viewBox dışı metin 0, ok–metin çakışması 0. İlk sürümde oklar satır metinlerinden uzak başlıyordu; yakınlaştırıldı ve yeniden ölçüldü.
+- Sandbox render: uyarı yok, çözülmemiş çapraz gönderme 0. Ek D yeni çapalarıyla render edildikten sonra Ek E yeniden render edildi.
+- **Bölüm sayımı.**
+  - Planda 24 farklı bölüm var: 1–9, 12, 13, 16–20, 22–25, 30, 36, 37, 39.
+  - Tamamlayıcı 15 bölüm: 10, 11, 14, 15, 21, 26–29, 31–35, 38.
+  - 3. haftadaki ön okuma ayrı sayılmadı.
+  - `tr/index.qmd` (“Kısım I'in tamamı, II ve IV'ün çoğu, III ve V'in yarısı, VI'dan güvenlik ve korkuluk”) ve Bölüm 01'deki anlatımla karşılaştırıldı: tutarlı.
+- Ek D ile çapraz kontrol: haftalar 5/8/11/14, %55, sözlü kontrolün yeri ve “Ara kontrol” adı aynı.
+
+**Bekleyen / doğrulanamayan.**
+
+- Lab önerilerinin (bölüm sonu lab'ları) bir haftaya sığıp sığmadığı denenmedi. Metin bu yüzden “kısaltılmalı” diyor.
+- Çizelge yalnız açık temada ve masaüstü genişliğinde ölçüldü. Koyu tema sınıf tabanlı renklerle çalışıyor ama gözle bakılmadı.
 <!-- AUTO:END bolumler -->

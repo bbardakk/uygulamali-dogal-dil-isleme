@@ -39,9 +39,31 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - **Ek B** η satırı (etiket gürültüsü oranı): bu bölümdeki $\eta$ kullanımıyla tutarlı. **Ek A**'daki `datasketch` satırı: yakın yineleme maddesinde MinHash anılıyor, tutarlı.
 - **Bölüm 6:** sonraki bölüm paragrafı, aynı yorumların `sentiment` sütunu olmadan kullanıldığını söylüyor. Bölüm 6'nın yöntem notuyla uyumlu (aynı derlem ve bölme).
 
+### 06 · Dil Modelleri: Saymaktan Sinir Ağlarına
+
+- **Bölüm 7:** 06'nın son paragrafı telefon cümlesine ve "her konum, sonlu bir pencere içindeki önceki konumların hepsine bakar" fikrine bağlanıyor. Ayrıca "önce tek satır (bir kelimenin ağırlıkları), sonra matris" çizgisinin orada sürdüğünü söylüyor. 07'nin "Temel ilkelerden self-attention" girişi (sıkıştırma darboğazı) bununla uyumlu. 07 editörü dikkati önce tek satırla anlatmazsa son cümle yumuşatılmalı.
+- **Bölüm 2:** 2. bölüm "Laplace düzleştirmesi" diyor; 06'da terim "add-one (bir ekleme) ya da Laplace düzleştirmesi" olarak tanıtılıyor, tutarlı.
+- **Bölüm 3:** 7. mülakat sorusu negatif örneklemeyi @sec-gommeler'e bağlıyor (03'te terim mevcut).
+- Diğer bölümlerin 06'ya verdiği bağlantılar yalnız `@sec-dil-modelleri`; alt çapa kullanan yok, hepsi korunuyor.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 - Kitap genelinde `echo: false` OJS hücrelerinde de kod kopyalama düğmesi görünüyor (Bölüm 01'de de var). Tema ya da `_quarto.yml` düzeyinde bir iş.
 - Bölüm 03 editörü için: embedding karşılığı karar dosyasıyla hizalanmalı (“yoğun vektör temsili”).
 - Bölüm 35'te bir ek elle kontrol edilmeli. `a-kurulum.qmd` ve `b-matematik.qmd`'de 16 ek bulgusu var.
+
+### Ek D · Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri
+
+- **Bölüm 39 editörü:** Ek D şu çapalara gönderme yapıyor; korunmalı: `sec-vaka-gereksinimler`, `sec-vaka-kararlar`, `sec-vaka-ilk`, `sec-vaka-lab`. Bölüm 39.11'in 4. ve 6. adımları da adıyla anılıyor.
+  - Bölüm 39'un “Bitirme projesi” kısmında eski kitle cümlesi duruyor (“Bu ders bilgisayar mühendisliği dışından gelen…”). Karar §1'e göre ders kitlesi olarak ayrılmalı.
+  - Vakadaki üç araç adı ve “para iadesini ödeyen araç yok” kararı Ek D ile aynı kalmalı.
+- **Bölüm 01:** kanonik mesaj ve `TR-42` Ek D'nin açılışında kullanılıyor (01 raporuyla tutarlı).
+- **Bölüm 22:** güç hesabının varsayımları Ek D'de açıkça yazılı. Bölüm 22'deki sayılar değişirse Ek D'deki 17,5 / 13,4 / 4,8 / 18,9 güncellenmeli.
+
+### Ek E · Ders Planı ve Hafta Haritası
+
+- **`tr/index.qmd` (Eğitmenler için) ve Bölüm 01 (~1167–1173):** ikisi de “Kesilen on beş bölüm” diyor. Ek E artık “tamamlayıcı bölümler” diyor; aynı ifadeye çekilmesi önerilir. Sayılar tutarlı.
+- **Bölüm 36:** Ek E, `#sec-ajan-guvenligi-lab`'in yetkili, yerel, sahte araçlı düzenek koşulunu anıyor; bu koşul korunmalı.
+- **Bölüm 16:** Ek E şu çapalara gönderme yapıyor: `sec-turkce-nlp-oruntu`, `sec-turkce-nlp-normalizasyon`, `sec-turkce-nlp-lab`.
+- **Başka editörlerin dosyaları:** `a-kurulum.qmd` ve `b-matematik.qmd`'de 16 ek bulgusu (`check-suffixes`) var. Bölüm 08'de kaynakçada olmayan `@penedo2025fineweb2`, Bölüm 03'te iç içe liste sorunu var.
 <!-- AUTO:END raporlar -->

@@ -20,6 +20,7 @@ export PATH="$HOME/.local/quarto-dl/quarto/bin:$PATH"   # quarto 1.11.9
   PyTorch, büyük model ağırlıkları (>500 MB) veya ücretli API kullanma.
   Hugging Face'ten küçük bir tokenizer dosyası indirmek (ör. `tokenizers`
   ile) kabul edilebilir; yapıldıysa rapora yaz.
+- **Dosya indirme:** PDF, veri kümesi veya model dosyası indirme. Bağlantı doğrulamak için yalnız başlık isteği (`curl -sIL -o /dev/null`) ya da WebFetch ile sayfa okuması yap.
 - Web araştırması ve bağlantı doğrulama için WebSearch / WebFetch araçları
   veya `curl -sIL -o /dev/null -w '%{http_code} %{url_effective}\n' <url>`.
 

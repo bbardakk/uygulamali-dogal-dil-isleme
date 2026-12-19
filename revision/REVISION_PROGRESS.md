@@ -30,7 +30,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | IN_PROGRESS | | | | | | | |
 | 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | REVISED | [rapor](progress/04.md) | 2925 satır · mülakat 10 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 05 | Veri, Etiketleme ve Referans Etiketler | `05-veri-etiketleme.qmd` | 1746 | REVISED | [rapor](progress/05.md) | 3197 satır · mülakat 10 · kaynak 10 · SVG 4 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | IN_PROGRESS | | | | | | | |
+| 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | VALIDATED | [rapor](progress/06.md) | 3240 satır · mülakat 10 · kaynak 11 · SVG 4 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | IN_PROGRESS | | | | | | | |
 | 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | IN_PROGRESS | | | | | | | |
 | 09 | Eğitim Sonrası: Uyarlama ve Hizalama | `09-egitim-sonrasi.qmd` | 2499 | NOT_STARTED | | | | | | | |
@@ -67,8 +67,8 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | NOT_STARTED | | | | | | | |
 | Ek B | Matematik Hatırlatıcısı | `b-matematik.qmd` | 237 | NOT_STARTED | | | | | | | |
 | Ek C | Sözlük · Glossary (TR ↔ EN) | `c-sozluk.qmd` | 391 | VALIDATED | [rapor](progress/Ek-C.md) | 696 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=1, svg_err=0 | rapora bkz. | rapora bkz. |
-| Ek D | Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri | `d-bitirme-projesi.qmd` | 262 | NOT_STARTED | | | | | | | |
-| Ek E | Ders Planı ve Hafta Haritası | `e-ders-plani.qmd` | 185 | NOT_STARTED | | | | | | | |
+| Ek D | Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri | `d-bitirme-projesi.qmd` | 262 | VALIDATED | [rapor](progress/Ek-D.md) | 597 satır · mülakat 0 · kaynak 0 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
+| Ek E | Ders Planı ve Hafta Haritası | `e-ders-plani.qmd` | 185 | VALIDATED | [rapor](progress/Ek-E.md) | 337 satır · mülakat 0 · kaynak 0 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | Ek F | Türkçe NLP Veri Kümeleri ve Araçları | `f-turkce-kaynaklar.qmd` | 176 | NOT_STARTED | | | | | | | |
 
 ## Giriş sayfaları

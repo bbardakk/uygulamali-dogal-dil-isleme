@@ -73,6 +73,36 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 **Sözlük önerileri.** - Yeni terim önerisi yok. Kullanılan iki ek terim (`label noise`, `out-of-fold prediction`) glossary.csv'de zaten var.
 - İsteğe bağlı ileride değerlendirilebilecekler: "aspect-level annotation (yön düzeyinde etiketleme)" ve "rule of three (üç kuralı)". Metinde yalnızca satır içinde açıklandılar, gloss kutusu kullanılmadı.
 
+### 06 · Dil Modelleri: Saymaktan Sinir Ağlarına
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış, `#sec-language-models` | Tek görülmemiş geçişin cümle puanını sıfırlaması | Üç mesaj: `kargo bugün geldi` ×2, `kayboldu` ×1, `gecikti` 0 | Sayımlar 2/1/0, toplam 3; MLE 2/3, 1/3, 0 | Yok (kurgusal, kodla doğrulandı) | — |
+| *Üç mesajdan sonraki kelime* / *Olasılığı paylaştırmak* | Tabloyu elle doldurmak; add-one'ın kütleyi nereden aldığı | 4/6→3/6, 2/6→2/6, 0→1/6 | Kazanılan 1/6'nın tamamı en sık devamdan geliyor | Yok | Yeni iki panelli ağaç SVG'si |
+| *Perplexity* | Eş olasılıklı seçeneklerle tanım, geometrik ortalama | 0,5/0,25/0,125 → 4; $10^{-6}$ → 200; 0 → ∞ | Ortalama tek olayın etkisini $N$'e böler, sıfırınkini bölmez | Araç değerleri: 89,4427 / 4,1262 / 4,0002 (hesap) | Yeni OJS aracı (12 kombinasyon denendi) |
+| *Gerçek derlemde düzleştirme* | İnterpolasyon ve Kneser-Ney için sayısal örnek | λ=(0,1;0,5;0,4) → 0,104; KN d=0,75 → 0,417/0,083, λ=0,5 | KN'de λ = d·N1+(h•)/c(h) | Yok | — |
+| *Softmax: skorlardan olasılığa* (yeni) | Softmax'ı elle hesaplamak; tam sıfır vermediğini görmek | z=(2,1,−1) → 0,705/0,259/0,035; −20 → 2e-10 | Kaydırmaya duyarsızlık; maliyet $V$ ile büyür | Yok | Kod bloğu doğrulandı |
+| *Aralarında seçim yapmak* | Eğitim maliyeti ile kullanım anı maliyetini ayırmak | 64×128 + 128×29.774 = 3.819.264 çarpma-toplama | Hesap mı ölçüm mü etiketi | Gecikme ölçülmedi | Tablo, yeni 3 satır |
+| Sezgi, mülakat, alıştırma, Daha derine | §9 biçimi, Teslim ve Başarı ölçütü, üç grup | 10 soru, 6+2 sezgi, 10 alıştırma | Huyen uyarlamalarının kaynağı | — | — |
+| Yapı | Oyuncak kavramlar gerçek derlemden önce; surprisal aracı KN'den sonra | — | Bölüm sırası | — | Geniş formüller `aligned` ile bölündü |
+
+**Sözlük önerileri.** - softmax · softmax
+- surprisal · beklenmediklik (surprisal)
+- Kneser-Ney smoothing · Kneser-Ney düzleştirmesi
+- add-one / Laplace smoothing · bir ekleme (Laplace) düzleştirmesi
+- cross-entropy · çapraz entropi
+- teacher forcing · öğretmen zorlaması
+- logit · logit (skor)
+- bits per byte · bayt başına bit
+- continuation count · devam sayımı
+- dropout · dropout
+- n-gram · n-gram
+- hapax (legomenon) · tek geçen kelime (hapax)
+- ensemble · topluluk (ensemble)
+- recurrent neural network (RNN) · tekrarlayan sinir ağı
+- vanishing / exploding gradient · kaybolan / patlayan gradyan
+- out-of-vocabulary / `<unk>` · sözlük dışı kelime
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -114,4 +144,31 @@ adapter (“kazanan biçim LoRA”), average precision (“kımıldıyor”), pr
 
 **E. Eksik terimler (kitapta ve eklerde kullanılıyor)**
 gateway (geçit), minimum detectable effect (saptanabilir en küçük fark), golden set (altın küme), mock ◆, fixture ◆, rubric (değerlendirme ölçütleri), architecture decision record (mimari karar kaydı), test-time compute (test anında hesaplama), MCP ◆, human-in-the-loop (döngüde insan), reversibility (geri alınabilirlik), pseudonymization (takma adlandırma), checkpoint ◆ (kontrol noktası), encoder / decoder (kodlayıcı / kod çözücü), morphological analysis (morfolojik çözümleme). Hepsi iki dilde notla girilmeli.
+
+### Ek D · Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| `#sec-bitirme` giriş kutusu | Ders kitlesi ile kitap kitlesinin ayrılması | ODTÜ dersi ve kitap okurları | EN'de aynı ayrım | — | — |
+| `#sec-bitirme-varsayilan` | Bölüm 39 vakasının tek görevlik bitirme sürümü | TR-42, dört araç, ödeme aracı yok | Araç adları EN'de İngilizce karşılıklarıyla; yedi karar tablosu | — | tablo |
+| `#sec-bitirme-durustluk` | `AI-USE.md` dört sütunlu beyan | örnek satır | Politika metni aynı | — | — |
+| `#sec-bitirme-teslimler` | Güç varsayımlarının açık yazılması | 30/50/100/1.000 madde | EN'deki sayılar aynı varsayımla | 17,5 / 13,4 / 4,8 (EN ondalık nokta) | — |
+| `#sec-bitirme-olcutler` | Kanıt sütunu; dört eksenin bantları; güçlü/eksik kanıt | kurgusal örnekler | EN'de aynı bant yüzdeleri | 18,9 | SVG “Hangi teslim hangi ölçütü besliyor?” |
+| `#sec-bitirme-sozlu` | Kanıta dayalı sözlü kontrol | beş soru | EN'de aynı | — | — |
+| `#sec-bitirme-takvim` | Kabul koşulları ve Bölüm 39 eşlemesi | 5/8/11/14 | EN Ek E ile aynı haftalar | — | tablo |
+
+**Sözlük önerileri.** - mock ◆, fixture ◆, rubric (değerlendirme ölçütleri), architecture decision record (mimari karar kaydı), minimum detectable effect (saptanabilir en küçük fark), golden set (altın küme). Ayrıntı ve iki not kuralı: `revision/progress/Ek-C.md`, E bölümü.
+
+### Ek E · Ders Planı ve Hafta Haritası
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| `#sec-ders-plani` giriş kutusu | Ders kitlesi ile kitap kitlesinin ayrılması | ODTÜ dersi | EN `e-syllabus` aynı ayrım | — | — |
+| `#sec-ders-plani-haftalar` | Gözlenebilir haftalık çıktı; 13. hafta güvenli koşullar | İ/ı testi (7. hafta) | EN'de 7. hafta “Turkish” yerine dersin dili; 13. hafta cümlesi aynen | — | Dikey çizelge SVG |
+| `#sec-ders-plani-kesilen` | “Cut” → “complementary chapters” | — | 24/15 sayımı | — | tablo |
+| `#sec-ders-plani-yollar` | Altı amaç kartı (kim, ilk duraklar, ilk sonuç) | kanonik mesaj, Türkçe yorumlar | EN'de (f) kartı “non-English NLP” olarak uyarlanabilir | — | — |
+| `#sec-ders-plani-degerlendirme` | Sözlü kontrol gösterimden sonra; Ek D çapalarına bağlantı | — | EN Appendix D ile aynı | — | — |
+| `#sec-ders-plani-onkosul` | Ders ve kitap ön koşullarının ayrılması; GPU ifadesi | MPS notu | EN'deki “all run on one laptop … GPU not required” cümlesi de Ek A ile hizalanmalı | — | — |
+
+**Sözlük önerileri.** - trajectory (var). Yeni: golden set, minimum detectable effect, sandbox ◆ (yalıtılmış ortam). Ayrıntı ve iki not kuralı: `revision/progress/Ek-C.md`, E bölümü.
 <!-- AUTO:END bolumler -->
