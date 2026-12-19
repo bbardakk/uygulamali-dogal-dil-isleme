@@ -68,7 +68,12 @@ def qa_rows() -> dict[str, dict[str, str]]:
     for line in res.stdout.splitlines():
         if line.startswith("key="):
             d = dict(kv.split("=", 1) for kv in line.split("  "))
+            d["svg_errs"] = "0"
             rows[d["key"]] = d
+        elif line.strip().startswith("! "):
+            k = line.strip().split()[1]
+            if k in rows:
+                rows[k]["svg_errs"] = str(int(rows[k]["svg_errs"]) + 1)
     return rows
 
 
@@ -104,7 +109,7 @@ def main() -> int:
         if m:
             new = (f"| {rowkey} |{m.group(1)}|{m.group(2)}|{m.group(3)}| {status} | {summary} | "
                    f"{metrics} | rapora bkz. | rapora bkz. | qa: status_box={q.get('status_box','?')}, "
-                   f"todo={q.get('todo','?')}, svg_err=yok | rapora bkz. | rapora bkz. |")
+                   f"todo={q.get('todo','?')}, svg_err={q.get('svg_errs','?')} | rapora bkz. | rapora bkz. |")
             text = text[: m.start()] + new + text[m.end():]
     prog.write_text(text, encoding="utf-8")
 
@@ -129,6 +134,16 @@ def main() -> int:
         val.append(f"### {title}\n\n{demote(dog, 2) or '_(kayıt yok)_'}\n\n"
                    f"**Bekleyen / doğrulanamayan.**\n\n{demote(bek, 2) or '_(yok)_'}\n")
     replace_block(REV / "VALIDATION_REPORT.md", "bolumler", "\n".join(val))
+
+    # 4) Bölümler arası notlar
+    cross = []
+    for key, p, body in reps:
+        secs = sections(body)
+        title = body.splitlines()[0].lstrip("# ").strip()
+        note = pick(secs, "Bağımlılıklar")
+        if note:
+            cross.append(f"### {title}\n\n{demote(note, 2)}\n")
+    replace_block(REV / "CROSS_CHAPTER_NOTES.md", "raporlar", "\n".join(cross))
 
     print(f"merge_progress: {len(reps)} rapor işlendi")
     return 0

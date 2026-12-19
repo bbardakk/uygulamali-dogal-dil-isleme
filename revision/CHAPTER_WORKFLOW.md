@@ -72,7 +72,9 @@ bir gönderme) düzenleme; raporuna "Diğer bölümler için notlar" olarak yaz.
    (büyükse parça parça; hiçbir kısmı atlama). Önceki ve sonraki bölümün
    açılışına, öğrenme hedeflerine ve kapanışına bak (bağlantıyı korumak için).
    Revizyon dosyasındaki satır numaraları mevcut dosya sürümüyle birebir
-   eşleşiyor.
+   eşleşiyor (bölüm daha önce revize edilmediyse). Ayrıca
+   `revision/CROSS_CHAPTER_NOTES.md` içinde bölümünle ilgili notları ara
+   (bölüm numarası ve `@sec-` çapası ile) ve uygula.
 2. **Araştır.** Bölüm konusunda güncel ve temel kaynakları kontrol et. Hızlı
    değişen konularda (LLM'ler, ajanlar, MCP, çıkarım, güvenlik, yönetişim,
    fiyatlar, model adları, mevzuat tarihleri) birincil kaynağa bakarak

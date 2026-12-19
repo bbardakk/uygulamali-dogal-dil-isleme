@@ -104,4 +104,32 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Bölüm uzadı (ana metin +%10). Bunun büyük kısmı kılavuz v2 tablosu, kappa sezgisi ve iki türetimden geliyor. İkinci bir turda kısaltma adayları:
   - "Temizlik gerçekte ne kazandırdı" kısmındaki iki not,
   - bütçe bölümünün emek paragrafı.
+
+### Ek C · Sözlük · Glossary (TR ↔ EN)
+
+- `make glossary-check`: “c-sozluk.qmd is up to date (239 terms)”. Üretilen bölge değişmedi.
+- **`make glossary` sağlamlık testi** (`sb-gloss` sandbox'ında, sahte bir CSV satırıyla): betik 240 terimi yeniden yazdı, baş ve son içerik korundu, `glossary-check` geçti. Araç 240 terimi ve yeni satırın `terim-agent-registry` kimliğini gösterdi.
+- `make check` (ana depo): `check-links` Bölüm 08'deki `@penedo2025fineweb2` yüzünden durdu (başka editör). Kalan hedefler tek tek koşuldu:
+  - `check-glossary-use` OK, `check-themes` OK, `check-tables` OK;
+  - `check-ojs` OK (540 hücre);
+  - `check-markdown`: tek sorun Bölüm 03'te (başka editör);
+  - `check-suffixes`: kalan 16 bulgu `a-kurulum.qmd` ve `b-matematik.qmd`'de, elle kontrol edilecek 1 bulgu Bölüm 35'te. Kendi dosyalarımda 0.
+- `check-ojs` kopyası ekleri de tarayacak biçimde koşuldu: 8 hücre ayrıştı, 7'si adlı, yineleme yok. Asıl betik yalnız `chapters/` tarıyor.
+- Sandbox render: önce tam `quarto render` (TR) alındı, sonra üç ek tek tek yeniden render edildi. Kendi sayfalarımda uyarı yok, çözülmemiş çapraz gönderme 0.
+- **İçerik örneklemesi (anahtar, tanım, kitap içi geri dönüş; 6 terim):**
+
+| terim | `glossary.csv` | bölüm kenar notu | geri bağlantı | sonuç |
+|:--|:--|:--|:--|:--|
+| token | token ◆ | 02 `gloss-token` | çift yönlü | tutarlı |
+| embedding | embedding ◆ | 03 `gloss-embedding` “(vektör temsili)” | çift yönlü | **sapma:** karar dosyası “yoğun vektör temsili” diyor, CSV'de karşılık yok, Bölüm 03 “vektör temsili” diyor |
+| baseline | karşılaştırma modeli; not “…yenmesi gereken basit model” | 01 ve 04 `gloss-baseline` | çift yönlü | **sapma:** Bölüm 04 baseline'ı basit modelle sınırlamıyor, CSV notu sınırlıyor (A önerisi) |
+| KV cache | KV önbelleği ◆ | 07 `gloss-kv-cache` | çift yönlü | tutarlı |
+| precision | kesinlik ◆ | 04 `gloss-precision` | çift yönlü | tutarlı (bölüm olumsuz sınıf bağlamında anlatıyor) |
+| trajectory | trajectory ◆ | 30 `gloss-trajectory` | çift yönlü | tutarlı, not birebir aynı |
+
+**Bekleyen / doğrulanamayan.**
+
+- `glossary.csv` ve `TR_GROUPS` önerileri (aşağıda) koordinatör onayı bekliyor. Onaydan sonra sırayla `make glossary`, `make glossary-check` ve `make check-glossary-use` koşulmalı. İngilizce `c-glossary.qmd` de yeniden üretilecek: A ve E önerileri EN notlarını da değiştirir.
+- B uygulanınca `#sec-sozluk-karisanlar` altındaki “iki grup başlığı … henüz yansıtmıyor” cümlesi silinmeli.
+- Dizin bağlantısından satıra kaydırma görünür bir tarayıcıda gözle kontrol edilmedi.
 <!-- AUTO:END bolumler -->

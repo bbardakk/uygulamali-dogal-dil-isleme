@@ -72,4 +72,46 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 
 **Sözlük önerileri.** - Yeni terim önerisi yok. Kullanılan iki ek terim (`label noise`, `out-of-fold prediction`) glossary.csv'de zaten var.
 - İsteğe bağlı ileride değerlendirilebilecekler: "aspect-level annotation (yön düzeyinde etiketleme)" ve "rule of three (üç kuralı)". Metinde yalnızca satır içinde açıklandılar, gloss kutusu kullanılmadı.
+
+### Ek C · Sözlük · Glossary (TR ↔ EN)
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| `#sec-sozluk-arama` | Sözlükte büyük/küçük harften bağımsız arama; yerel ayara duyarlı katlama | `DİKKAT`, `IŞIN`, U+0307 | EN'de Türkçe katlama gerekmez; aynı kutu yalnız İngilizce sütunla ve aksan yok sayma seçeneğiyle kullanılabilir | — | OJS aracı ve 6 sınama |
+| `#sec-sozluk-karisanlar` | Aynı Türkçe sözcüğün farklı kavramlara ad olması | çıkarım / çıkarımsal | EN'de karşılığı yok; gerekirse “false friends in the TR edition” notu | — | tablo |
+| `#sec-sozluk-oneri` | Sözlüğe katkı yolu | beş sütun, iki not kuralı | EN sayfasına da aynı katkı paragrafı | — | — |
+
+**Sözlük önerileri.** **Kural:** `notes` ve `notes_tr` **birlikte dolu ya da birlikte boş** olmalı. `build-glossary.py` İngilizce notu olup Türkçe notu boş olan satırı reddediyor. Aşağıdaki her not önerisi bu yüzden iki dilde veriliyor. Şu an 30 satırda iki not da boş.
+
+**A. İlk karşılaşma açıklamaları (altı terim)**
+
+| english | turkish (öneri) | notes_tr (öneri) | notes (EN, öneri) |
+|:--|:--|:--|:--|
+| inference | çıkarım | Eğitilmiş modelin yeni bir girdi için çıktı hesaplaması; maliyeti eğitimden ayrı ölçülür. Özetlemedeki “çıkarımsal” (extractive) ile karıştırmayın. | Running a trained model on new input to get an output; its cost is measured separately from training. In the TR edition, not to be confused with “çıkarımsal” (extractive) summarization. |
+| baseline | karşılaştırma modeli / taban düzey | Yeni bir yaklaşımın sağladığı farkı ölçmek için aynı veri ve metrikle çalıştırılan başlangıç yöntemi; çoğunluk sınıfı kuralı gibi öğrenme içermeyebilir, güçlü bir model de olabilir. | The reference method run on the same data and metric to measure what a new approach adds; may involve no learning (majority class) or be a strong model. |
+| attention | attention ◆ (dikkat mekanizması) | Her konumun diğer konumlardan hangi ağırlıklarla bilgi alacağını hesaplayan mekanizma; ağırlıklar bir kararın kesin açıklaması değildir. | The mechanism that computes how much each position draws from every other; the weights are not a faithful explanation of a decision. |
+| self-attention | öz-dikkat | Sorgu, anahtar ve değerlerin aynı diziden türetildiği attention; bir kelimenin yalnız kendine bakması demek değildir. | Attention whose queries, keys and values all come from the same sequence; it does not mean a token attends only to itself. |
+| embedding | embedding ◆ (yoğun vektör temsili) | Bir öğeyi yoğun bir sayı vektörüyle temsil etme; iki boyutlu çizim yalnızca bir izdüşümdür. *word embedding* → kelime embedding'i. | Representing an item as a dense vector of numbers; a 2-D plot is only a projection. |
+| token | token ◆ | Modelin okuduğu ya da ürettiği metin parçası; tam sözcük olmak zorunda değildir (sözcük parçası, noktalama, bayt olabilir). | The unit of text a model reads or writes; not necessarily a whole word (a subword, punctuation or byte). |
+
+(embedding ve token'ın mevcut notları korunup yalnız eksik kısımları eklenebilir.)
+
+**B. Grup başlıkları (`scripts/build-glossary.py` → `TR_GROUPS`)**
+- “Decoding and structured output” → **“Kod çözme ve yapılandırılmış çıktı”** (şimdi: “Çözümleme ve…”).
+- “Sequence labeling and extraction” → **“Dizi etiketleme ve bilgi çıkarma”** (şimdi: “…ve çıkarım”).
+- Örtüşen grupların birleştirilmesi düşünülmeli: “Evaluation” ile “Evaluation and serving”; “Retrieval”, “RAG” ve “Retrieval, agents, and tools”.
+
+**C. Karar dosyasıyla (§3) tutarlılık**
+- transformer: “dönüştürücü ◆” → **“Transformer ◆”**.
+- agent: “ajan / etmen” → **“ajan”**.
+- throughput: “işlem hacmi / verimlilik” → **“işlem hacmi”**.
+- baseline → **“karşılaştırma modeli / taban düzey”**.
+- attention ve fine-tuning'e ◆ eklensin.
+- LLM satırında ◆ `notes_tr`'de duruyor, `turkish` sütununa taşınmalı. Bölümlerde kullanılmayan “(BDM)” çıkarılmalı.
+
+**D. Çeviri kokan notlar (yalnız `notes_tr`)**
+adapter (“kazanan biçim LoRA”), average precision (“kımıldıyor”), progressive disclosure (“vergilendirmiyor”), parallel tool calling (“kollardan biri”), step cap (“itirafı”), tool schema (“tek atış alıyor”), annealing (“bir koşunun sonunda”), continuous batching (“iş hacmi kolu”), calibration (“zamanın %80'inde haklı”), cross-validation, hard negative, compaction (“kayıplı ve kayıp”), effective context length (“rutin olarak”), label leakage (“dağıtıma kadar”). Ayrıca beam search notunda yazım hatası: “uçu açık” → “açık uçlu”.
+
+**E. Eksik terimler (kitapta ve eklerde kullanılıyor)**
+gateway (geçit), minimum detectable effect (saptanabilir en küçük fark), golden set (altın küme), mock ◆, fixture ◆, rubric (değerlendirme ölçütleri), architecture decision record (mimari karar kaydı), test-time compute (test anında hesaplama), MCP ◆, human-in-the-loop (döngüde insan), reversibility (geri alınabilirlik), pseudonymization (takma adlandırma), checkpoint ◆ (kontrol noktası), encoder / decoder (kodlayıcı / kod çözücü), morphological analysis (morfolojik çözümleme). Hepsi iki dilde notla girilmeli.
 <!-- AUTO:END bolumler -->

@@ -66,7 +66,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 39 | Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak | `39-vaka-calismasi.qmd` | 781 | NOT_STARTED | | | | | | | |
 | Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | NOT_STARTED | | | | | | | |
 | Ek B | Matematik Hatırlatıcısı | `b-matematik.qmd` | 237 | NOT_STARTED | | | | | | | |
-| Ek C | Sözlük · Glossary (TR ↔ EN) | `c-sozluk.qmd` | 391 | NOT_STARTED | | | | | | | |
+| Ek C | Sözlük · Glossary (TR ↔ EN) | `c-sozluk.qmd` | 391 | VALIDATED | [rapor](progress/Ek-C.md) | 696 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=1, svg_err=0 | rapora bkz. | rapora bkz. |
 | Ek D | Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri | `d-bitirme-projesi.qmd` | 262 | NOT_STARTED | | | | | | | |
 | Ek E | Ders Planı ve Hafta Haritası | `e-ders-plani.qmd` | 185 | NOT_STARTED | | | | | | | |
 | Ek F | Türkçe NLP Veri Kümeleri ve Araçları | `f-turkce-kaynaklar.qmd` | 176 | NOT_STARTED | | | | | | | |
