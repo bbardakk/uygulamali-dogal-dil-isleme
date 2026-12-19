@@ -6,6 +6,8 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 
 ## Koordinatör notları
 
+- **Bölüm 35:** "boru hattı" → "işlem hattı (pipeline)" (terim kararı, EDITORIAL_DECISIONS §3).
+
 - **Bölüm 12:** 43. satır civarında "@sec-karsilastirma bir lider tablosuyla
   bitmişti" ifadesi Bölüm 4'ün yeni kapanışıyla uyuşmuyor; güncellenmeli
   (Bölüm 4 raporu).

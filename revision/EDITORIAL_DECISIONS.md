@@ -109,6 +109,7 @@ karşılığı bir kez parantezle verilir. Örnekler:
 | gateway | geçit (gateway) | |
 | precision / recall | kesinlik / duyarlılık (precision / recall) | ◆ |
 | hallucination | halüsinasyon (uydurma) | |
+| pipeline | işlem hattı (pipeline) | "boru hattı" kullanılmaz (kitapta baskın kullanım "işlem hattı") |
 
 **Kaçınılacaklar.** Aynı kavram için bölüm içinde iki farklı Türkçe karşılık;
 gereksiz İngilizce fiil kullanımı ("deploy etmek" yerine "yayına almak/dağıtmak",
@@ -342,3 +343,5 @@ raporuna (`revision/progress/NN.md`) ve buradaki karar günlüğüne yazılır.
 | 2026-12-20 | Genel | Türkçe ek kaynakça `tr/references.bib` | İngilizce baskıyı etkilemeden yeni atıf eklemek |
 | 2026-12-20 | Genel | "Bölüm durumu" kutusu → "Yöntem ve ortam notu" | Okur için anlamsız durum etiketini kaldırıp yöntem bilgisini korumak |
 | 2026-12-20 | Genel | Sözlüğe terim ekleme ertelendi | `glossary.csv` iki baskıyı birden besliyor |
+| 2026-12-20 | Genel | pipeline → "işlem hattı" | Bölüm 5 raporu; 2, 5, 7, 8, 12, 16, 22'de "işlem hattı", yalnız 35'te "boru hattı" |
+| 2026-12-20 | 01 | Sezgi 3'teki tıbbi tarama benzetmesi ürün yorumu etiketleyicilerine çevrildi | Bölüm 5 raporu: sektörel/tıbbi örnekler e-ticarete taşındı; aritmetik (%90,5) aynı |
