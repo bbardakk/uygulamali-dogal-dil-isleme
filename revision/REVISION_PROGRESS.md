@@ -25,7 +25,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 
 | No | Bölüm | Dosya | Satır (önce) | Durum | Değişiklik özeti | Görsel | Kod | Kaynak | Test | Bekleyen | Bağımlılık |
 |---|---|---|---:|---|---|---|---|---|---|---|---|
-| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | IN_PROGRESS | | | | | | | |
+| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | REVISED | [rapor](progress/01.md) | 1728 satır · mülakat 11 · kaynak 9 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=yok | rapora bkz. | rapora bkz. |
 | 02 | Veri Olarak Metin: Token'lar, Normalleştirme, Zipf | `02-metin-veri.qmd` | 2655 | IN_PROGRESS | | | | | | | |
 | 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | IN_PROGRESS | | | | | | | |
 | 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | IN_PROGRESS | | | | | | | |

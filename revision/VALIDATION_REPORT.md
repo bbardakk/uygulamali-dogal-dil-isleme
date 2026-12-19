@@ -29,3 +29,30 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 ## Global doğrulama
 
 (Faz 10–11'de doldurulur.)
+
+<!-- AUTO:BEGIN bolumler -->
+### 01 · NLP: Neden ve Neden Şimdi
+
+- **make check:** Bu bölüme ait satır yok.
+  - glossary-check, numbering, glossary-use (bölümde 8 gloss), ojs, themes, tables ve markdown temiz.
+  - check-links başka bölümün satırıyla düşüyor (08: @penedo2025fineweb2; daha önce 07: jain/wiegreffe).
+  - check-suffixes başka dosyaların satırlarıyla düşüyor (35, Ek D, Ek E).
+  - Bölümdeki tek ek hatası (`@sec-karsilastirma'teki`) düzeltildi.
+- **Sandbox render:** başarılı. Uyarıların tamamı tek dosya render'ına özgü "Unable to resolve crossref". Atıf uyarısı yok.
+- **Tarayıcı (yerel sunucu, 127.0.0.1):**
+  - 3 widget çalışıyor, OJS hatası yok, konsol hatası yok;
+  - quiz, zaman çizelgesinin 7 görünümü ve alan seçicinin 6 seçeneği tıklanarak denendi;
+  - SVG metin kutularında taşma yok (getBBox).
+- **SVG XML ayrıştırma:** 2/2 başarılı (kaynak `.qmd` ve render HTML). Marker id'leri benzersiz.
+- **Sandbox** silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Mobil tablo taşması (375 px, tema düzeyi):**
+  - Kitabın markdown tablolarında dar ekranda yatay kaydırma kuralı yok.
+  - Bu bölümde mevcut karşılaştırma tablosu yaklaşık 544 px'e taşıyor.
+  - Yeni üç sütunlu tablonun en dar içerik genişliği yaklaşık 356 px; kullanılabilir alan 323 px.
+  - Tema dosyaları yetki dışında. Öneri: `tr/theme` + `en/theme` içinde tablolar için `overflow-x: auto` sarmalayıcısı.
+- **Defterin Colab'da çalışması** doğrulanmadı (yerelde de çalıştırılmadı; içerik okundu).
+- **Defterin anlatımı** hâlâ ürün yorumları üzerine kurulu. TR-42 kural örneği defterde yok; ayrı depoda ileride eklenebilir.
+<!-- AUTO:END bolumler -->
