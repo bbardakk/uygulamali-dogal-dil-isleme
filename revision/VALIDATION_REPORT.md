@@ -55,4 +55,53 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
   - Tema dosyaları yetki dışında. Öneri: `tr/theme` + `en/theme` içinde tablolar için `overflow-x: auto` sarmalayıcısı.
 - **Defterin Colab'da çalışması** doğrulanmadı (yerelde de çalıştırılmadı; içerik okundu).
 - **Defterin anlatımı** hâlâ ürün yorumları üzerine kurulu. TR-42 kural örneği defterde yok; ayrı depoda ileride eklenebilir.
+
+### 04 · Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler
+
+- **make check:** `check-links` başka bölümlerdeki eksik bib anahtarları yüzünden düşüyor ve zinciri durduruyor: 05 `calderon2025alternative`, 07 `jain2019attention` / `wiegreffe2019attention`, 08 `penedo2025fineweb2`. Kalan hedefler tek tek koşturuldu:
+  - glossary-check, check-numbering, check-glossary-use, check-ojs, check-themes ve check-tables geçti;
+  - check-markdown (05:2058) ve check-suffixes (35 ve ek A) yalnız başka dosyalar yüzünden hata veriyor.
+  - **Bu bölüme ait satır yok** (links, markdown ve suffixes çıktılarında 04 için 0 satır).
+- **Sandbox render** (`sb-04-xrtK`, `quarto render chapters/04-karsilastirma.qmd`):
+  - rc = 0.
+  - Uyarıların tamamı “Unable to resolve crossref @sec-…”; tek dosya render'ında beklenen durum, özgün baseline'da da vardı.
+  - Bütün @sec hedefleri `tr/**/*.qmd` içinde bulundu.
+  - Atıf uyarısı yok; iki yeni bib anahtarı render edildi.
+  - 21 çapa/id render HTML'inde var; sayfa içi `](#…)` bağlantılarının hepsi çözülüyor.
+- **Tam kitap render'ı:** sandbox'ta `quarto render` (49 dosya) rc = 0. 04 için hiçbir uyarı yok; bu bölümdeki 30 çapraz referansın tamamı çözüldü (“Bölüm 2”, “Bölüm 3” …). Kitaptaki diğer uyarılar başka dosyalara ait: 02'de açık kalan `:::`, 07/08/19/20'de bulunamayan atıflar, 14'te bir çapa.
+- **SVG XML ayrıştırma:** 3/3 SVG `xml.etree` ile ayrıştı.
+- **Taşma denetimi:** tarayıcıda (1400 px) `getBBox` ile yapıldı; viewBox ya da kutu taşması yok.
+- **Görsel kontrol:** OJS etkileşimi ve iki SVG tarayıcıda incelendi. Dar ekranda çubuk grafiğin kesilen yüz etiketleri düzeltildi: tek eksenli satır etiketleri ve çubuk içi değerler.
+
+**Bekleyen / doğrulanamayan.**
+
+- Yoğun satırların ve tabloların yeniden ölçümü yapılmadı (veri indirme izni yok). Sayılar özgün ölçümlerdir ve defter onları yeniden üretiyor.
+- Karışıklık matrisi ön ayarları ölçüm değil, türetilmiş değerler (metinde böyle yazıyor).
+- Koyu tema yalnız kod düzeyinde ele alındı: widget renkleri `--fig-*` belirteçlerinden okunuyor, çubuk içi yazı `--fig-surface`. Koyu temada ekran görüntüsüyle denetlenmedi.
+- Telefon genişliğinde (375 px) render denetlenmedi; widget genişliği `Math.max(320, …)`.
+
+### 05 · Veri, Etiketleme ve Referans Etiketler
+
+- **make check** (`make -k check`): kendi dosyama ait satır yok.
+  - Çalıştırma sırasında bulunan bir `check-markdown` hatası (L2058, satır başında "19.") düzeltildi.
+  - Kalan kırmızılar başka dosyalarda: `check-links` için `tr/chapters/08-on-egitim.qmd:531 @penedo2025fineweb2` (bir ara 07'deki iki anahtar da görünüyordu); `check-suffixes` için 35 ve Ek A.
+  - glossary-use, ojs, themes, tables ve markdown geçiyor.
+- **Sözlük kutuları:** 9 (sınır 10).
+  - 7'si önceden vardı: gold-standard, annotation-guideline, inter-annotator-agreement-iaa, cohen-s-kappa, adjudication, class-imbalance, label-leakage.
+  - Yeni 2'si: `label-noise`, `out-of-fold-prediction`.
+  - Hepsi glossary.csv'de; metinde her biri tek kez işaretli.
+- **qa_chapter.py 05:** status_box=False, method_note=True, short_path=True, mulakat_q=10, deeper_groups=3, deeper_links=10, en_link=True, svg=4, domain_hits=0, todo=0, dash_per_1k=0,6, not_but_per_1k=1,4.
+- **Sandbox render:** üç kez çalıştırıldı, sonuncusu son düzenlemelerden sonra; exit 0. Bir kez yerel sunucuyla tarayıcıda test edildi. Sandbox'lar silindi.
+  - Uyarıların hepsi başka bölümlere giden `@sec-` çapraz göndermeleri (25 uyarı, 10 hedef). Tek dosya render'ında beklenen durum; hedeflerin hepsi `check-links` ile doğrulandı.
+  - "Citation not found" yok. Bölüm içi göndermeler (`@sec-etiket-denetimi`, `@sec-sizinti`) çözülüyor.
+- **SVG XML ayrıştırma:** 4/4 SVG `xml.etree.ElementTree` ile ayrıştı. viewBox genişlikleri ≤ 760; marker id'leri ch5a1–ch5a3, tekrar yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- Elle okumaya dayanan sayımlar (100 satır, 40 itiraz) hâlâ tek okuyucuya ait. İkinci bir kör okuyucu yok; metin bunu her yerde söylüyor.
+- Ölçüm bloklarının yeniden çalıştırılması (out-of-fold, ızgara, sızıntı) bu revizyonun kapsamı dışında kaldı. Defterle farklar yöntem notunda belirtildi.
+- Sözlük kuralının ifade listeleri sayfada yok; 2×2 tablo sayfadan yeniden üretilemiyor (metinde açıkça yazılı).
+- Bölüm uzadı (ana metin +%10). Bunun büyük kısmı kılavuz v2 tablosu, kappa sezgisi ve iki türetimden geliyor. İkinci bir turda kısaltma adayları:
+  - "Temizlik gerçekte ne kazandırdı" kısmındaki iki not,
+  - bütçe bölümünün emek paragrafı.
 <!-- AUTO:END bolumler -->
