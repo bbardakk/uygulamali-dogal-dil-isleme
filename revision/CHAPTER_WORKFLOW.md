@@ -122,6 +122,14 @@ bir gönderme) düzenleme; raporuna "Diğer bölümler için notlar" olarak yaz.
    ```
    `make check` başka bölümlerdeki eş zamanlı düzenlemeler yüzünden kırmızı
    olabilir; çıktıda **kendi dosyana ait** satır kalmadığından emin ol.
+   Yapısal denetim (tavsiye niteliğinde):
+   ```bash
+   cd $REPO && python3 revision/tools/qa_chapter.py NN   # ek için: Ek-A ... Ek-F
+   ```
+   Hedefler: `status_box=False`, `mulakat_q` 8–12, `deeper_groups=3`,
+   `en_link=True`, `domain_hits` yalnız gerekçeli kalanlar, `todo=0`,
+   SVG hatası yok, `dash_per_1k` (1000 kelimede uzun tire) ≲ 5. Özgün
+   değerler `revision/tools/qa_baseline_546e000.md` içinde.
    Sandbox render (izole kopya; ana depoda render çalıştırma):
    ```bash
    SB=$(mktemp -d /private/tmp/claude-501/-Users-batuhanbardak-Documents-Codex-2026-12-20-new-chat-5-outputs-NLP-TR-Revizyon/af846828-b8c6-4ed5-9f29-5026adfe5e0a/scratchpad/sandboxes/sb-NN-XXXX)

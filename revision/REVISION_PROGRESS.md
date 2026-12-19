@@ -9,9 +9,9 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | Aşama | Kapsam | Durum | Not |
 |---|---|---|---|
 | 0 · Proje denetimi | Depo, araçlar, başlangıç build | COMPLETED | Klon `tr-revizyon` dalı; Quarto 1.11.9; baseline `make check` ve `quarto render tr` geçti |
-| 1 · Editoryal temel | Ana sayfa, önsöz, künye, kararlar | IN_PROGRESS | |
-| 2 · Temeller | 01–05 | NOT_STARTED | |
-| 3 · Dil modelleri | 06–10 | NOT_STARTED | |
+| 1 · Editoryal temel | Ana sayfa, önsöz, künye, kararlar | REVISED | EDITORIAL_DECISIONS.md, CHAPTER_WORKFLOW.md; giriş sayfaları `6bc476f` |
+| 2 · Temeller | 01–05 | IN_PROGRESS | Bölüm editörleri çalışıyor |
+| 3 · Dil modelleri | 06–10 | IN_PROGRESS | 06–08 çalışıyor |
 | 4 · Temel NLP | 11–16 | NOT_STARTED | |
 | 5 · LLM uygulamaları | 17–22 | NOT_STARTED | |
 | 6 · Ajanlar | 23–30 | NOT_STARTED | |
@@ -25,14 +25,14 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 
 | No | Bölüm | Dosya | Satır (önce) | Durum | Değişiklik özeti | Görsel | Kod | Kaynak | Test | Bekleyen | Bağımlılık |
 |---|---|---|---:|---|---|---|---|---|---|---|---|
-| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | NOT_STARTED | | | | | | | |
-| 02 | Veri Olarak Metin: Token'lar, Normalleştirme, Zipf | `02-metin-veri.qmd` | 2655 | NOT_STARTED | | | | | | | |
-| 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | NOT_STARTED | | | | | | | |
-| 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | NOT_STARTED | | | | | | | |
-| 05 | Veri, Etiketleme ve Referans Etiketler | `05-veri-etiketleme.qmd` | 1746 | NOT_STARTED | | | | | | | |
-| 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | NOT_STARTED | | | | | | | |
-| 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | NOT_STARTED | | | | | | | |
-| 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | NOT_STARTED | | | | | | | |
+| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | IN_PROGRESS | | | | | | | |
+| 02 | Veri Olarak Metin: Token'lar, Normalleştirme, Zipf | `02-metin-veri.qmd` | 2655 | IN_PROGRESS | | | | | | | |
+| 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | IN_PROGRESS | | | | | | | |
+| 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | IN_PROGRESS | | | | | | | |
+| 05 | Veri, Etiketleme ve Referans Etiketler | `05-veri-etiketleme.qmd` | 1746 | IN_PROGRESS | | | | | | | |
+| 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | IN_PROGRESS | | | | | | | |
+| 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | IN_PROGRESS | | | | | | | |
+| 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | IN_PROGRESS | | | | | | | |
 | 09 | Eğitim Sonrası: Uyarlama ve Hizalama | `09-egitim-sonrasi.qmd` | 2499 | NOT_STARTED | | | | | | | |
 | 10 | Akıl Yürüten Modeller ve Test Anında Hesaplama | `10-akil-yuruten-modeller.qmd` | 2898 | NOT_STARTED | | | | | | | |
 | 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | NOT_STARTED | | | | | | | |
@@ -75,7 +75,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 
 | Sayfa | Dosya | Durum | Değişiklik özeti |
 |---|---|---|---|
-| Ana sayfa | `tr/index.qmd` | NOT_STARTED | |
-| Önsöz | `tr/preface.qmd` | NOT_STARTED | |
-| Künye | `tr/cite.qmd` | NOT_STARTED | |
-| Kitap ayarı | `tr/_quarto.yml` | NOT_STARTED | |
+| Ana sayfa | `tr/index.qmd` | REVISED | Yeni hedef kitle ve lede; önerilen tanıtım; ortak vaka; üç katmanlı ön koşul; 'Önce sezgi, sonra formül'; defter deposu bağlantısı; 'aracına da'; mülakat/alıştırma vaadi. Güncellemeler kısmı ve ⚡ işaretleri Faz 10'da |
+| Önsöz | `tr/preface.qmd` | REVISED | Kitle ve ders kökeni ayrıldı; ön koşul üç katman; iki söz yeniden yazıldı; kısa okuma yolu ve bölüm sonu yapısı; ortak vaka; sayı türleri (ölçüm/alıntı/temsilî) |
+| Künye | `tr/cite.qmd` | REVISED | Revizyon satırı (yeni etiket/DOI/ISBN yazılmadı); yazar notu; ölçüm iddiası temsilî değerleri kapsayacak biçimde düzeltildi |
+| Kitap ayarı | `tr/_quarto.yml` | REVISED | Alt başlık; `tr/references.bib` kaynakçaya eklendi |
