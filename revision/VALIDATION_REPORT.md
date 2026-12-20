@@ -76,6 +76,14 @@ Bütün bölümler kaydedildikten sonra, son commit'te (620f528) yapıldı.
 - **Önceki taramalar hakkında düzeltme.** Ara tarama 1 ve 2 ana sayfayı temiz saydı. Ölçüt yalnız taşmaydı ve içerik gizli olduğu için taşma da yoktu; sayfanın görünmediği fark edilmedi. Faz 1'de yazılan ana sayfa metni ilk kez bu taramada okur gözüyle görüldü ve baştan sona okundu.
 - **Yapılmayanlar.** Açık tema 375 px'te bu turda ayrıca taranmadı (yerleşim temadan bağımsız; açık tema ara tarama 1'de 01–26 için tarandı). OJS araçlarının etkileşimi bu turda yalnız Bölüm 39'da elle denendi; diğerleri için bölüm raporlarındaki tarayıcı denemelerine dayanılıyor, bazı bölümlerde yalnız kod düzeyinde denetim var (bölüm bölümlerinde yazılı). Ekran okuyucuyla gerçek erişilebilirlik testi yapılmadı. Kaynakta denetlenen: `viewBox`'lı 111 statik SVG'nin hepsinde `role="img"` ve `aria-label` var.
 
+### EN ana sayfa düzeltmesi ve yayın öncesi son koşu (20 Aralık 2026, kullanıcının isteğiyle)
+
+- **Değişiklik:** Yeni `en/_includes/home-visible.html` (TR'deki görünürlük kuralının aynısı), yalnız `en/index.qmd` ön bilgisinden eklendi. EN bölümleri ve tema dosyaları değişmedi.
+- **`make check`:** rc 0.
+- **Tam render:** `quarto render en` rc 0 (61 sn), `quarto render tr` rc 0 (83 sn). EN günlüğündeki iki “fenced div” uyarısı (02) ve 14'teki `@sec-summarization-proxy-bugs` uyarısı EN bölümlerinde önceden vardı; bu değişiklikten gelmiyor.
+- **Render yan etkileri geri alındı:** Quarto 1.11.9 `en/_freeze/site_libs/clipboard/clipboard.min.js` dosyasını sildi ve `en/.gitignore`, `tr/.gitignore` oluşturdu; üçü de commit'e girmedi.
+- **Tarayıcı:** CI'daki gibi birleştirilmiş site yerelde açıldı. EN ana sayfa 375 px (koyu) ve masaüstünde (açık) içeriğiyle görünüyor, gizli `h1` 1×1 px kalıyor, sayfa taşması yok; “Updates” tablosu 65/259 px. TR ana sayfa 375 px koyu temada görünüyor, taşma yok. Kök adres `/en/`'e yönleniyor.
+
 <!-- AUTO:BEGIN bolumler -->
 ### 01 · NLP: Neden ve Neden Şimdi
 

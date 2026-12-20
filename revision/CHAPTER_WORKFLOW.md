@@ -11,8 +11,8 @@ gerçekten koştur.** Yapmadığın kontrolü geçti diye yazma.
 ## 0. Yollar ve araçlar
 
 ```bash
-REPO=/Users/batuhanbardak/Documents/Codex/2026-12-20/new-chat-5/outputs/NLP_TR_Revizyon/uygulamali-dogal-dil-isleme
-PY=/Users/batuhanbardak/Documents/Codex/2026-12-20/new-chat-5/outputs/NLP_TR_Revizyon/.venv/bin/python   # numpy, pandas, scikit-learn, scipy, matplotlib, snowballstemmer, wordfreq, rouge-score, sacrebleu, seqeval
+REPO=$(git rev-parse --show-toplevel)   # deponun kökü
+PY="$REPO/../.venv/bin/python"   # numpy, pandas, scikit-learn, scipy, matplotlib, snowballstemmer, wordfreq, rouge-score, sacrebleu, seqeval
 export PATH="$HOME/.local/quarto-dl/quarto/bin:$PATH"   # quarto 1.11.9
 ```
 
@@ -135,7 +135,7 @@ bir gönderme) düzenleme; raporuna "Diğer bölümler için notlar" olarak yaz.
    değerler `revision/tools/qa_baseline_546e000.md` içinde.
    Sandbox render (izole kopya; ana depoda render çalıştırma):
    ```bash
-   SB=$(mktemp -d /private/tmp/claude-501/-Users-batuhanbardak-Documents-Codex-2026-12-20-new-chat-5-outputs-NLP-TR-Revizyon/af846828-b8c6-4ed5-9f29-5026adfe5e0a/scratchpad/sandboxes/sb-NN-XXXX)
+   SB=$(mktemp -d -t sb-NN)
    rsync -a --exclude .git --exclude revision "$REPO/" "$SB/"
    cd "$SB/tr" && quarto render chapters/NN-xxx.qmd 2>&1 | tail -20
    ```
