@@ -100,10 +100,11 @@ Kullanıcının ilk mesajındaki "tekerlekli sandalye erişimi gerekli" kısıt�
 - Kütüphane kuralı (K-derlemine eklenebilir): grup odası en fazla 3 saat ayrılabilir.
 
 **Kullanılmış rezervasyon numaraları ve idempotency anahtarları** (koordinatör dağıttı; yeni bölüm boştaki ilk numarayı alır):
-- `RZ-1041`: Bölüm 27, `MK-201`, 18 Aralık (var olan kayıt).
+- `RZ-1039`, `RZ-1040`: Bölüm 23, 17 Aralık. `RZ-1039` var olan kayıt (`MK-204`), `RZ-1040` yeni kayıt (`MK-201`, 14.00–16.00, `istek_kimligi="k-5d21a7e4"`). Başta RZ-1041/RZ-1042 ve `k-7f3a91c2` ile yazılmıştı; Bölüm 24–30 ile çakıştığı için 20 Aralık'ta yeniden numaralandı (kod yeniden çalıştırıldı, çıktılar değişmedi).
+- `RZ-1041`: Bölüm 27 ve 30, `MK-201`, 18 Aralık (var olan kayıt).
 - `RZ-1042`: Bölüm 23–25, `MK-204`, cuma 18 Aralık 14.00–16.00, `istek_kimligi="k-7f3a91c2"`.
 - `RZ-1043`: Bölüm 28, `MF-12`, cuma 18 Aralık 14.00–16.00, `istek_kimligi="k-2b8e40d5"`. Başta RZ-1042 ve aynı anahtarla yazılmıştı; aynı anahtar ikinci isteği yeni kayıt açmadan eski kayda bağlayacağı için 20 Aralık'ta ayrıldı.
-- Bölüm 29: `RZ-1044`–`RZ-1049`. Bölüm 30: `RZ-1050` ve sonrası. Her yeni yazma kendi `istek_kimligi` değerini alır.
+- Bölüm 29: `RZ-1044`–`RZ-1049`. Bölüm 30: `RZ-1050`, `RZ-1051` (test kayıtları). Her yeni yazma kendi `istek_kimligi` değerini alır.
 
 **Bölümlere düşen tipik işler:**
 - 23: öneri → yürütme → gözlem → bitiş adımları.
@@ -499,6 +500,24 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **10:** `@sec-paralel-hesap'teki` (10.3) eki iki yerde kullanıldı; 10'un iç numarası değişirse ek kontrol edilmeli.
 - **29:** 29'daki “@sec-cok-ajanli'in okuma ağırlıklı durumu, yani fan-out” göndermesi geçerli (28.2'de fan-out adı geçiyor). 28'in kapanış paragrafı 29'a bağımsız / bağımlı alt sorular üzerinden geçiyor.
 - **30, 33, 34, 36:** 30 ve 36'nın 28'e göndermeleri (dağıtık izler, handoff'lar) geçerli. 28, 33'teki `-yeniden-deneme` çapasına parantez içinde gönderiyor.
+
+### 30 · Ajanları Değerlendirmek
+
+- **23 ile 27 arasında `RZ-1041` çelişkisi.**
+  - 23 (satır ~299): `RZ-1041` = `MK-204`, 17 Aralık.
+  - 27 (satır ~842) ve CROSS_CHAPTER_NOTES: `RZ-1041` = `MK-201`, 18 Aralık.
+  - 30, ortak notlara uyarak `MK-201` / 18 Aralık biçimini kullanıyor. Koordinatörün 23'ü ya da notu hizalaması gerekebilir.
+- **22:** alıştırma 3'ün sorusu (eylem geçmişi eklenince 2×2) artık 30'da açıkça cevaplanıyor (`-metrikler` ve alıştırma 1). 30, @sec-llm-degerlendirme-boyut ve -raporlama'yı çağırıyor.
+- **24:** 30 “etki” eksenini son durum olarak sürdürüyor. `oda_ayir` sırası (önce idempotency, sonra çakışma) ve onay kapısı 24 ile aynı.
+- **29:** sonu artık 30'a geçiyor (“yolu sonuçtan ayrı ölçüyor”); 30'un açılışı bununla uyumlu.
+- **Diğer bölümlerin 30'a bağlı kavramları korundu:**
+  - 32: sonuç ile izlenen adımlar;
+  - 33: sonlanma oranı;
+  - 34: doğru cevap başına maliyet ve regresyon disiplini;
+  - 35: regresyon disiplini;
+  - Ek D: değerlendirici düzeneği;
+  - Ek E: `-lab`.
+  - 23'teki `@sec-ajan-degerlendirme'da` eki doğru (30 → “otuz” → 'da).
 
 ### 31 · Servis ve Çıkarım Altyapısı
 

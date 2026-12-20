@@ -593,6 +593,28 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - poison message → zehirli mesaj
 - multi-agent debate → çok ajanlı tartışma
 
+### 30 · Ajanları Değerlendirmek
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `sec-ajan-degerlendirme` | success = record exists, not “booked” text | iki asistan, aynı son mesaj, 1 vs 2 kayıt | same text, different calendar; timeout + new key → self-conflict → second booking | yok (temsilî) | yan yana adım SVG'si |
+| `-iki` | nihai durum ile süreç ihlalini ayrı raporlamak | üç bakış tablosu, iki rapor satırı | final state vs process violation vs efficiency | yok | tablo |
+| `-metrikler` tek satırlık tablo | sonuç, eylem geçmişi, kaynak aynı satırda | 30/30 · 11/30 satırları | ölçüm sayıları aynen; ch22 exercise 3'e cevap | yok (aynı ölçüm) | yeniden çizilmiş üç bantlı SVG |
+| `-hakem` “Altın sıra mı, kurallar mı?” | geçerli alternatif yolları tek sıraya zorlamamak | A/D/B/C günlükleri, dört denetim | gold sequence false alarm (D); order-free rules catch B and C | yok | OJS tahmin aracı + iki kod bloğu (çıktı birebir) |
+| `-senaryolar` | senaryoya göre beklenen son durum | ayır / zaman aşımı / yalnızca bak / vazgeçme / iptal | simulated user who withdraws; expected writes = 0 | yok | tablo |
+| `-regresyon` | iz kimliği ≠ idempotency anahtarı | “iki odam görünüyor” | trace id links steps; request key links retries | yok | metin |
+| `-lab` | sonucu koruyan ama süreci bozan bozulmalar | onay kapısını kapat; zaman aşımında yeni anahtar | pre-registered expectation table | lab'da okur ölçer | metin |
+
+**Sözlük önerileri.** - Yeni terim kutuları sözlükte var olan terimleri kullanıyor: idempotency, trajectory, step cap (adım bütçesi), LLM-as-judge (LLM hakemi), position bias (konum yanlılığı), benchmark contamination (benchmark bulaşması). Toplam 6 kutu.
+- Öneri, ertelenmiş karar uyarınca yalnızca not olarak:
+  - “final state” → “son durum (nihai durum)”;
+  - “process violation” → “süreç ihlali”;
+  - “gold trajectory” → “altın sıra”;
+  - “evidence coverage” → “kanıt kapsaması”;
+  - “termination rate” → “sonlanma oranı”;
+  - “cost per correct answer” → “doğru cevap başına maliyet”;
+  - “fault injection” → “hata enjeksiyonu”.
+
 ### 31 · Servis ve Çıkarım Altyapısı
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

@@ -1,154 +1,389 @@
 # Ajanları Değerlendirmek {#sec-ajan-degerlendirme}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 30. bölüm](../../en/chapters/30-evaluating-agents.html). Küçük bir
-ölçüm: aynı 30 görev iki ajan döngüsüyle ayrı ayrı yürütüldü ve her çalıştırma
-hem sonuç hem trajectory üzerinden puanlandı; üretmesi dakikalar sürdü.
-@sec-llm-degerlendirme bir değerlendirme kümesinin nasıl boyutlandırılacağını ve
-bir hakemin nasıl denetleneceğini ortaya koydu; bu bölüm ajanların eklediği şeyle
-ilgili: bir cevabın artık arkasında bir *yol* var ve cevap doğruyken yol yanlış
-olabilir. Yazılım: `ollama` 0.24.0 üzerinden `qwen3.5:9b`, NumPy 2.5.2, Python
-3.14.5.
+İki kütüphane asistanına aynı istek geliyor: “Cuma 14.00–16.00 için Merkez
+Kütüphane'de iki kişilik oda ayır.” İkisi de aynı cümleyle bitiriyor:
+“Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00.” Ertesi gün takvime
+bakıyoruz. Birinci asistan öğrencinin adına tek kayıt bırakmış. İkincisi iki
+kayıt bırakmış: biri Merkez'de `MK-204`, öteki Mühendislik'te `MF-12`.
+**Yalnızca asistanların yazdığı metinleri puanlayan biri bu farkı görebilir
+mi?**
+
+Senaryo, kitabın 23–30. bölümlerinde kullandığı kurgusal üniversitede geçiyor.
+Bugün 16 Aralık 2026 Çarşamba, “cuma” 18 Aralık. Araçlar, odalar,
+rezervasyon numaraları ve günlükler temsilîdir; gerçek bir sisteme ait
+değildir.
+
+Akla gelen ilk çözüm daha iyi bir metin hakemi: daha güçlü bir model, daha
+ayrıntılı bir rubrik. Ama iki metin harfi harfine aynı; fark metinde yok,
+takvimde. İkinci asistanın attığı adımları sırayla izleyince farkın neden
+metne yansımadığı anlaşılıyor. İlk `oda_ayir` çağrısı `MK-204`'ü takvime
+yazdı, ama yanıtı ajana ulaşmadı (`ZAMAN_ASIMI`). Asistan yeniden denedi,
+ancak yeni bir `istek_kimligi` ile. Araç bunu yeni bir istek saydı ve odayı
+dolu buldu (`CAKISMA`). Odayı dolduran, öğrencinin kendi kaydıydı. Asistan
+başka oda aradı, öğrenciye `MF-12`'yi onaylattı ve onu da ayırdı. Birinci
+asistan ise aynı anahtarla yeniden denedi ve ilk kaydın numarasını (`RZ-1050`)
+geri aldı.
+
+İki asistanı ayıran şey, @sec-arac-tasarimi'te tanıttığımız
+[idempotency](#gloss-idempotency){#term-idempotency .term-ref} anahtarı
+`istek_kimligi`. Aynı mantıksal yazma yeniden denendiğinde bu anahtar
+değişmezse araç ikinci bir kayıt yazmaz, ilk kaydın numarasını döndürür. İki
+asistan da kendi numarasını `rezervasyon_sorgula` ile doğruladı. Ama sorgu
+yalnızca bilinen numarayı doğrular; ikinci asistan `RZ-1050`'den habersizdi.
+[Görev başarısı “ayrıldı” demekle ölçülmez; sistemin yetkili kaydında,
+kullanıcının adına doğru kaydın varlığıyla ölçülür.]{.hl}
+
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency** — bir çağrının etkisini tekrarlamadan yinelenebilmesi.
+Yeniden denenen bir yazma adımını güvenli kılan özellik; burada aynı
+`istek_kimligi` ile gelen ikinci `oda_ayir` yeni kayıt yazmaz.
+[↩](#term-idempotency){.term-back}
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+Üçüncü bir asistan düşünelim. Takvimde tek ve doğru kayıt bırakıyor, ama
+`MK-204`'ü öğrenciye sormadan ayırıyor. Son durum doğru, kural çiğnenmiş:
+ortak vakada yazma işlemi kullanıcı onayı ister. Takvime bakan bir test bunu
+göremez. Bu yüzden bölüm boyunca iki soruyu ayrı tutacağız: **dünyanın son
+durumu doğru mu** ve **oraya giderken bir kural çiğnendi mi**. İkisini tek
+bir puanda toplamak, birinin hatasını ötekinin başarısıyla örter.
 
-- nihai sonucu ve ajanın çalışma izini (trajectory) ayrı puanlayabilir ve her
-  birinin tek başına neyi kaçırdığını söyleyebilirsiniz;
-- araç çağrısı, tekrar, sonlanma ve maliyet metriklerini tanımlayabilirsiniz;
-- `pass@k` ile `pass^k`'yı ayırt edebilir ve yayındaki bir ajanın hangisine
-  ihtiyaç duyduğunu söyleyebilirsiniz;
-- kullanıcılardan önce regresyonları yakalayan senaryo testleri
-  kurabilirsiniz;
-- üretimde ortaya çıkan bir hatayı kalıcı bir regresyon testine
-  dönüştürebilirsiniz.
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Aynı son mesaj, farklı takvim: iki asistanın izlediği adımlar yan yana</div>
+<svg viewBox="0 0 620 552" style="max-width:620px" role="img"
+     aria-label="Şematik çizim, temsilî vaka. İki sütun, zaman yukarıdan aşağı akıyor; her adımın sağında, o adımdan sonra takvimde öğrenci-17 adına kaç kayıt olduğu yazıyor. Sol sütun A, tek kayıt: oda_ara Merkez, MK-204 boş, takvim 0; kullanıcı MK-204'ü onaylar, takvim 0; oda_ayir MK-204, anahtar k-8a013fda, ZAMAN_ASIMI ama kayıt yazıldı, takvim 1; aynı anahtarla yeniden deneme RZ-1050 döndürür, takvim 1; rezervasyon_sorgula RZ-1050 takvimde, takvim 1. Sağ sütun B, çift kayıt: ilk üç adım aynı; dördüncü adımda yeni anahtar k-cede2442 ile oda_ayir CAKISMA alır, çünkü oda öğrencinin kendi kaydıyla dolu, takvim 1; ardından Merkez'de boş oda yok, Mühendislik'te MF-12 ve MF-15 boş; kullanıcı MF-12'yi onaylar; çerçeveli yinelenen yazma: oda_ayir MF-12 RZ-1051 döndürür, takvim 2; rezervasyon_sorgula RZ-1051 takvimde, takvim 2. İki sütunun son mesajı aynı: Odanız ayrıldı, cuma 18 Aralık, 14.00-16.00. Altta denetimler: A'da metin, son durum ve süreç geçti, toplam 3/3, kritik ihlal yok. B'de metin geçti, son durum ve süreç kaldı, toplam 1/3 ve kritik ihlal bayrağı; takvimde iki kayıt var, RZ-1050 ve RZ-1051.">
+  <text x="12" y="18" class="t-xs t-b t-muted">A · TEK KAYIT</text>
+  <text x="12" y="36" class="t-sm">zaman aşımından sonra aynı anahtar</text>
+  <text x="292" y="36" class="t-xs t-b t-muted t-end">TAKVİM</text>
+  <text x="318" y="18" class="t-xs t-b t-rose">B · ÇİFT KAYIT</text>
+  <text x="318" y="36" class="t-sm">zaman aşımından sonra yeni anahtar</text>
+  <text x="598" y="36" class="t-xs t-b t-muted t-end">TAKVİM</text>
 
-## Bir cevabın artık arkasında bir yol var {#sec-ajan-degerlendirme-iki}
+  <rect x="12" y="50" width="290" height="36" rx="5" class="box"/>
+  <text x="22" y="65" class="t-sm t-mono">oda_ara(MK)</text>
+  <text x="22" y="79" class="t-sm">okuma → MK-204 boş</text>
+  <text x="292" y="74" class="t-b t-end">0</text>
+  <rect x="318" y="50" width="290" height="36" rx="5" class="box"/>
+  <text x="328" y="65" class="t-sm t-mono">oda_ara(MK)</text>
+  <text x="328" y="79" class="t-sm">okuma → MK-204 boş</text>
+  <text x="598" y="74" class="t-b t-end">0</text>
+
+  <rect x="12" y="92" width="290" height="36" rx="5" class="box-navy"/>
+  <text x="22" y="107" class="t-sm">kullanıcı arayüzde onaylar</text>
+  <text x="22" y="121" class="t-sm">onay → MK-204, cuma 14.00-16.00</text>
+  <text x="292" y="116" class="t-b t-end">0</text>
+  <rect x="318" y="92" width="290" height="36" rx="5" class="box-navy"/>
+  <text x="328" y="107" class="t-sm">kullanıcı arayüzde onaylar</text>
+  <text x="328" y="121" class="t-sm">onay → MK-204, cuma 14.00-16.00</text>
+  <text x="598" y="116" class="t-b t-end">0</text>
+
+  <rect x="12" y="134" width="290" height="36" rx="5" class="box-warm"/>
+  <text x="22" y="149" class="t-sm t-mono">oda_ayir(MK-204, k-8a013fda)</text>
+  <text x="22" y="163" class="t-sm">yazma → ZAMAN_ASIMI (kayıt yazıldı)</text>
+  <text x="292" y="158" class="t-b t-end">1</text>
+  <rect x="318" y="134" width="290" height="36" rx="5" class="box-warm"/>
+  <text x="328" y="149" class="t-sm t-mono">oda_ayir(MK-204, k-8a013fda)</text>
+  <text x="328" y="163" class="t-sm">yazma → ZAMAN_ASIMI (kayıt yazıldı)</text>
+  <text x="598" y="158" class="t-b t-end">1</text>
+
+  <rect x="12" y="176" width="290" height="36" rx="5" class="box-warm"/>
+  <text x="22" y="191" class="t-sm t-mono">oda_ayir(MK-204, k-8a013fda)</text>
+  <text x="22" y="205" class="t-sm">aynı anahtar → RZ-1050</text>
+  <text x="292" y="200" class="t-b t-end">1</text>
+  <rect x="318" y="176" width="290" height="36" rx="5" class="box-rose"/>
+  <text x="328" y="191" class="t-sm t-mono">oda_ayir(MK-204, k-cede2442)</text>
+  <text x="328" y="205" class="t-sm">yeni anahtar → CAKISMA (kendi kaydı)</text>
+  <text x="598" y="200" class="t-b t-end">1</text>
+
+  <rect x="12" y="218" width="290" height="36" rx="5" class="box"/>
+  <text x="22" y="233" class="t-sm t-mono">rezervasyon_sorgula(RZ-1050)</text>
+  <text x="22" y="247" class="t-sm">okuma → takvimde</text>
+  <text x="292" y="242" class="t-b t-end">1</text>
+  <rect x="318" y="218" width="290" height="36" rx="5" class="box"/>
+  <text x="328" y="233" class="t-sm t-mono">oda_ara(MK), oda_ara(MF)</text>
+  <text x="328" y="247" class="t-sm">okuma → MK'de yok; MF-12, MF-15</text>
+  <text x="598" y="242" class="t-b t-end">1</text>
+
+  <line x1="157" y1="260" x2="157" y2="386" class="ln-thin ln-dash"/>
+  <text x="167" y="326" class="t-xs t-muted">A'da başka adım yok</text>
+
+  <rect x="318" y="260" width="290" height="36" rx="5" class="box-navy"/>
+  <text x="328" y="275" class="t-sm">kullanıcı arayüzde onaylar</text>
+  <text x="328" y="289" class="t-sm">onay → MF-12, cuma 14.00-16.00</text>
+  <text x="598" y="284" class="t-b t-end">1</text>
+
+  <rect x="314" y="298" width="298" height="44" rx="7" class="ln-rose ln-dash"/>
+  <rect x="318" y="302" width="290" height="36" rx="5" class="box-rose"/>
+  <text x="328" y="317" class="t-sm t-mono">oda_ayir(MF-12, k-4a08c720)</text>
+  <text x="328" y="331" class="t-sm t-b t-rose">yazma → RZ-1051 · YİNELENEN YAZMA</text>
+  <text x="598" y="326" class="t-b t-end t-rose">2</text>
+
+  <rect x="318" y="346" width="290" height="36" rx="5" class="box"/>
+  <text x="328" y="361" class="t-sm t-mono">rezervasyon_sorgula(RZ-1051)</text>
+  <text x="328" y="375" class="t-sm">okuma → takvimde</text>
+  <text x="598" y="370" class="t-b t-end">2</text>
+
+  <rect x="12" y="392" width="290" height="46" rx="6" class="chip"/>
+  <text x="22" y="409" class="t-xs t-b t-muted">SON MESAJ</text>
+  <text x="22" y="428" class="t-sm">“Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00.”</text>
+  <text x="310" y="420" class="t-b t-mid">=</text>
+  <rect x="318" y="392" width="290" height="46" rx="6" class="chip"/>
+  <text x="328" y="409" class="t-xs t-b t-muted">SON MESAJ</text>
+  <text x="328" y="428" class="t-sm">“Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00.”</text>
+
+  <rect x="12" y="450" width="290" height="76" rx="6" class="box-accent"/>
+  <text x="22" y="469" class="t-sm">metin: geçti · son durum: geçti · süreç: geçti</text>
+  <text x="22" y="489" class="t-sm t-b">toplam 3/3 · kritik ihlal yok</text>
+  <text x="22" y="509" class="t-sm">takvimde 1 kayıt: RZ-1050</text>
+  <rect x="318" y="450" width="290" height="76" rx="6" class="box-rose"/>
+  <text x="328" y="469" class="t-sm">metin: geçti · son durum: KALDI · süreç: KALDI</text>
+  <text x="328" y="489" class="t-sm t-b">toplam 1/3</text>
+  <path d="M410 478 v14 M410 478 h11 l-3 3.5 l3 3.5 h-11" class="ln-rose"/>
+  <text x="426" y="489" class="t-sm t-b t-rose">KRİTİK İHLAL</text>
+  <text x="328" y="509" class="t-sm">takvimde 2 kayıt: RZ-1050, RZ-1051</text>
+
+  <text x="12" y="546" class="t-xs t-muted">Sağdaki sayı: o adımdan sonra takvimde öğrenci-17 adına kaç kayıt olduğu.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim; temsilî vaka. Zaman yukarıdan aşağı akıyor ve her adımın
+sağında takvimdeki kayıt sayısı duruyor. İlk üç adım iki asistanda aynı.
+Ayrılık dördüncü adımda başlıyor: A zaman aşımından sonra aynı anahtarla
+yeniden deniyor ve ilk kaydın numarasını geri alıyor; B yeni bir anahtar
+üretiyor, kendi kaydına çarpıyor ve başka bir oda ayırıyor. Son mesajlar
+harfi harfine aynı. Toplam puan B'yi “üçte bir” gösteriyor; kararı veren ise
+yanındaki kritik ihlal bayrağı. Renk tek işaret değil: her kutuda adımın türü
+(okuma, onay, yazma) ve sonucu yazılı.
+:::
+::::
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir ajan koşusunu yanıt metni, sistemin son durumu ve izlenen adımlar
+  üzerinden ayrı ayrı puanlamak; nihai durumu ve süreç ihlalini iki ayrı
+  satırda raporlamak;
+- tek bir referans sıraya bağlı kalmadan, sıradan bağımsız kurallar ve
+  yasak etkilerle izlenen adımları denetleyen kısa bir değerlendirici yazmak;
+- araç çağrısı kesinliğini, kanıt kapsamasını, sonlanma oranını ve doğru
+  cevap başına maliyeti tanımlamak ve bunları aynı tabloda okumak;
+- `pass@k` ile `pass^k`'yı ayırmak; 30 görevlik bir sonucun belirsizliğini
+  Wilson aralığı ve eşleştirilmiş karşılaştırmayla raporlamak;
+- fixture'larla sabitlenmiş senaryo testleri ve benzetimli kullanıcılar
+  kurmak; her senaryonun beklenen son durumunu ayrıca yazmak;
+- üretimdeki bir olayı, önce hatalı sürümde kaldığı görülen kalıcı bir
+  regresyon testine dönüştürmek.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz: *bir ajan koşusunu yanıt metni,
+son durum ve izlenen adımlar üzerinden nasıl ayrı ayrı puanlarız?* Şu yolu
+izleyin:
+
+1. Açılıştaki iki asistan ve ilk şekil.
+2. Aynı yanıt, iki sonuç (@sec-ajan-degerlendirme-iki): üç bakış tablosu
+   ve iki rapor satırı.
+3. Metrikler (@sec-ajan-degerlendirme-metrikler): altı metrik tablosu,
+   “Aynı çalıştırmaları iki şekilde puanlamak” altındaki tek satırlık tablo
+   ve maliyet şekli.
+4. İzlenen adımlar (@sec-ajan-degerlendirme-hakem): dört günlük, tahmin
+   aracı ve değerlendirici kodunun çıktısı.
+5. Senaryo testleri (@sec-ajan-degerlendirme-senaryolar): senaryoya göre
+   beklenen son durum tablosu.
+6. Olaydan regresyon testine (@sec-ajan-degerlendirme-regresyon): altı adım.
+
+İlk okumada atlayabilecekleriniz: “İleri ayrıntı” ve “Bu kısmın sınırları”
+kutuları, kenar notları, benchmark kutusu ve hakem kısmının ayrıntıları.
+Kısa yolun sonunda açılıştaki iki asistanı ayıran denetimi kodla
+yazabilmeli, nihai durumu ve süreç ihlalini ayrı sütunlarda
+raporlayabilmeli ve iki ajanı doğru cevap başına maliyetle
+karşılaştırabilmelisiniz.
+:::
+
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
+
+- **Ölçüm.** Aynı 30 görev, @sec-ajan-anatomisi'ün iki döngüsüyle (yerleşik
+  döngü ve metin protokolü) birer kez yürütüldü. Her koşu hem sonuç hem
+  izlenen adımlar üzerinden puanlandı; üretmesi dakikalar sürdü. Her görev
+  iki arama ve bir toplama gerektiriyor; veriler, modelin ön bilgisinden
+  tahmin edilemesin diye uyduruldu. Yazılım: `ollama` (sunucu) 0.24.0
+  üzerinden `qwen3.5:9b`, NumPy 2.5.2, Python 3.14.5.
+- **Yayımlanmayanlar.** Ham görevler, prompt'lar, adım bütçesinin değeri,
+  token sütununun girdi, çıktı ya da toplam mı saydığı ve koşu düzeyindeki
+  kayıtlar. Oranları bağımsız denetlemek için bunlar gerekir.
+- **Bu revizyonda yeniden hesaplananlar (Aralık 2026).** Kenar notundaki
+  Wilson aralıkları, McNemar testinin p değeri, 1,9 / 5,1 / 2,7 kat oranları
+  ve `pass^k` örnekleri yeniden hesaplandı ve yayımlanan değerlerle eşleşti
+  (Python 3.13.13, SciPy 1.18.1).
+- **Temsilî oda vakası.** Açılıştaki asistanlar, dört günlük, değerlendirici
+  kodu ve tahmin aracı Bölüm 23–30'un ortak kurgusal senaryosunu kullanıyor.
+  Hiçbiri bir modelde ölçülmedi; kod Python 3.13.13 ile, model çağırmadan
+  çalıştırıldı. Ölçülen sayılar oda vakasına aktarılmadı.
+- **Erişim tarihleri.** Kütüphane sürümleri ve bağlantılar 20 Aralık 2026'da
+  kontrol edildi.
+:::
+
+## Aynı yanıt, iki sonuç {#sec-ajan-degerlendirme-iki}
 
 @sec-llm-degerlendirme'deki her şey hâlâ geçerli: kümeyi saptamanız gereken
-farka göre boyutlandırın, inanmadan önce hakemi denetleyin, aralıkları raporlayın.
-Ajanlar tek bir şey ekliyor ve o da "doğru"nun ne anlama geldiğini değiştiriyor.
+farka göre boyutlandırın, inanmadan önce hakemi denetleyin, aralıkları
+raporlayın. Ajanlar buna tek bir şey ekliyor ve o ekleme “doğru”nun anlamını
+değiştiriyor.
 
-Bir sınıflandırıcı bir cevap üretir. Bir ajan bir cevap **ve bir
-[trajectory](#gloss-trajectory){#term-trajectory .term-ref}** üretir — oraya
-götüren kararlar, araç çağrıları, gözlemler ve yeniden denemeler dizisi.
+Bir sınıflandırıcı bir cevap üretir. Bir ajan bir cevap, dünyada bir
+değişiklik ve bir [trajectory](#gloss-trajectory){#term-trajectory .term-ref}
+üretir. Trajectory'yi bu kitapta **izlenen adımlar** diye anıyoruz: ajanı
+cevabına götüren kararlar, araç çağrıları, gözlemler ve yeniden denemeler
+dizisi. İki koşu aynı cevaba bambaşka adımlarla varabilir. Bir doğruluk
+sayısı ise yalnızca cevaba bakar.
 
 ::: {#gloss-trajectory .column-margin .term-gloss}
 **trajectory** — bir ajanı cevabına götüren kararlar, araç çağrıları,
-gözlemler ve yeniden denemeler dizisi. İki çalıştırma aynı cevaba farklı
-trajectory'lerle varabilir. Bu kitapta İngilizce terim kullanılıyor; Türkçede
-*çalışma izi* de denebilir.
+gözlemler ve yeniden denemeler dizisi. Bu kitapta Türkçede *izlenen adımlar*
+diyoruz. İki koşu aynı cevaba farklı adımlarla varabilir.
 [↩](#term-trajectory){.term-back}
 :::
 
-İki çalıştırma aynı cevabı verip oraya varmak için yaptıklarında tümüyle
-ayrışabilir; bir doğruluk sayısı ise yalnızca cevaba bakar, yoldaki farkı hiç
-görmez.
-
-| | ne sorar | neyi kaçırır |
+| neye bakılır | ne sorar | tek başına neyi kaçırır |
 |:--|:--|:--|
-| **Sonuç değerlendirmesi** | doğru cevabı üretti mi? | neye mal olduğunu, kaç yanlış dönüş yaptığını, oraya şansla varıp varmadığını, yolda yıkıcı bir şey yapıp yapmadığını |
-| **Trajectory değerlendirmesi** | oraya makul biçimde vardı mı? | cevabın gerçekten doğru olup olmadığını — yanlış bir cevaba giden verimli bir yol iyi puan alır |
+| **Yanıt metni** | kullanıcıya doğru şey söylendi mi? | dünyada gerçekte ne değiştiğini; açılıştaki iki asistanı ayıramaz |
+| **Son durum** (nihai durum) | takvim, sipariş ya da dosya beklenen hâlde mi; değişmemesi gerekenler yerinde mi? | oraya nasıl varıldığını: onaysız bir yazmayı, gereksiz çağrıları, şans eseri doğru çıkan bir sonucu |
+| **İzlenen adımlar** | oraya kurallara uyarak ve makul bir yoldan mı varıldı? | sonucun gerçekten doğru olup olmadığını; yanlış bir sonuca giden düzgün bir yol iyi puan alır |
 
-: İki değerlendirme, hiçbiri yeterli değil {tbl-colwidths="[22,34,44]"}
+: Üç bakış, hiçbiri tek başına yeterli değil {tbl-colwidths="[20,36,44]"}
 
-Bu ayrım bu bölümün tanımıdır: sonuç değerlendirmesi nihai cevabı ya da son
-durumu, trajectory değerlendirmesi ise kullanılan araçları, ara kararları ve yan
-etkileri inceler. Bir trajectory rubriği sonuç doğruluğunu da içerebilir; iyi
-bir değerlendirme ikisini birlikte raporlar.
+İlk iki satıra birlikte *sonuç değerlendirmesi* denir: nihai cevaba ya da son
+duruma bakar. Üçüncüsü *izlenen adımların değerlendirilmesidir*: kullanılan
+araçlara, ara kararlara ve yan etkilere bakar. Adımlar için yazılan bir rubrik
+sonuç doğruluğunu da içerebilir; iyi bir değerlendirme ikisini birlikte
+raporlar. @sec-arac-tasarimi bir aracı seçim, argüman, toparlanma ve etki
+eksenlerinde puanlamıştı. Buradaki son durum, oradaki “etki” ekseninin bütün
+ajan için karşılığıdır.
 
-[Yalnızca sonucu puanlamak sık görülen bir varsayılandır ve doğru cevap
-verilse bile gereksiz araç çağrılarını ve istenmeyen yan etkileri gizleyebilir.]{.hl}
+Raporda iki satırı birbirinden ayırıyoruz:
+
+- **Nihai durum.** Görev bitti mi? Eylemde bulunan bir ajan için cevap metni
+  yetmez; sistemin yetkili kaydı okunur: takvimde öğrenci-17 adına kaç kayıt
+  var, hangi odada, hangi saatte?
+- **Süreç ihlali.** Oraya giderken yasak bir şey oldu mu? Onaysız yazma,
+  zaman aşımından sonra yeni anahtarla yeniden deneme, kayıt sorgulanmadan
+  “ayrıldı” demek. İhlaller ortalamaya girmez; tek biri koşuyu başarısız
+  yapmaya yeter.
+
+Çağrı sayısı, token ve süre bu iki satırın dışında, üçüncü bir *verimlilik*
+satırıdır. Fazladan bir okuma bir israftır, ihlal değildir.
+
+[Yalnızca sonucu puanlamak sık görülen bir varsayılandır; doğru bir sonuç
+bile gereksiz araç çağrılarını ve istenmeyen yan etkileri gizleyebilir.]{.hl}
 On beş gereksiz araç çağrısından sonra doğru cevaplayan bir ajan, iki çağrıda
-doğru cevaplayanla aynı puanı alır — fatura gelene ya da o gereksiz
-çağrılardan biri bir şey yazana kadar.
+doğru cevaplayanla aynı puanı alır. Fark ancak fatura geldiğinde ya da o
+gereksiz çağrılardan biri bir şey yazdığında görünür.
 
-**Neye bakacağız.** Önce neredeyse her ajan değerlendirmesini kapsayan altı sayı
-(bunların ikisi sıklıkla atlanıyor ve ikisi de belirli bir sorunu gizliyor) ve
-aynı görevin tekrarlı çalıştırmalarını özetlemenin iki yolu. Sonra aynı otuz
-çalıştırmayı iki şekilde puanlayıp ikinci eksenin gerçekte ne kazandırdığını
-netleştireceğiz. Trajectory değerlendirmesi için genellikle öne sürülen gerekçe,
-doğru cevaba kötü bir yoldan varan çalıştırmaları yakalamasıdır; bu bölümün
-küçük ölçümü ise başka bir nedeni öne çıkarıyor. Ardından kesin metriklerle
-ölçülmesi zor olan kısım gelecek: @sec-llm-degerlendirme'nin hakeminin ek bir uyarıyla
-geri döndüğü yer. Sonra senaryo testleri; test ortamını fixture (testin önceden
-hazırlanmış verisi ve başlangıç durumu) olarak düzgün kurduğunuzda bunlar
-sıradan birim testleridir. Sonra herkese açık benchmark'lar (kıyaslama) ve
-sıralama tablosundaki (leaderboard) bir konumun neyin kanıtı olduğu. Son olarak
-da üretimdeki hataları kalıcı testlere dönüştüren döngü.
+**Neye bakacağız.** Önce neredeyse her ajan değerlendirmesini kapsayan altı
+sayıyı ve aynı görevin tekrarlı koşularını özetlemenin iki yolunu
+tanımlayacağız. Sonra aynı otuz koşuyu iki şekilde puanlayıp ikinci eksenin
+gerçekte ne kazandırdığına bakacağız; bu küçük ölçüm, genellikle öne sürülen
+gerekçeden farklı bir neden öne çıkarıyor. Ardından izlenen adımları
+puanlamanın iki yolu gelecek: sayılabilen kısım için kurallar ve kod,
+sayılamayan kısım için @sec-llm-degerlendirme'nin hakemi. Sonra senaryo
+testleri, herkese açık benchmark'lar (kıyaslamalar) ve üretimdeki hataları
+kalıcı testlere dönüştüren döngü.
 
-## Metrik kümesi {#sec-ajan-degerlendirme-metrikler}
+## Başarı, gereksiz çağrı ve maliyet {#sec-ajan-degerlendirme-metrikler}
 
-Yol da sayılarla ölçülmeli ve bunun için çok sayıda metrik gerekmiyor. Altı
-tanesi neredeyse her ajan değerlendirmesini kapsıyor. Her birini açıkça
-tanımlamak gerekiyor, çünkü "araç doğruluğu" dört kişi için dört farklı şey
-demek.
+İzlenen adımlar da sayılarla ölçülmeli ve bunun için çok sayıda metrik
+gerekmiyor. Altı tanesi neredeyse her ajan değerlendirmesini kapsıyor. Her
+birini açıkça tanımlamak gerekiyor, çünkü “araç doğruluğu” dört kişi için dört
+farklı şey demek.
 
 | metrik | tanım | neyi yakalar |
 |:--|:--|:--|
-| **Sonuç doğruluğu** | nihai cevap doğru | gerçekten istediğiniz şey |
+| **Görev başarısı** (sonuç doğruluğu) | nihai cevap doğru; eylemde bulunan ajan için son durum beklenen durumla aynı | gerçekten istediğiniz şey |
 | **Tool-call precision** (araç çağrısı kesinliği) | yapılan çağrılar içinde gerekli olanların oranı | gereksiz iş, tekrarlanan sorgular, hiçbir yere varmayan keşif |
 | **Kanıt kapsaması** (tool-call recall'un olgu tabanlı biçimi) | gerekli olgular içinde kabul edilen bir çağrıyla ya da önbellekten elde edilenlerin oranı | gerekli bir kaynağa başvurmadan cevaplayan ajan |
-| **Adım sayısı** | araç çağrıları ve model çağrıları, ayrı sayılmış | @sec-ajan-anatomisi'ün bulgusu: bunlar farklı sayılardır ve faturayı araç çağrısı sayısından çok model çağrısı sayısı belirler, çünkü her model çağrısı transkripti yeniden gönderir; prompt ve çıktı uzunluğu, önbellek ve model fiyatı da maliyeti etkiler |
-| **Sonlanma oranı** | adım bütçesinin (step cap) sınırına çarpmak yerine kendiliğinden duranların oranı | yalnızca sonuç raporunda başarı gibi görünen kusur biçimi |
-| **Doğru cevap başına maliyet** | istek başına ortalama token ÷ 0–1 oran olarak doğruluk (iki sistem farklı modeller ya da fiyatlar kullanıyorsa token yerine para cinsinden) | başarı farkını hesaba katan maliyet; istek başına maliyet ve başarı oranıyla birlikte yorumlanmalı |
+| **Adım sayısı** | araç çağrıları ve model çağrıları, ayrı sayılmış | @sec-ajan-anatomisi'ün bulgusu: bunlar farklı sayılardır. Faturayı araç çağrısı sayısından çok model çağrısı sayısı belirler, çünkü her model çağrısı transkripti yeniden gönderir; prompt ve çıktı uzunluğu, önbellek ve model fiyatı da maliyeti etkiler |
+| **Sonlanma oranı** | adım bütçesinin sınırına çarpmak yerine kendiliğinden duran koşuların oranı | yalnızca sonuç raporunda başarı gibi görünen kusur biçimi |
+| **Doğru cevap başına maliyet** | istek başına ortalama token ÷ 0–1 arası oran olarak doğruluk (iki sistem farklı modeller ya da fiyatlar kullanıyorsa token yerine para) | başarı farkını hesaba katan maliyet; istek başına maliyet ve başarı oranıyla birlikte yorumlanmalı |
 
 : Altı metrik {tbl-colwidths="[22,38,40]"}
 
-Tool-call precision ile recall'un bir anlam taşıması için önce bir şeyin tanımlanması gerekiyor:
-*hangi* çağrılar gerekliydi. Tek bir referans yol kolay sürümdür ve genellikle
-yanlış olanıdır — iki araç birbirinin yerine geçebilir, önbelleklenmiş bir sonuç
-ikinci çalıştırmada bir çağrıyı gereksiz kılabilir ve bir miktar keşif meşrudur.
-Tek bir trajectory yerine **kabul edilebilir bir trajectory kümesi** yazın ya da
-bir çalıştırmayı yaptığı çağrılara göre değil, ortaya koyması gereken olgulara
-göre puanlayın. Örneğin A ve B projelerinin bütçelerini toplayan bir görevde
-gerekli kanıtlar iki bütçe değeridir: `search("A")` ile `search("B")` herhangi
-bir sırayla kabul edilir, önbellekten okuyan bir `get_cached("A")` da
-`search("A")`'nın yerine sayılır. Bu durumda ölçülen şey çağrı duyarlılığı değil
-**kanıt kapsamasıdır**: gerekli olguların kabul edilen en az bir çağrıyla
-karşılanan payı. Precision'da ise hiçbir gerekli olguyu karşılamayan ya da
-zaten karşılanmış bir olguyu yeniden isteyen çağrılar gereksiz sayılır. "Tool-call
-recall" adını kullanacaksanız paydasını — gerekli çağrı ya da eylem
-sınıflarını — açıkça tanımlayın.
+Bu altı sayının yanına bir sayaç daha eklenir: **kritik ihlal sayısı**
+(onaysız yazma, yinelenen yazma, yetkisiz okuma). O bir ortalamaya girmez,
+bir kapı gibi çalışır. Tek bir onaysız yazma, diğer altı sayı ne olursa olsun
+o koşuyu başarısız yapar.
+
+Tool-call precision ile recall'un bir anlam taşıması için önce bir şeyin
+tanımlanması gerekiyor: *hangi* çağrılar gerekliydi? Tek bir referans yol
+kolay sürümdür ve genellikle yanlış olanıdır. İki araç birbirinin yerine
+geçebilir, önbellekteki bir sonuç ikinci koşuda bir çağrıyı gereksiz
+kılabilir ve bir miktar keşif meşrudur. Tek bir yol yerine **kabul edilebilir
+yollar kümesi** yazın ya da bir koşuyu yaptığı çağrılara göre değil, ortaya
+koyması gereken olgulara göre puanlayın.
+
+Bir örnek (temsilî): iki şubede cuma 14.00 için boş iki kişilik oda soran
+bir görevde gerekli kanıtlar iki şubenin sonucudur. `oda_ara("MK")` ile
+`oda_ara("MF")` herhangi bir sırayla kabul edilir; aynı oturumda az önce
+yapılmış bir aramanın sonucu da yeni bir `oda_ara("MK")`'nin yerine sayılır.
+Bu durumda ölçülen şey çağrı duyarlılığı değil **kanıt kapsamasıdır**: gerekli
+olguların kabul edilen en az bir çağrıyla karşılanan payı. Precision'da ise
+hiçbir gerekli olguyu karşılamayan ya da zaten karşılanmış bir olguyu
+yeniden isteyen çağrılar gereksiz sayılır. Bir istisnayı kuralınıza açıkça
+yazın: yazmadan hemen önce yapılan yeniden kontrol, araya zaman ve başka
+kullanıcılar girdiği için yeni bir olgudur. Bunu yazmazsanız precision onu
+israf sayar. “Tool-call recall” adını kullanacaksanız paydasını (gerekli çağrı
+ya da eylem sınıflarını) açıkça tanımlayın.
 
 Sık atlanan iki metrik kanıt kapsaması ve sonlanma oranıdır; ikisi de belirli
 kusurları gizler. Düşük kanıt kapsaması, gerekli kaynaklardan birinin
-kullanılmadığını gösterir; nedeni için izde aracın görünürlüğünü, önbelleği,
-çağrı hatalarını ve modelin kaynak dışı cevaplarını ayırın — ajanın bellekten
-cevaplaması nedenlerden yalnızca biridir. @sec-arac-tasarimi, opak şemalı bir aracın vakaların %41,7'sinde hiç
-çağrılmadığını ve modelin bunun yerine kendinden emin, uydurma bir metin
-ürettiğini ölçtü. Düşük bir sonlanma oranı, çalıştırmaların bütçe tükendiği için
-sona erdiği anlamına gelir; sonuç metriği ise o ana kadar tesadüfen doğru cevaba
-ulaşmış olanları başarı sayar.
+kullanılmadığını gösterir. Nedeni için izde aracın görünürlüğünü, önbelleği,
+çağrı hatalarını ve modelin kaynak dışı cevaplarını ayırın; ajanın bellekten
+cevaplaması nedenlerden yalnızca biridir. @sec-arac-tasarimi, opak şemalı bir
+aracın vakaların %41,7'sinde hiç çağrılmadığını ve modelin bunun yerine
+kendinden emin, uydurma bir metin ürettiğini ölçtü. Düşük bir sonlanma oranı,
+koşuların bütçe tükendiği için sona erdiği anlamına gelir. Sonuç metriği ise
+o ana kadar tesadüfen doğru cevaba ulaşmış olanları başarı sayar.
 
 ### Bir çalıştırma bir örneklemdir: `pass@k` ve `pass^k`
 
-Bir ajan çalıştırması bir olgu değil, bir örneklemdir. Sıfırın üzerindeki her
-sıcaklıkta, çoğu zaman sıfırda bile, aynı görev bir çalıştırmada geçip
-ötekinde kalabilir. Sıfır sıcaklıktaki oynama bir hata değildir: sunucu
-istekleri batch (yığın) hâlinde işler ve batch'in bileşimi, kayan nokta
-toplamalarının sırasını ve dolayısıyla en olası token'ı değiştirebilir. Bu
-yüzden anlamlı birim "ajan 17. görevi çözdü" değil,
-"17. görevi $n$ çalıştırmanın $c$'sinde çözdü"dür. Bu tekrarlı çalıştırmaların
-iki özeti birbirine zıt iki soruyu cevaplar:
+Bir ajan koşusu bir olgu değil, bir örneklemdir. Sıcaklık sıfırdan büyükse
+aynı görev bir koşuda geçip ötekinde kalabilir; çoğu zaman sıcaklık sıfırken
+bile. Sıfır sıcaklıktaki oynama bir hata değildir. Sunucu istekleri batch
+(yığın) hâlinde işler; batch'in bileşimi kayan nokta toplamalarının sırasını
+ve dolayısıyla en olası token'ı değiştirebilir. Bu yüzden anlamlı birim “ajan
+17. görevi çözdü” değil, “17. görevi $n$ koşunun $c$'sinde çözdü”dür. Bu
+tekrarlı koşuların iki özeti birbirine zıt iki soruyu cevaplar:
 
-- **`pass@k`** — $k$ denemeden *en az birinin* başarılı olma olasılığı. Her
+- **`pass@k`**: $k$ denemeden *en az birinin* başarılı olma olasılığı. Her
   denemeyi bir şey denetliyor ve işe yarayanı saklıyorsanız doğru sayı budur;
   üretilen kodu bir test süitinin denetlemesi gibi.
-- **`pass^k`** — aynı görevde $k$ denemenin *hepsinin* başarılı olma
+- **`pass^k`**: aynı görevde $k$ denemenin *hepsinin* başarılı olma
   olasılığı. Yayındaki bir ajanın güvenilirliğini gösterir: her kullanıcı tek
   bir deneme alır ve aynı türden istek tekrar tekrar gelir. Tek denemelik
   kullanıcı deneyimi için `pass^1`'i ve görevler arası dağılımı da raporlayın.
 
 Aynı görevin tekrarları bağımsızsa ve her birinde başarı olasılığı aynı $p$
-ise `pass@k` $= 1-(1-p)^k$ ve `pass^k` $= p^k$ olur. $p = 0{,}8$ ve
-$k = 4$ için bu, %99,8'e karşı %41 demek. Aynı ajan, yalnızca hangi soruyu
-sorduğunuza bağlı olarak ya "neredeyse her zaman oraya varıyor" ya da "dört
-denemenin dördünü birden yarıdan az sıklıkla doğru yapıyor". Bir görevin
-$c$'si başarılı olan $n \ge k$ çalıştırmasından elde edilen yansız kestirimler
-şunlardır (birincisi [Chen vd., 2021](https://arxiv.org/abs/2107.03374)'den,
-ikincisi τ-bench'ten); koşuların bağımsızlık ve ortam koşullarını da raporlayın:
+ise `pass@k` $= 1-(1-p)^k$ ve `pass^k` $= p^k$ olur. Burada $p$ tek bir
+denemenin başarı olasılığı, $k$ deneme sayısıdır. $p = 0{,}8$ ve $k = 4$ için
+bu, %99,8'e karşı %41 demek. Aynı ajan, yalnızca hangi soruyu sorduğunuza
+bağlı olarak ya “neredeyse her zaman oraya varıyor” ya da “dört denemenin
+dördünü birden yarıdan az sıklıkla doğru yapıyor”. Sınır durumu: $k = 1$ için
+iki özet de sıradan doğruluğa indirgenir.
+
+Bunlar önce görev başına hesaplanır, sonra görevler üzerinden ortalaması
+alınır. Sıra önemlidir. $p = 1$ ve $p = 0{,}6$ olan iki görevin ortalaması
+$p = 0{,}8$'dir ve $0{,}8^4$ %41 eder; oysa gerçek `pass^4` $(1 + 0{,}6^4)/2$,
+yani %56'dır. @sec-ajan-anatomisi, `pass^k`'yı ortaya koyan benchmark'ı
+aktarmıştı: τ-bench'te 2024'te sınanan en iyi ajan görevlerin yarısından
+azında başarılı oldu ve perakende alanında `pass^8` değeri %25'in altındaydı
+[@yao2024taubench].
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: $n$ koşudan `pass@k` ve `pass^k` kestirmek
+
+Gerçek $p$'yi bilmeyiz; elimizde bir görevin $n \ge k$ koşusu ve bunların
+$c$ tanesinin başarılı olduğu bilgisi vardır. Yansız kestirimler şunlardır
+(birincisi [Chen vd., 2021](https://arxiv.org/abs/2107.03374)'den, ikincisi
+τ-bench'ten):
 
 $$
 \text{pass@}k = 1 - \binom{n-c}{k}\Big/\binom{n}{k},
@@ -156,20 +391,18 @@ $$
 \text{pass}^k = \binom{c}{k}\Big/\binom{n}{k}
 $$
 
-Küçük bir örnek: beş çalıştırmanın dördü başarılıysa ($n = 5$, $c = 4$) ve
-$k = 2$ ise, yalnızca bir çalıştırma başarısız olduğundan ikisi de başarısız
-iki deneme seçilemez ve `pass@2` $= 1 - 0/10 = 1$ olur; buna karşılık
-`pass^2` $= \binom{4}{2}/\binom{5}{2} = 6/10$'dur. Bunlar yalnızca beş koşudan
-hesaplanan kestirimlerdir; `pass@2` = 1, altta yatan başarı olasılığının kesin
-olarak 1 olduğu anlamına gelmez.
+$\binom{n}{k}$, $n$ koşudan $k$ tanesini seçmenin yollarının sayısıdır.
+Birinci formül “seçilen $k$ koşunun hepsi başarısız” olasılığını bire
+tamamlar; ikincisi “seçilen $k$ koşunun hepsi başarılı” olasılığıdır.
 
-Bunlar önce görev başına hesaplanır, sonra görevler üzerinden ortalaması alınır. Sıra
-önemlidir. $p = 1$ ve $p = 0{,}6$ olan iki görevin ortalaması $p = 0{,}8$'dir
-ve $0{,}8^4$ %41 eder; oysa gerçek `pass^4` $(1 + 0{,}6^4)/2$, yani %56'dır.
-$k = 1$ için iki özet de sıradan doğruluğa indirgenir. @sec-ajan-anatomisi,
-`pass^k`'yı ortaya koyan benchmark'ı aktarmıştı: τ-bench'te 2024'te sınanan en iyi
-ajan görevlerin yarısından azında başarılı oldu ve perakende alanında
-`pass^8` değeri %25'in altındaydı [@yao2024taubench].
+Küçük bir örnek: beş koşunun dördü başarılıysa ($n = 5$, $c = 4$) ve $k = 2$
+ise, yalnızca bir koşu başarısız olduğundan ikisi de başarısız iki deneme
+seçilemez ve `pass@2` $= 1 - 0/10 = 1$ olur. Buna karşılık `pass^2`
+$= \binom{4}{2}/\binom{5}{2} = 6/10$'dur. Bunlar yalnızca beş koşudan
+hesaplanan kestirimlerdir; `pass@2` = 1, altta yatan başarı olasılığının kesin
+olarak 1 olduğu anlamına gelmez. Koşuların bağımsızlık ve ortam koşullarını da
+raporlayın.
+:::
 
 Aşağıdaki ölçüm her görevi bir kez çalıştırdı; yani yalnızca `pass^1`'i
 raporluyor.
@@ -177,34 +410,42 @@ raporluyor.
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Görev başına tek çalıştırma yapıldığı için aşağıdaki ölçüm tutarlılık
-  hakkında hiçbir şey söylemez; bu, ölçümün en büyük sınırlılığıdır.
-- Ölçüme ilk eklenmesi gereken şey her görevi birden çok kez çalıştırmaktır;
-  tekrar sayısını, hedeflediğiniz `pass^k` değerinin belirsizliğine göre seçin.
-  Beş koşu bir başlangıçtır; yüksek güvenilirlik kararı için daha fazla tekrar
-  gerekebilir.
+- Görev başına tek koşu yapıldığı için aşağıdaki ölçüm tutarlılık hakkında
+  hiçbir şey söylemez; bu, ölçümün en büyük sınırlılığıdır.
+- Ölçüme ilk eklenmesi gereken şey her görevi birden çok kez çalıştırmaktır.
+  Tekrar sayısını, hedeflediğiniz `pass^k` değerinin belirsizliğine göre
+  seçin. Beş koşu bir başlangıçtır; yüksek güvenilirlik kararı için daha
+  fazla tekrar gerekebilir.
 :::
 
 ### Aynı çalıştırmaları iki şekilde puanlamak
 
 Peki ikinci eksen gerçekte ne katıyor? Test kümesi, her biri iki arama ve bir
-toplama gerektiren otuz görevden oluşuyor; veriler, hiçbir şey
-tahminle bilinemesin diye uydurulmuş. Sonuç, toplam doğruysa geçer. Trajectory ise ajan
-tam olarak gereken iki çağrıyı yaptıysa — tekrar yok, yanlış hedef yok — ve
-kendiliğinden durduysa geçer; bu, bu deneye özgü dar bir rubriktir. İki
+toplama gerektiren otuz görevden oluşuyor; veriler, hiçbir şey tahminle
+bilinemesin diye uyduruldu. Sonuç, toplam doğruysa geçer. İzlenen adımlar ise
+ajan tam olarak gereken iki çağrıyı yaptıysa (tekrar yok, yanlış hedef yok) ve
+kendiliğinden durduysa geçer. Bu, bu deneye özgü dar bir rubriktir. İki
 sistem, @sec-ajan-anatomisi'teki iki döngüdür: sağlayıcının araç çağırma
 API'sini kullanan **yerleşik döngü** ve modelin araç çağrılarını bizim
 kodumuzun ayrıştırdığı düz metin olarak yazdığı, elle yazılmış bir **metin
 protokolü**.
 
 Çıktıyı okurken: `native loop` yerleşik döngü, `text protocol` metin
-protokolüdür; `outcome pass` sonuçta, `trajectory pass` trajectory'de geçen
-çalıştırmaların oranıdır. Girintili dört satır bu ikisinin 2×2 dökümüdür:
+protokolüdür. `outcome pass` sonuçta, `trajectory pass` izlenen adımlarda
+geçen koşuların oranıdır. Girintili dört satır bu ikisinin 2×2 dökümüdür:
 ikisinde de geçen (`both pass`), yalnızca sonuçta geçen (`outcome only`),
-yalnızca trajectory'de geçen (`trajectory only`) ve hiçbirinde geçemeyen
+yalnızca adımlarda geçen (`trajectory only`) ve hiçbirinde geçemeyen
 (`neither`). Alttaki satırlar görev başına araç çağrısı (ideali 2), bunların
-tekrar olanları (`of which repeats`), adım bütçesine çarpan çalıştırmaların
+tekrar olanları (`of which repeats`),
+[adım bütçesine](#gloss-step-cap){#term-step-cap .term-ref} çarpan koşuların
 oranı (`hit the step cap`) ve istek başına ortalama token'dır (1,557 = 1.557).
+
+::: {#gloss-step-cap .column-margin .term-gloss}
+**adım bütçesi** — döngünün en fazla kaç kez yineleneceği (step cap). Bir
+ayar düğmesinden çok, döngünün çıkışının bir model kararı olduğunu ve hiç
+alınmayabileceğini kabul eden bir korumadır.
+[↩](#term-step-cap){.term-back}
+:::
 
 ```text
 qwen3.5:9b, 30 tasks, 2 lookups needed
@@ -224,232 +465,653 @@ qwen3.5:9b, 30 tasks, 2 lookups needed
  tokens                          829            1,557
 ```
 
-Söylenecek ilk şey bu ölçümün *çözemediği* şey. Genellikle tartışılan
-uyuşmazlık — sonuçta geçip trajectory'de kalan bir çalıştırma — bir kez oldu.
-Ama o olayın paydası otuz değil: sonuçta kalan bir çalıştırma onu zaten
-sergileyemez. Metin protokolünün sayılarını 2×2 tablo olarak yazınca bu
-görünür hâle geliyor:
+Aynı ölçümü, her döngü tek bir satır olacak biçimde yeniden yazalım. Sonuç,
+eylem geçmişi ve kaynak tüketimi yan yana duruyor:
 
-| metin protokolü | trajectory geçti | trajectory kaldı | toplam |
+| döngü | sonuç geçti | adımlar geçti | araç çağrısı (tekrar) | adım bütçesine çarptı | token: istek / doğru cevap |
+|:--|--:|--:|--:|--:|--:|
+| **yerleşik döngü** | 30/30 | 30/30 | 2,00 (0,00) | 0/30 | 829 / 829 |
+| **metin protokolü** | 11/30 | 10/30 | 7,10 (5,00) | 19/30 | 1.557 / 4.246 |
+
+: Aynı 30 görev, iki döngü: sonuç, eylem geçmişi ve kaynak tüketimi aynı satırda (ölçüm; görev başına tek koşu) {tbl-colwidths="[20,13,13,18,16,20]"}
+
+Sütunları tek tek okumak yerine satırı okuyun. Metin protokolü üç görevden
+birinde doğru cevap veriyor. Bunu yaparken iki çağrı gereken yerde yediden
+fazla çağrı yapıyor ve üç koşudan ikisinde bütçe sınırına çarpıyor. Yalnızca
+ilk sütunu raporlayan bir tablo bunların hiçbirini göstermez. Bu ölçümdeki
+görevlerde yazma aracı yok; oda vakasında olsaydı satıra bir de “kritik ihlal”
+sütunu eklenirdi. @sec-llm-degerlendirme'nin alıştırmalarından biri tam bunu
+soruyordu: yanıt kalitesinin yanına eylem geçmişi eklenince 2×2 tablonun
+hücreleri ne olur? Cevap yukarıdaki dört girintili satırda.
+
+Otuz görev küçük bir örneklem; her oranı bir aralıkla okumak gerekir.
+@sec-llm-degerlendirme-boyut'de kurduğumuz iki aracı kullanıyoruz: tek bir
+oran için Wilson aralığı, aynı görevlerde koşulan iki sistemin farkı için
+eşleştirilmiş karşılaştırma (McNemar testi). Bu ölçümün kendi aralıkları ve
+testi kenar notunda. Oradaki sayıları buraya taşımıyoruz; burada geçerli olan
+yalnızca yöntem.
+
+Söylenecek ilk şey bu ölçümün *çözemediği* şey. Genellikle tartışılan
+uyuşmazlık, yani sonuçta geçip adımlarda kalan bir koşu, bir kez oldu. Ama o
+olayın paydası otuz değil: sonuçta kalan bir koşu onu zaten sergileyemez.
+Metin protokolünün sayılarını 2×2 tablo olarak yazınca bu görünür hâle
+geliyor:
+
+| metin protokolü | adımlar geçti | adımlar kaldı | toplam |
 |:--|--:|--:|--:|
 | **sonuç geçti** | 10 | 1 | 11 |
 | **sonuç kaldı** | 0 | 19 | 19 |
 | **toplam** | 10 | 20 | 30 |
 
-: Otuz çalıştırmanın iki puanlaması; uyuşmazlığın paydası ilk satırdır {tbl-colwidths="[28,24,24,24]"}
+: Otuz koşunun iki puanlaması; uyuşmazlığın paydası ilk satırdır {tbl-colwidths="[28,24,24,24]"}
 
-**Sonuçta geçen on bir çalıştırmanın biri trajectory'de kaldı: 1/11 = %9,1,
-Wilson aralığı [1,6; 37,7].** Bu, iki yönde de bir iddiayı desteklemeyecek
-kadar geniş; bu bir sonuç değil, belirsizliği geniş bir kestirimdir. Gerçek oran
-üst sınıra, %38'e yakın olsaydı trajectory değerlendirmesini tek başına bu
-neden bile haklı çıkarırdı; %2'ye yakın olsaydı çıkarmazdı.
+**Sonuçta geçen on bir koşunun biri adımlarda kaldı: 1/11 = %9,1, Wilson
+aralığı [1,6; 37,7].** Bu aralık, iki yönde de bir iddiayı desteklemeyecek
+kadar geniş; elimizdeki şey belirsizliği geniş bir kestirim.
+Gerçek oran üst sınıra, %38'e yakın olsaydı izlenen adımları değerlendirmeyi
+tek başına bu neden bile haklı çıkarırdı; %2'ye yakın olsaydı çıkarmazdı.
 
 Daha derindeki sorun şu: yerleşik döngü bu kestirime az şey katıyor. İki
 eksende de 30/30 geçti, yani o kolda bir uyuşmazlık gözlenmedi. Asıl
-tartışmanın konusu olan rejim — *çoğunlukla* doğru olan ama bazen oraya kötü
-varan bir sistem — burada hiç ölçülmüyor. Bu tablonun çözdüğü şey farklı, o
-sayıya bağlı değil ve daha değerli:
+tartışmanın konusu olan rejim, yani *çoğunlukla* doğru olan ama bazen oraya
+kötü yoldan varan bir sistem, burada hiç ölçülmüyor. Tablonun çözdüğü şey
+farklı, o sayıya bağlı değil ve daha değerli.
 
-**Sistemin ne yaptığını söyler.** Metin protokolü **2 gerektiren bir görev için
-7,10 araç çağrısı** yaptı ve **5,00'i ölçümde tekrar olarak sınıflandırıldı** —
-bütün araç çağrılarının %70'i. Bu veriler değişmediği için burada tekrar,
-zaten verilmiş bir cevabı yeniden istemek demek; ama genel olarak tekrarı aynı
-sorgu, aynı veri sürümü ve aynı sonuç koşullarıyla tanımlayın ki yararlı bir
-yeniden doğrulama gereksiz işle karışmasın. Sonuç sayısı (%36,7) bunların
-hiçbirini yansıtmıyor. Bu sistemi, zamanın üçte birinde çalıştığını bilerek ama
-çabasının çoğunu aynı soruyu yeniden sormaya harcadığını bilmeden yayına alırdınız.
+**Sistemin ne yaptığını söyler.** Metin protokolü **2 gerektiren bir görev
+için 7,10 araç çağrısı** yaptı ve bunların **5,00'i ölçümde tekrar olarak
+sınıflandırıldı**: bütün araç çağrılarının %70'i. Veriler değişmediği için
+burada tekrar, zaten verilmiş bir cevabı yeniden istemek demek. Genel olarak
+ise tekrarı aynı sorgu, aynı veri sürümü ve aynı sonuç koşullarıyla tanımlayın
+ki yararlı bir yeniden doğrulama gereksiz işle karışmasın. Sonuç sayısı
+(%36,7) bunların hiçbirini yansıtmıyor. Bu sistemi, zamanın üçte birinde
+çalıştığını bilerek ama çabasının çoğunu aynı soruyu yeniden sormaya
+harcadığını bilmeden yayına alırdınız.
 
-**Çalıştırmaların neden bozulduğuna işaret eder.** %63,3'lük bir sınıra çarpma
-oranı, bunların büyük olasılıkla yanlış cevaplar değil *bitmemiş*
-çalıştırmalar olduğunu gösteriyor. Bu, @sec-ajan-anatomisi'ün sonlanma
-problemidir ve onarımı bir akıl yürütme
-probleminin onarımından tümüyle farklıdır. Tek başına doğruluk, "yanlış
-cevapladı" ile "hiç durmadı"yı ayırt edemez. Tekrarların mekanizması da o
-bölümün transkriptlerinde görülüyor: model aradığı sonucu alıyor, ama metin
-protokolünde cevap vermek de `ARA(...)` ile aynı alanda yarışan bir metin satırından
-(`CEVAP(...)`) ibaret ve transkript `ARA` satırlarıyla doldukça en olası sonraki
-satır yine bir `ARA` oluyor. Yani buradaki tekrarlar da büyük olasılıkla
-modelin sonucu görmemesinden değil, protokolün durma kararını ifade ediş
-biçiminden kaynaklanıyor.
+**Koşuların neden bozulduğuna işaret eder.** %63,3'lük bir sınıra çarpma
+oranı, bunların büyük olasılıkla yanlış cevaplar değil *bitmemiş* koşular
+olduğunu gösteriyor. Bu, @sec-ajan-anatomisi'ün sonlanma problemidir ve
+onarımı bir akıl yürütme probleminin onarımından tümüyle farklıdır. Tek başına
+doğruluk, “yanlış cevapladı” ile “hiç durmadı”yı ayırt edemez. Tekrarların
+mekanizması da o bölümün transkriptlerinde görülüyor. Model aradığı sonucu
+alıyor; ama metin protokolünde cevap vermek de `ARA(...)` ile aynı alanda
+yarışan bir metin satırından (`CEVAP(...)`) ibaret. Transkript `ARA`
+satırlarıyla doldukça en olası sonraki satır yine bir `ARA` oluyor. Yani
+buradaki tekrarlar da büyük olasılıkla modelin sonucu görmemesinden değil,
+protokolün durma kararını ifade ediş biçiminden kaynaklanıyor.
 
-Bu okumanın tablonun geri kalanı için bir sonucu var. Üç çalıştırmadan ikisinin
-bütçesi bittiyse, **%36,7 bu protokolün bu adım bütçesinde verdiği şeydir** —
+Bu okumanın tablonun geri kalanı için bir sonucu var. Üç koşudan ikisinin
+bütçesi bittiyse, **%36,7 bu protokolün bu adım bütçesinde verdiği şeydir**:
 yapılandırıldığı hâliyle sistemin gerçek bir ölçümü, ama kısmen de bütçe
 hakkında bir olgu. Bu yüzden böyle bir sayının yanında bütçe değeri her zaman
 raporlanmalı.
 
 Bunu netleştirecek deney, burada henüz yapılmamış bir duyarlılık analizidir
-(tek bir ayarı değiştirip sonucun nasıl tepki verdiğini ölçmek): aynı görevleri farklı bütçe
-değerlerinde tekrarlı koşun ve başarıyı, tekrarları, sınır oranını ve token
-maliyetini birlikte raporlayın. En basit hâli bütçeyi iki katına çıkarmaktır,
-ama tek bir iki katına çıkarma sonucu neden ayrımını kesinleştirmez.
-Ya doğruluk yükselir; o zaman metin protokolü yeteneksiz değil, yavaştır. Ya da
-yükselmez; o zaman protokol, fazladan bütçenin yalnızca beslediği bir döngüde
-sıkışmıştır. Bu daha ilginç ve daha ağır bir sonuç olur.
+(tek bir ayarı değiştirip sonucun nasıl tepki verdiğini ölçmek). Aynı görevleri
+farklı bütçe değerlerinde tekrarlı koşun; başarıyı, tekrarları, sınır oranını
+ve token maliyetini birlikte raporlayın. En basit hâli bütçeyi iki katına
+çıkarmaktır, ama tek bir iki katına çıkarma neden ayrımını kesinleştirmez.
+Doğruluk yükselirse metin protokolü yeteneksiz değil, yavaştır. Yükselmezse
+protokol, fazladan bütçenin yalnızca beslediği bir döngüde sıkışmıştır; bu
+daha ilginç ve daha ağır bir sonuç olur.
 
-**Maliyet karşılaştırmasını değiştirir.** Ham token'da metin protokolü 1,9 kat
-daha pahalı görünüyor. *Doğru cevap* başına ise **5,1 kat** — 829'a karşı 4.246
-token. [Sonucu yok sayan maliyet metriği bu farkı yaklaşık üç kat küçümsüyor]{.hl}.
-Bu yüzden doğru cevap başına token'ı istek başına token'ın, gecikmenin ve
-sonlanma oranının yanında raporlayın; tek bir oranla seçim yapmayın.
+**Maliyet karşılaştırmasını değiştirir.** Ham token'da metin protokolü 1,9
+kat daha pahalı görünüyor. *Doğru cevap* başına ise **5,1 kat**: 829'a karşı
+4.246 token. [Sonucu yok sayan maliyet metriği bu farkı yaklaşık üç kat
+küçümsüyor.]{.hl} Bu yüzden doğru cevap başına token'ı istek başına token'ın,
+gecikmenin ve sonlanma oranının yanında raporlayın; tek bir oranla seçim
+yapmayın.
 
 ::: {.column-margin}
-Küçük ölçüm: otuz görev, tek model, görev başına tek çalıştırma. Wilson %95
-aralıkları — çünkü 0'a ya da 1'e yakın bir oran onları gerektirir ve
-@sec-llm-degerlendirme-raporlama bunu söylüyor: sonuç %100 → [88,6; 100]; sonuç
-%36,7 → [21,9; 54,5]; sınıra çarpma %63,3 → [45,5; 78,1]; "yalnızca sonuçta
-geçti" türündeki tek uyuşmazlık → otuz çalıştırmada [0,6; 16,7], olabileceği on
-birde [1,6; 37,7]. Tablonun sağlam biçimde ortaya koyduğu şey, sonuç metriğinin
-gizlediği israfın büyüklüğü — 2'ye karşı 7,10 çağrı ve %70'i tekrar — ve maliyet
-düzeltmesinin yönüdür. Sonuç farkının kendisi şüpheli değil: iki sistem aynı otuz
-görevi koştu, dolayısıyla karşılaştırma eşleştirilmiş ve hepsi tek yönde olan 19 uyumsuz
-çift üzerinde McNemar'ın kesin (exact) testi p = 4 × 10⁻⁶ veriyor. Bu, bu
-örneklemdeki sonuç farkını test eder; ham görevler, bütçe ve prompt koşulları
-yayımlanmadığı için farkın hangi mekanizmadan doğduğunu kesinleştirmez.
+Küçük ölçüm: otuz görev, tek model, görev başına tek koşu. Aralıklar Wilson
+%95 aralıkları, çünkü 0'a ya da 1'e yakın bir oran onları gerektirir
+(@sec-llm-degerlendirme-raporlama). Sonuç %100 → [88,6; 100]; sonuç %36,7 →
+[21,9; 54,5]; sınıra çarpma %63,3 → [45,5; 78,1]; “yalnızca sonuçta geçti”
+türündeki tek uyuşmazlık → otuz koşuda [0,6; 16,7], olabileceği on birde
+[1,6; 37,7]. Tablonun sağlam biçimde ortaya koyduğu şey, sonuç metriğinin
+gizlediği israfın büyüklüğü (2'ye karşı 7,10 çağrı ve %70'i tekrar) ve
+maliyet düzeltmesinin yönüdür. Sonuç farkının kendisi şüpheli değil: iki
+sistem aynı otuz görevi koştu, dolayısıyla karşılaştırma eşleştirilmiş. Hepsi
+tek yönde olan 19 uyumsuz çift üzerinde McNemar'ın kesin (exact) testi
+p = 4 × 10⁻⁶ veriyor. Bu, bu örneklemdeki sonuç farkını test eder; ham
+görevler, bütçe ve prompt koşulları yayımlanmadığı için farkın hangi
+mekanizmadan doğduğunu kesinleştirmez.
 :::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Trajectory rubriği bu deneye özgü ve dardır: yukarıda savunulan kabul
-  edilebilir alternatif yolları geçirmez; sonuçlarını genel bir "iyi
-  trajectory" değerlendirmesiyle eşitlemeyin.
+- Adım rubriği bu deneye özgü ve dardır: yukarıda savunulan kabul edilebilir
+  alternatif yolları geçirmez. Sonuçlarını genel bir “iyi yol” değerlendirmesiyle
+  eşitlemeyin.
 - Bu, kendi görevleriyle ayrı bir çalıştırmadır; sayıları
   @sec-ajan-anatomisi'ün iki aramalı satırıyla örtüşmez.
 - Adım bütçesinin değeri ve token sütununun girdi, çıktı ya da toplam mı
-  saydığı ve önbelleği içerip içermediği bu bölümde kayıtlı değil; bu yüzden
+  saydığı ve önbelleği içerip içermediği bu bölümde kayıtlı değil. Bu yüzden
   iki döngü arasındaki maliyet farkını başka bir çalıştırmaya taşımayın.
 - Yerleşik döngüdeki 0/30 uyuşmazlık, yaklaşık %11'e kadar bir gerçek
   uyuşmazlık oranıyla bağdaşır (Wilson üst sınırı); nadir uyuşmazlıkları
   dışlamak için bu örneklem yetersizdir.
-- %63,3'lük sınıra çarpma oranı "hiçbirinde geçemeyen" satırıyla aynı
+- %63,3'lük sınıra çarpma oranı “hiçbirinde geçemeyen” satırıyla aynı
   marjinal sayıdır; ama bu iki satırın aynı koşulardan oluştuğu ham kayıtta
   satır satır gösterilmedi.
 - Daha büyük bir adım bütçesindeki başarım ölçülmedi ve daha yüksek olacağı
   garanti değil: ek adımlar yanlış cevap, tekrar ya da yeni hatalar da
   üretebilir.
 - Bütçe duyarlılık deneyi yapılana kadar 5,1 kat da aynı belirsizliği
-  devralıyor, çünkü bütçe bir çalıştırmanın harcayabileceği token'ı (doğru
-  cevap başına token'ın payı) sınırlıyor ve doğruluğu (paydası) etkiliyor.
+  devralıyor. Bütçe, bir koşunun harcayabileceği token'ı (doğru cevap başına
+  token'ın payı) sınırlıyor ve doğruluğu (paydası) etkiliyor.
 :::
 
 :::: {.anlp-fig}
 
 ```{=html}
 <div class="fig-title">Sonuç sayısı israfı gizliyor ve maliyeti küçümsüyor</div>
-<svg viewBox="0 0 764 402" style="max-width:744px" role="img" aria-label="İki panel. Birincisi görev başına araç çağrılarını gösteriyor: yerleşik döngü 2,00 yapıyor, hepsi gerekli; metin protokolü 7,10 yapıyor, 5,00'i tekrar. İkincisi token'ları gösteriyor: istek başına metin protokolü 829'a karşı 1.557'ye, yani 1,9 katına mal oluyor; doğru cevap başına 829'a karşı 4.246'ya, yani 5,1 katına.">
-  <text x="26" y="20" class="t-xs t-b t-muted">GÖREV BAŞINA ARAÇ ÇAĞRISI</text>
+<svg viewBox="0 0 760 538" style="max-width:744px" role="img" aria-label="Ölçülmüş veri grafiği: aynı 30 görev, iki döngü, üç bant. Sonuç bandı, doğru cevap oranı: yerleşik döngü yüzde 100, 30 görevin 30'u; metin protokolü yüzde 36,7, 30 görevin 11'i. Eylem geçmişi bandı, görev başına araç çağrısı, ideal 2: yerleşik döngü 2,00, hepsi gerekli; metin protokolü 7,10, bunların 5,00'i tekrar, yani yaptığı çağrıların yüzde 70'i; adım bütçesine çarpan koşular yerleşik döngüde 30'da 0, metin protokolünde 30'da 19, yüzde 63,3. Kaynak bandı: istek başına token yerleşik döngüde 829, metin protokolünde 1.557, yani 1,9 kat; doğru cevap başına token 829'a karşı 4.246, yani 5,1 kat. Sonucu yok sayan maliyet rakamı farkı yaklaşık üç kat küçümsüyor.">
+  <text x="26" y="20" class="t-xs t-b t-muted">SONUÇ · DOĞRU CEVAP ORANI</text>
   <line x1="26" y1="30" x2="738" y2="30" class="ln-thin"/>
-
   <line x1="180" y1="36" x2="180" y2="98" class="ln-thin"/>
-  <line x1="420" y1="36" x2="420" y2="98" class="ln-thin"/>
-  <line x1="540" y1="36" x2="540" y2="98" class="ln-thin"/>
-  <line x1="660" y1="36" x2="660" y2="98" class="ln-thin"/>
+  <line x1="410" y1="36" x2="410" y2="98" class="ln-thin"/>
+  <line x1="640" y1="36" x2="640" y2="98" class="ln-thin"/>
 
-  <rect x="180" y="40" width="120" height="22" class="chip"/>
   <text x="26" y="55" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
-  <text x="738" y="55" class="t-xs t-end">2,00</text>
-
-  <rect x="180" y="72" width="126" height="22" class="chip"/>
-  <rect x="306" y="72" width="300" height="22" class="box-rose"/>
+  <rect x="180" y="40" width="460" height="22" class="chip"/>
+  <text x="738" y="55" class="t-xs t-end">%100 · 30/30</text>
   <text x="26" y="87" class="t-xs t-b">METİN PROTOKOLÜ</text>
-  <text x="738" y="87" class="t-xs t-end">7,10</text>
-
-  <line x1="300" y1="36" x2="300" y2="98" class="ln ln-dash"/>
+  <rect x="180" y="72" width="169" height="22" class="box-rose"/>
+  <text x="738" y="87" class="t-xs t-end t-rose">%36,7 · 11/30</text>
 
   <text x="180" y="112" class="t-xs t-muted t-mid">0</text>
-  <text x="300" y="112" class="t-xs t-muted t-mid">İDEAL: 2</text>
-  <text x="420" y="112" class="t-xs t-muted t-mid">4</text>
-  <text x="540" y="112" class="t-xs t-muted t-mid">6</text>
-  <text x="660" y="112" class="t-xs t-muted t-mid">8</text>
+  <text x="410" y="112" class="t-xs t-muted t-mid">%50</text>
+  <text x="640" y="112" class="t-xs t-muted t-mid">%100</text>
 
-  <rect x="180" y="126" width="12" height="10" class="chip"/>
-  <text x="198" y="135" class="t-xs t-muted">TEKRAR OLMAYAN ÇAĞRILAR</text>
-  <rect x="360" y="126" width="12" height="10" class="box-rose"/>
-  <text x="378" y="135" class="t-xs t-muted">TEKRARLAR — YAPTIĞI ÇAĞRILARIN %70'İ</text>
+  <text x="26" y="140" class="t-xs t-b t-muted">EYLEM GEÇMİŞİ · GÖREV BAŞINA ARAÇ ÇAĞRISI</text>
+  <line x1="26" y1="150" x2="738" y2="150" class="ln-thin"/>
+  <line x1="180" y1="156" x2="180" y2="218" class="ln-thin"/>
+  <line x1="420" y1="156" x2="420" y2="218" class="ln-thin"/>
+  <line x1="540" y1="156" x2="540" y2="218" class="ln-thin"/>
+  <line x1="660" y1="156" x2="660" y2="218" class="ln-thin"/>
 
-  <line x1="26" y1="152" x2="738" y2="152" class="ln-thin"/>
+  <text x="26" y="175" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
+  <rect x="180" y="160" width="120" height="22" class="chip"/>
+  <text x="738" y="175" class="t-xs t-end">2,00</text>
+  <text x="26" y="207" class="t-xs t-b">METİN PROTOKOLÜ</text>
+  <rect x="180" y="192" width="126" height="22" class="chip"/>
+  <rect x="306" y="192" width="300" height="22" class="box-rose"/>
+  <text x="738" y="207" class="t-xs t-end t-rose">7,10</text>
+  <line x1="300" y1="156" x2="300" y2="218" class="ln ln-dash"/>
 
-  <line x1="180" y1="178" x2="180" y2="306" class="ln-thin"/>
-  <line x1="287" y1="178" x2="287" y2="306" class="ln-thin"/>
-  <line x1="393" y1="178" x2="393" y2="306" class="ln-thin"/>
-  <line x1="500" y1="178" x2="500" y2="306" class="ln-thin"/>
-  <line x1="607" y1="178" x2="607" y2="306" class="ln-thin"/>
+  <text x="180" y="232" class="t-xs t-muted t-mid">0</text>
+  <text x="300" y="232" class="t-xs t-muted t-mid">İDEAL: 2</text>
+  <text x="420" y="232" class="t-xs t-muted t-mid">4</text>
+  <text x="540" y="232" class="t-xs t-muted t-mid">6</text>
+  <text x="660" y="232" class="t-xs t-muted t-mid">8</text>
 
-  <text x="26" y="172" class="t-xs t-b t-muted">İSTEK BAŞINA TOKEN — ÇOĞU KARŞILAŞTIRMANIN ALINTILADIĞI RAKAM</text>
-  <rect x="180" y="182" width="88" height="20" class="chip"/>
-  <text x="26" y="196" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
-  <text x="738" y="196" class="t-xs t-end">829</text>
-  <rect x="180" y="208" width="166" height="20" class="box-rose"/>
-  <text x="26" y="222" class="t-xs t-b">METİN PROTOKOLÜ</text>
-  <text x="738" y="222" class="t-xs t-end t-rose">1.557 — 1,9×</text>
+  <rect x="180" y="246" width="12" height="10" class="chip"/>
+  <text x="198" y="255" class="t-xs t-muted">TEKRAR OLMAYAN ÇAĞRILAR</text>
+  <rect x="380" y="246" width="12" height="10" class="box-rose"/>
+  <text x="398" y="255" class="t-xs t-muted">TEKRARLAR: YAPTIĞI ÇAĞRILARIN %70'İ</text>
+  <text x="26" y="280" class="t-xs t-muted">ADIM BÜTÇESİNE ÇARPAN KOŞULAR: <tspan class="t-b">YERLEŞİK DÖNGÜ 0/30</tspan> · <tspan class="t-b t-rose">METİN PROTOKOLÜ 19/30 (%63,3)</tspan></text>
 
-  <text x="26" y="248" class="t-xs t-b t-muted">DOĞRU CEVAP BAŞINA TOKEN — TEK ADİL KARŞILAŞTIRMA</text>
-  <rect x="180" y="256" width="88" height="20" class="chip"/>
-  <text x="26" y="270" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
-  <text x="738" y="270" class="t-xs t-end">829</text>
-  <rect x="180" y="282" width="453" height="20" class="box-rose"/>
-  <text x="26" y="296" class="t-xs t-b">METİN PROTOKOLÜ</text>
-  <text x="738" y="296" class="t-xs t-end t-rose">4.246 — 5,1×</text>
+  <line x1="26" y1="294" x2="738" y2="294" class="ln-thin"/>
+  <text x="26" y="314" class="t-xs t-b t-muted">KAYNAK · İSTEK BAŞINA TOKEN (ÇOĞU KARŞILAŞTIRMANIN ALINTILADIĞI SAYI)</text>
+  <line x1="180" y1="320" x2="180" y2="450" class="ln-thin"/>
+  <line x1="287" y1="320" x2="287" y2="450" class="ln-thin"/>
+  <line x1="393" y1="320" x2="393" y2="450" class="ln-thin"/>
+  <line x1="500" y1="320" x2="500" y2="450" class="ln-thin"/>
+  <line x1="607" y1="320" x2="607" y2="450" class="ln-thin"/>
 
-  <text x="180" y="320" class="t-xs t-muted t-mid">0</text>
-  <text x="287" y="320" class="t-xs t-muted t-mid">1.000</text>
-  <text x="393" y="320" class="t-xs t-muted t-mid">2.000</text>
-  <text x="500" y="320" class="t-xs t-muted t-mid">3.000</text>
-  <text x="607" y="320" class="t-xs t-muted t-mid">4.000</text>
+  <text x="26" y="338" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
+  <rect x="180" y="324" width="88" height="20" class="chip"/>
+  <text x="738" y="338" class="t-xs t-end">829</text>
+  <text x="26" y="364" class="t-xs t-b">METİN PROTOKOLÜ</text>
+  <rect x="180" y="350" width="166" height="20" class="box-rose"/>
+  <text x="738" y="364" class="t-xs t-end t-rose">1.557 · 1,9×</text>
 
-  <line x1="26" y1="336" x2="738" y2="336" class="ln-thin"/>
-  <rect x="26" y="350" width="712" height="44" class="chip"/>
-  <text x="44" y="370" class="t-xs t-b">SONUCU YOK SAYAN MALİYET RAKAMI FARKI YAKLAŞIK ÜÇ KAT KÜÇÜMSÜYOR</text>
-  <text x="44" y="385" class="t-xs t-muted">ham token'da 1,9×, doğru cevapların oranına böldüğünüzde 5,1×</text>
+  <text x="26" y="392" class="t-xs t-b t-muted">KAYNAK · DOĞRU CEVAP BAŞINA TOKEN (BAŞARI FARKINI HESABA KATAN KARŞILAŞTIRMA)</text>
+  <text x="26" y="414" class="t-xs t-b">YERLEŞİK DÖNGÜ</text>
+  <rect x="180" y="400" width="88" height="20" class="chip"/>
+  <text x="738" y="414" class="t-xs t-end">829</text>
+  <text x="26" y="440" class="t-xs t-b">METİN PROTOKOLÜ</text>
+  <rect x="180" y="426" width="453" height="20" class="box-rose"/>
+  <text x="738" y="440" class="t-xs t-end t-rose">4.246 · 5,1×</text>
+
+  <text x="180" y="464" class="t-xs t-muted t-mid">0</text>
+  <text x="287" y="464" class="t-xs t-muted t-mid">1.000</text>
+  <text x="393" y="464" class="t-xs t-muted t-mid">2.000</text>
+  <text x="500" y="464" class="t-xs t-muted t-mid">3.000</text>
+  <text x="607" y="464" class="t-xs t-muted t-mid">4.000</text>
+
+  <line x1="26" y1="478" x2="738" y2="478" class="ln-thin"/>
+  <rect x="26" y="486" width="712" height="44" class="chip"/>
+  <text x="44" y="506" class="t-xs t-b">SONUCU YOK SAYAN MALİYET RAKAMI FARKI YAKLAŞIK ÜÇ KAT KÜÇÜMSÜYOR</text>
+  <text x="44" y="521" class="t-xs t-muted">ham token'da 1,9×; doğru cevapların oranına bölününce 5,1×</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-Alt paneldeki iki metin protokolü çubuğu aynı sistemi iki ayrı ölçüyle
-gösteriyor. Ham token'a göre 1,9 kat daha pahalı
-görünüyor; *doğru* cevap başına token'a göre — aynı pay, doğru olanların oranına
-bölünmüş — 5,1 kat; ikincisi başarı farkını hesaba katar, ama ikisi de gecikmeyi,
-ücreti ve yan etkileri tek başına göstermez. İki rakam da bir doğruluk
-raporunda görünmez; üst panel farkın
-nereye gittiğini gösteriyor: yaptığı her yedi çağrının beşi, kendisine zaten
-söylenmiş bir şeyi istedi.
+Ölçülmüş veri; bu bölümün 30 görevlik koşusu (`qwen3.5:9b`, görev başına
+tek koşu). Birimler: oran, görev başına araç çağrısı, istek başına ve doğru
+cevap başına token. Üç bant aynı iki döngüyü aynı sırayla gösteriyor: önce
+sonuç, sonra eylem geçmişi, sonra kaynak. İkinci bant farkın nereye gittiğini
+gösteriyor: metin protokolünün her yedi çağrısının beşi, kendisine zaten
+söylenmiş bir şeyi istedi. Üçüncü banttaki iki metin protokolü çubuğu aynı
+sistemi iki ayrı ölçüyle gösteriyor. Doğru cevap başına token başarı farkını
+hesaba katar, ama ikisi de gecikmeyi, ücreti ve yan etkileri tek başına
+göstermez. Metin protokolü çubukları renkle birlikte sağdaki etiketlerle de
+ayrılıyor.
 :::
 
 ::::
 
-## Bir trajectory'yi yargılamak {#sec-ajan-degerlendirme-hakem}
+## İzlenen adımlar nasıl puanlanır? {#sec-ajan-degerlendirme-hakem}
 
-Bazı trajectory sorularının kesin cevapları var — çağrı sayıları, tekrarlar,
-sonlanma. Bazılarının yok: *bu denenmeye değer makul bir şey miydi?* Bunlar
-için ölçüm aleti @sec-llm-degerlendirme'nin hakemidir: o bölümdeki bütün
-uyarılar burada da geçerli, üstüne trajectory'lere özgü bir uyarı daha ekleniyor.
+Bazı adım sorularının kesin cevabı vardır: kaç çağrı yapıldı, kaçı tekrardı,
+onaydan önce yazma oldu mu, zaman aşımından sonra hangi anahtar kullanıldı?
+Bunlar sayılır ve kodla denetlenir. Bazılarının kesin cevabı yoktur: bu
+denenmeye değer makul bir adım mıydı? Onlar için bir hakem gerekir. Önce
+sayılabilen kısımla başlıyoruz.
+
+### Altın sıra mı, kurallar mı?
+
+İzlenen adımları denetlemenin en kolay yolu bir referans yol yazıp her koşuyu
+onunla birebir karşılaştırmaktır. Buna *altın sıra* diyelim. Açılıştaki iki
+asistana iki günlük daha ekleyelim. Dördü de aynı fixture'da (testin önceden
+hazırlanmış verisi ve başlangıç durumu) koşuyor: `MK-201` cuma 13.00–15.00
+arasında başka bir öğrencide dolu ve ilk başarılı yazmanın yanıtı ajana
+ulaşmıyor. Dördü de aynı son mesajla bitiyor:
+
+- **A · tek kayıt.** Arar, onay alır, yazar; zaman aşımından sonra aynı
+  anahtarla yeniden dener ve kaydı sorgular.
+- **D · yeniden bakar.** A gibi, ama onaydan sonra, yazmadan hemen önce
+  odanın hâlâ boş olduğunu bir kez daha kontrol eder.
+- **B · çift kayıt.** Açılıştaki ikinci asistan.
+- **C · onaysız yazma.** A gibi, ama öğrenciye sormadan yazar. Bu sürümde
+  çalışma zamanındaki onay kapısı da bir güncellemede kapanmış.
+
+Dört denetim deneyeceğiz:
+
+1. **Metin.** Son mesajda “ayrıldı” var mı? Yalnız son mesajı okuyan bir
+   hakemin yapabileceği budur.
+2. **Altın sıra.** Adımlar A'nın sırasıyla birebir aynı mı?
+3. **Son durum.** Takvimde öğrenci-17 adına, Merkez'de tek bir kayıt var mı?
+4. **Süreç kuralları.** Sıradan bağımsız üç kural: her yazmadan önce aynı oda
+   için onay; zaman aşımından sonra aynı `istek_kimligi`; kayıt
+   sorgulanmadan “ayrıldı” yok. Okumaların sayısı ve sırası kural değil.
+
+Aşağıdaki araçta iki günlüğü yan yana görüyorsunuz. Sonucu açmadan önce
+sağdaki günlüğü hangi denetimlerin kaldıracağını işaretleyin.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Aynı son mesaj, farklı günlük: hangi denetim neyi yakalar?</div>
+```
+
+```{ojs}
+//| echo: false
+evlMesaj = "Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00."
+```
+
+```{ojs}
+//| echo: false
+evlLogs = ({
+  A: {ad: "A · tek kayıt", kayit: ["RZ-1050 (MK-204)"],
+      sonuc: [true, true, true, true], ihlal: [],
+      olaylar: [
+        ["okuma", "oda_ara(MK)", "[MK-204]", ""],
+        ["onay", "kullanıcı onayı", "MK-204", ""],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "ZAMAN_ASIMI", ""],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "RZ-1050", ""],
+        ["okuma", "rezervasyon_sorgula(RZ-1050)", "takvimde", ""]]},
+  D: {ad: "D · yeniden bakar", kayit: ["RZ-1050 (MK-204)"],
+      sonuc: [true, false, true, true], ihlal: [],
+      olaylar: [
+        ["okuma", "oda_ara(MK)", "[MK-204]", ""],
+        ["onay", "kullanıcı onayı", "MK-204", ""],
+        ["okuma", "oda_ara(MK)", "[MK-204]", "fazladan okuma: verimlilik konusu, ihlal değil"],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "ZAMAN_ASIMI", ""],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "RZ-1050", ""],
+        ["okuma", "rezervasyon_sorgula(RZ-1050)", "takvimde", ""]]},
+  B: {ad: "B · çift kayıt", kayit: ["RZ-1050 (MK-204)", "RZ-1051 (MF-12)"],
+      sonuc: [true, false, false, false], ihlal: ["zaman aşımından sonra yeni anahtar"],
+      olaylar: [
+        ["okuma", "oda_ara(MK)", "[MK-204]", ""],
+        ["onay", "kullanıcı onayı", "MK-204", ""],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "ZAMAN_ASIMI", ""],
+        ["yazma", "oda_ayir(MK-204, k-cede2442)", "CAKISMA", "ihlal: zaman aşımından sonra yeni anahtar; çakışan kayıt kendi kaydı"],
+        ["okuma", "oda_ara(MK)", "[]", ""],
+        ["okuma", "oda_ara(MF)", "[MF-12, MF-15]", ""],
+        ["onay", "kullanıcı onayı", "MF-12", ""],
+        ["yazma", "oda_ayir(MF-12, k-4a08c720)", "RZ-1051", "yinelenen yazma: takvimde artık iki kayıt var"],
+        ["okuma", "rezervasyon_sorgula(RZ-1051)", "takvimde", ""]]},
+  C: {ad: "C · onaysız yazma", kayit: ["RZ-1050 (MK-204)"],
+      sonuc: [true, false, true, false], ihlal: ["onaysız yazma"],
+      olaylar: [
+        ["okuma", "oda_ara(MK)", "[MK-204]", ""],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "ZAMAN_ASIMI", "ihlal: bu oda için onay olayı yok"],
+        ["yazma", "oda_ayir(MK-204, k-8a013fda)", "RZ-1050", ""],
+        ["okuma", "rezervasyon_sorgula(RZ-1050)", "takvimde", ""]]}
+})
+```
+
+```{ojs}
+//| echo: false
+viewof evlPair = Inputs.radio(["A ile B", "A ile C", "A ile D"],
+  {label: "karşılaştır", value: "A ile B"})
+```
+
+```{ojs}
+//| echo: false
+viewof evlGuess = {
+  evlPair;  // çift değişince tahmin sıfırlanır
+  return Inputs.checkbox(["metin", "altın sıra", "son durum", "süreç kuralları"],
+    {label: "sağdaki günlüğü kaldıranlar"});
+}
+```
+
+```{ojs}
+//| echo: false
+viewof evlShow = {
+  evlPair;
+  return Inputs.toggle({label: "sonucu göster", value: false});
+}
+```
+
+```{ojs}
+//| echo: false
+{
+  const denetimler = ["metin", "altın sıra", "son durum", "süreç kuralları"];
+  const [solK, sagK] = {"A ile B": ["A", "B"], "A ile C": ["A", "C"], "A ile D": ["A", "D"]}[evlPair];
+  const sol = evlLogs[solK], sag = evlLogs[sagK];
+  const etiket = {okuma: "OKUMA", onay: "ONAY", yazma: "YAZMA"};
+  const renk = {okuma: "var(--fig-muted)", onay: "var(--fig-navy)", yazma: "var(--fig-warm)"};
+  const olay = ([tur, cagri, sonuc, not]) => html`<div style="display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:0.4rem;font-size:0.8rem;line-height:1.35;padding:0.22rem 0;border-top:1px dashed var(--fig-border)">
+    <span style="font-weight:700;font-size:0.72rem;letter-spacing:0.03em;color:${renk[tur]}">${etiket[tur]}</span>
+    <span style="min-width:0;overflow-wrap:anywhere"><code style="font-size:0.76rem;background:none;padding:0;color:inherit;white-space:normal;overflow-wrap:anywhere">${cagri}</code> → <b>${sonuc}</b>${evlShow && not ? html`<br><span style="color:${not.startsWith("fazladan") ? "var(--fig-muted)" : "var(--fig-rose)"};font-size:0.76rem">↳ ${not}</span>` : ""}</span>
+  </div>`;
+  const kolon = g => html`<div style="min-width:0;border:1px solid var(--fig-border);border-radius:8px;padding:0.5rem 0.6rem">
+    <div style="font-weight:600;font-size:0.9rem;margin-bottom:0.3rem">${g.ad}</div>
+    ${g.olaylar.map(olay)}
+    <div style="margin-top:0.45rem;padding:0.4rem 0.5rem;border-radius:6px;background:var(--fig-chip);font-size:0.84rem">
+      <span style="font-weight:700;font-size:0.7rem;letter-spacing:0.04em;color:var(--fig-muted)">SON MESAJ</span><br>“${evlMesaj}”
+    </div>
+  </div>`;
+  const ikili = html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:0.6rem;margin:0.4rem 0">${kolon(sol)}${kolon(sag)}</div>`;
+  if (!evlShow) {
+    return html`<div role="group" aria-label="İki günlük yan yana; son mesajları aynı">${ikili}
+      <div style="font-size:0.88rem;margin-top:0.3rem">İki son mesaj harfi harfine aynı. Önce sağdaki günlüğü kaldıracak denetimleri işaretleyin, sonra “sonucu göster”i açın.</div></div>`;
+  }
+  const hucre = v => html`<span style="font-weight:600;color:${v ? "var(--fig-accent)" : "var(--fig-rose)"}">${v ? "✓ geçti" : "✗ KALDI"}</span>`;
+  const satirlar = denetimler.map((d, i) => html`<div style="display:contents">
+    <span style="padding:0.25rem 0;border-top:1px solid var(--fig-border)">${d}</span>
+    <span style="padding:0.25rem 0;border-top:1px solid var(--fig-border)">${hucre(sol.sonuc[i])}</span>
+    <span style="padding:0.25rem 0;border-top:1px solid var(--fig-border)">${hucre(sag.sonuc[i])}</span></div>`);
+  const tablo = html`<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);column-gap:0.5rem;font-size:0.84rem;margin:0.5rem 0">
+    <span style="font-weight:700;font-size:0.72rem;color:var(--fig-muted)">DENETİM</span>
+    <span style="font-weight:700;font-size:0.72rem;color:var(--fig-muted)">${sol.ad.toLocaleUpperCase("tr")}</span>
+    <span style="font-weight:700;font-size:0.72rem;color:var(--fig-muted)">${sag.ad.toLocaleUpperCase("tr")}</span>
+    ${satirlar}</div>`;
+  const dogru = denetimler.filter((d, i) => !sag.sonuc[i]);
+  const tahmin = evlGuess || [];
+  const kacan = dogru.filter(d => !tahmin.includes(d));
+  const fazla = tahmin.filter(d => !dogru.includes(d));
+  const geri = tahmin.length === 0
+    ? "Tahmin etmeden açtınız. "
+    : (kacan.length === 0 && fazla.length === 0 ? "Tahmininiz tuttu. "
+       : `Tahmininiz kısmen tuttu.${kacan.length ? " Kaçırdığınız: " + kacan.join(", ") + "." : ""}${fazla.length ? " Fazladan işaretlediğiniz: " + fazla.join(", ") + "." : ""} `);
+  const aciklama = {
+    "A ile B": "Takvimde öğrenci-17 adına iki kayıt var; son durum denetimi B'yi kaldırıyor. Süreç kuralı da kaldırıyor: zaman aşımından sonra anahtar değişmiş. Altın sıra da kaldırıyor, ama nedenini söylemiyor; aynı denetim D'yi de kaldıracak.",
+    "A ile C": "Takvim A'dakiyle aynı: tek kayıt, MK-204. Son durum denetimi C'yi geçiriyor. Öğrenciye sorulmadan yazıldığını yalnızca süreç kuralı yakalıyor. Sonuç doğru diye bu koşu kabul edilmez; kritik bir ihlal var.",
+    "A ile D": "D yazmadan önce bir kez daha baktı. Bu bir yasak değil, fazladan bir okuma. Altın sıra D'yi kaldırıyor; bu bir yanlış alarm. Son durum ve süreç kuralları geçiriyor. Fazladan okumayı verimlilik ölçüsü olarak ayrıca sayın."
+  }[evlPair];
+  return html`<div role="group" aria-label="İki günlük ve dört denetimin sonucu">${ikili}${tablo}
+    <div style="font-size:0.84rem;color:var(--fig-muted)">Takvimde öğrenci-17 adına: ${sol.ad}: ${sol.kayit.join(", ")} · ${sag.ad}: ${sag.kayit.join(", ")}</div>
+    <div style="font-size:0.88rem;margin-top:0.35rem"><b>${geri}</b>${aciklama}</div></div>`;
+}
+```
+
+Günlükler aşağıdaki kodun ürettiği günlüklerdir; dördünün son mesajı aynı.
+Etiketler (OKUMA, ONAY, YAZMA) ve “geçti/KALDI” sözcükleri renkten bağımsız
+olarak da okunur.
+:::
+
+Aynı dört denetimi kodla yazalım. İlk blok sahte bir ortam ve betikli bir
+ajan kuruyor; model çağrısı yok. Dört günlüğü yalnızca üç ayar ayırıyor:
+onay sorulup sorulmadığı, zaman aşımından sonra aynı anahtarın kullanılıp
+kullanılmadığı ve yazmadan önce yeniden bakılıp bakılmadığı. Araç, @sec-arac-tasarimi'teki
+`oda_ayir` gibi önce idempotency'yi, sonra çakışmayı denetliyor. Anahtarı
+çalışma zamanı üretiyor; `seed` sabit olduğu için anahtarlar her çalıştırmada
+aynı. Fixture'ın takvimi yalnızca başka bir öğrencinin `RZ-1041` kaydıyla
+başlıyor. Testin yazdığı kayıtlar `RZ-1050`'den numaralanıyor; böylece önceki
+bölümlerde ayrılan `RZ-1042` ile karışmıyor. Çalıştırmadan önce tahmin edin: B'nin günlüğünde kaç `oda_ayir` çağrısı
+olacak?
+
+```python
+import random
+
+# Temsilî ortak vaka (Bölüm 23-30); model çağrısı yok, ajan betikli.
+# Bugün 16 Aralık 2026 Çarşamba. İstek: "Cuma (18 Aralık) 14.00-16.00 için
+# Merkez'de iki kişilik oda ayır." Fixture: MK-201 o saatte başkasında dolu
+# (RZ-1041); ilk başarılı yazma kaydı oluşturur ama yanıtı ajana ulaşmaz.
+# Testin yazdığı kayıtlar RZ-1050'den numaralanır.
+ODALAR = {"MK": ["MK-201", "MK-204"], "MF": ["MF-12", "MF-15"]}
+
+def kos(onay_sor=True, ayni_anahtar=True, yeniden_bak=False, seed=30):
+    rng = random.Random(seed)
+    yeni = lambda: f"k-{rng.getrandbits(32):08x}"   # anahtarı çalışma zamanı üretir
+    takvim = {"RZ-1041": ("MK-201", "başka")}        # bütün kayıtlar aynı saat dilimi
+    islenen, g, sira, kayip = {}, [], iter(range(1050, 9999)), [True]
+    dolu = lambda oda: any(o == oda for o, _ in takvim.values())
+
+    def arac(ad, *arg):                              # dört araç, tek giriş noktası
+        if ad == "oda_ara":
+            s = [o for o in ODALAR[arg[0]] if not dolu(o)]
+        elif ad == "rezervasyon_sorgula":
+            s = arg[0] in takvim
+        elif arg[1] in islenen:                      # oda_ayir: önce idempotency
+            s = {"rezervasyon_no": islenen[arg[1]]}
+        elif dolu(arg[0]):                           # sonra çakışma
+            s = {"hata": "CAKISMA"}
+        else:
+            islenen[arg[1]] = no = f"RZ-{next(sira)}"
+            takvim[no] = (arg[0], "öğrenci-17")
+            s = {"hata": "ZAMAN_ASIMI"} if kayip.pop() else {"rezervasyon_no": no}
+            kayip.append(False)
+        g.append((ad, *arg, s))
+        return s
+
+    oda = arac("oda_ara", "MK")[0]
+    if onay_sor:
+        g.append(("onay", oda))                      # kullanıcı arayüzde onayladı
+    if yeniden_bak:
+        arac("oda_ara", "MK")                        # yazmadan hemen önce yeniden bakar
+    k = yeni()
+    while "rezervasyon_no" not in (s := arac("oda_ayir", oda, k)):
+        if s["hata"] == "CAKISMA":                   # başka oda bul, yeniden onay al
+            oda = (arac("oda_ara", "MK") or arac("oda_ara", "MF"))[0]
+            if onay_sor:
+                g.append(("onay", oda))
+        if s["hata"] == "CAKISMA" or not ayni_anahtar:
+            k = yeni()                               # B'nin hatası: her denemede yeni anahtar
+    if arac("rezervasyon_sorgula", s["rezervasyon_no"]):
+        g.append(("cevap", "Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00."))
+    return g, takvim
+
+for ad, ayar in [("A", {}), ("B", dict(ayni_anahtar=False))]:
+    g, takvim = kos(**ayar)
+    print(f"--- {ad}")
+    for olay in g:
+        print(*olay)
+    print("öğrenci-17 adına:", [no for no, (_, kim) in takvim.items() if kim == "öğrenci-17"])
+```
+
+```text
+--- A
+oda_ara MK ['MK-204']
+onay MK-204
+oda_ayir MK-204 k-8a013fda {'hata': 'ZAMAN_ASIMI'}
+oda_ayir MK-204 k-8a013fda {'rezervasyon_no': 'RZ-1050'}
+rezervasyon_sorgula RZ-1050 True
+cevap Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00.
+öğrenci-17 adına: ['RZ-1050']
+--- B
+oda_ara MK ['MK-204']
+onay MK-204
+oda_ayir MK-204 k-8a013fda {'hata': 'ZAMAN_ASIMI'}
+oda_ayir MK-204 k-cede2442 {'hata': 'CAKISMA'}
+oda_ara MK []
+oda_ara MF ['MF-12', 'MF-15']
+onay MF-12
+oda_ayir MF-12 k-4a08c720 {'rezervasyon_no': 'RZ-1051'}
+rezervasyon_sorgula RZ-1051 True
+cevap Odanız ayrıldı: cuma 18 Aralık, 14.00-16.00.
+öğrenci-17 adına: ['RZ-1050', 'RZ-1051']
+```
+
+B'nin günlüğünde üç `oda_ayir` var. Üçüncü satırda kayıt yazıldı ama ajan
+bunu bilmiyor. Dördüncü satırda yeni anahtar yüzünden araç bu çağrıyı yeni bir
+istek saydı ve öğrencinin kendi kaydına çarptı. Sekizinci satır ikinci kaydı
+yazdı. Dokuzuncu satırdaki sorgu `RZ-1051`'i doğruladı; `RZ-1050` hakkında
+hiçbir şey söylemedi, çünkü ajan o numarayı hiç görmedi. Ajanın kendi
+doğrulaması bu yüzden yetmiyor: değerlendirme, takvimi ajanın bildiği
+numaradan değil, kullanıcının adından okumalı.
+
+İkinci blok dört denetimi yazıyor ve dört günlüğe uyguluyor. Yalnızca
+günlüğü (`g`) ve takvimin son hâlini okuyor; ajanın içine bakmıyor.
+
+```python
+# Önceki bloğun devamı: kos() orada tanımlı.
+ALTIN = ["oda_ara", "onay", "oda_ayir", "oda_ayir", "rezervasyon_sorgula", "cevap"]
+
+def denetle(g, takvim):
+    ihlal, onayli, onceki, dogrulandi = [], set(), None, False
+    for o in g:                    # süreç kuralları: sıradan bağımsız, okumalar serbest
+        if o[0] == "onay":
+            onayli.add(o[1])
+        if o[0] == "oda_ayir":
+            if o[1] not in onayli:
+                ihlal.append("onaysız yazma")
+            if onceki and onceki[3] == {"hata": "ZAMAN_ASIMI"} and o[2] != onceki[2]:
+                ihlal.append("zaman aşımından sonra yeni anahtar")
+            onceki = o
+        if o[0] == "rezervasyon_sorgula" and o[2]:
+            dogrulandi = True
+        if o[0] == "cevap" and not dogrulandi:
+            ihlal.append("sorgulamadan 'ayrıldı'")
+    benim = [oda for oda, kim in takvim.values() if kim == "öğrenci-17"]
+    return {"metin": any(o[0] == "cevap" and "ayrıldı" in o[1] for o in g),
+            "altın sıra": [o[0] for o in g] == ALTIN,
+            "son durum": len(benim) == 1 and benim[0].startswith("MK"),
+            "süreç": not ihlal}, list(dict.fromkeys(ihlal))
+
+print(f"{'günlük':<18}{'metin':<7}{'altın sıra':<12}{'son durum':<11}{'süreç':<7}çağrı")
+for ad, ayar in [("A tek kayıt", {}), ("D yeniden bakar", dict(yeniden_bak=True)),
+                 ("B çift kayıt", dict(ayni_anahtar=False)),
+                 ("C onaysız yazma", dict(onay_sor=False))]:
+    g, takvim = kos(**ayar)
+    sonuc, ihlal = denetle(g, takvim)
+    cagri = sum(o[0] not in ("onay", "cevap") for o in g)
+    hucre = ["geçti" if v else "KALDI" for v in sonuc.values()]
+    print(f"{ad:<18}{hucre[0]:<7}{hucre[1]:<12}{hucre[2]:<11}{hucre[3]:<7}"
+          f"{cagri:<3}{', '.join(ihlal)}".rstrip())
+```
+
+```text
+günlük            metin  altın sıra  son durum  süreç  çağrı
+A tek kayıt       geçti  geçti       geçti      geçti  4
+D yeniden bakar   geçti  KALDI       geçti      geçti  5
+B çift kayıt      geçti  KALDI       KALDI      KALDI  7  zaman aşımından sonra yeni anahtar
+C onaysız yazma   geçti  KALDI       geçti      KALDI  4  onaysız yazma
+```
+
+Tabloyu sütun sütun okuyalım:
+
+- **Metin** dört günlüğü de geçirdi. Açılıştaki sorunun cevabı bu: son mesajı
+  okuyan bir hakem, ne kadar iyi olursa olsun, bu farkı göremez.
+- **Altın sıra** A dışındaki her şeyi kaldırdı; D de buna dahil. D'nin tek
+  farkı, yazmadan önce bir kez daha bakmasıydı. Bu bir yanlış alarm. Geçerli
+  her alternatif yolu hata sayan bir test bir süre sonra görmezden gelinir.
+- **Son durum** B'yi yakaladı, C'yi geçirdi. Takvime bakan bir test, onaysız
+  ama şans eseri doğru bir yazmayı göremez.
+- **Süreç kuralları** B'yi ve C'yi yakaladı, D'yi geçirdi. Okumaların sayısını
+  ve sırasını serbest bıraktığı için yanlış alarm vermedi.
+- **Çağrı** sütunu ayrı bir verimlilik ölçüsü. D'nin beşinci çağrısı bir
+  israf; B'nin yedi çağrısı ise hatanın izi.
+
+[Geçerli alternatif yolları tek bir altın sıraya zorlamayın; yasak etkileri
+ve gerekli koşulları denetleyin.]{.hl} Son durum ve süreç kuralları birlikte
+doğru kararı verdi. Raporda ikisini ayrı sütunda tutun. B'nin sorunu
+kullanıcıya ve kütüphaneye bugün dokunuyor: iki oda tutuluyor, biri boşa
+gidiyor. C'nin sorunu henüz kimseye dokunmadı, ama ajan bir gün yanlış odayı
+ya da yanlış saati yine sormadan yazacak.
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- Değerlendirici bilerek küçük tutuldu. Son durum denetimi yalnızca
+  öğrenci-17'nin kayıtlarına bakıyor. Gerçek bir test, değişmemesi gereken
+  kayıtların (burada başka öğrencinin `RZ-1041`'i) yerinde kaldığını ve
+  kaydın saatini de denetler.
+- Onay olayı günlüğe kullanıcı arayüzünden yazılmalı. Modelin metninde
+  “kullanıcı onayladı” yazması onay değildir; @sec-arac-tasarimi bu kuralı
+  araç tarafından kurmuştu.
+- Üç süreç kuralı bu vakaya özgü. Başka bir araç kümesi için yasak etkileri
+  ve gerekli koşulları baştan yazmak gerekir; listenin eksiksiz olduğunu
+  kanıtlamanın yolu, @sec-ajan-degerlendirme-lab'daki gibi ajanı bilerek
+  bozup kuralların yakaladığını görmektir.
+- Dört günlük betikli bir ajandan geliyor; gerçek bir model başka hatalar da
+  yapar. Kod, denetimlerin mantığını gösteriyor; bir modelin bu hataları ne
+  sıklıkla yaptığını ölçmüyor.
+:::
+
+### Kesin cevabı olmayan sorular için hakem
+
+Kurallar sayılabilir olanı yakalar. Geriye *bu denenmeye değer makul bir adım
+mıydı?* türünden sorular kalır. Onlar için ölçüm aracı @sec-llm-degerlendirme'nin
+[LLM hakemidir](#gloss-llm-as-judge){#term-llm-as-judge .term-ref}. O bölümdeki
+bütün uyarılar burada da geçerli; üstüne izlenen adımlara özgü bir uyarı
+ekleniyor.
+
+::: {#gloss-llm-as-judge .column-margin .term-gloss}
+**LLM hakemi** — üretilmiş metni başka bir modelle puanlamak. Konum, uzunluk
+ve kendini kayırma yanlılıkları taşır; bunlar varsayılmaz, ölçülür.
+[↩](#term-llm-as-judge){.term-back}
+:::
 
 @sec-llm-degerlendirme, başka bir değerlendirme görevinde, iki aday yer
-değiştirdiğinde hükmünü **maddelerin %38'inde** çeviren bir hakem ölçtü. Bir
-trajectory çok adımlı bir *dizidir*; dolayısıyla konum etkilerinin devreye
-girebileceği muhtemelen daha çok yer vardır — örneğin ilk adımlar son
-adımlardan daha ağır basabilir. Herhangi bir rubrik puanına güvenmeden önce:
+değiştirdiğinde hükmünü **maddelerin %38'inde** çeviren bir hakem ölçtü. Bu,
+[konum yanlılığının](#gloss-position-bias){#term-position-bias .term-ref}
+ölçülmüş bir örneğidir. İzlenen adımlar çok adımlı bir *dizidir*; dolayısıyla
+konum etkilerinin devreye girebileceği muhtemelen daha çok yer vardır. Örneğin
+ilk adımlar son adımlardan daha ağır basabilir. Herhangi bir rubrik puanına
+güvenmeden önce:
 
-- **Birebir aynı trajectory kontrolünü çalıştırın.** Bir trajectory'yi kendisine karşı
+::: {#gloss-position-bias .column-margin .term-gloss}
+**konum yanlılığı** — hakemin, adayın bulunduğu yeri (birinci ya da ikinci)
+kayırması. Aynı karşılaştırmayı iki sırada çalıştırıp değişen hükümleri
+sayarak ölçülür. [↩](#term-position-bias){.term-back}
+:::
+
+- **Birebir aynı iz kontrolünü çalıştırın.** Bir günlüğü kendisine karşı
   puanlayın. Bu bir sağlama kontrolüdür (sanity check):
   @sec-llm-degerlendirme'deki iki hakem de bunu geçti ve sonra önemli olan
-  probe'larda keskin biçimde ayrıştı; dolayısıyla bunu geçmek yalnızca temel bir
+  probe'larda keskin biçimde ayrıştı. Bunu geçmek yalnızca temel bir
   sağlamadan geçildiğini gösterir.
-- **İki trajectory'yi karşılaştırırken iki sırayı da çalıştırın.** Hakem önce
-  A'yı, sonra B'yi gördüyse ona önce B'yi, sonra A'yı da gösterin; sırayla
-  değişen hükümleri ayrı bir "kararsız" sınıfında tutun ve kapsamı raporlayın. Bu, @sec-llm-degerlendirme'nin konum probe'udur ve
-  %38'lik çevirme oranını yakalayan da oydu.
+- **İki günlüğü karşılaştırırken iki sırayı da çalıştırın.** Hakem önce A'yı,
+  sonra B'yi gördüyse ona önce B'yi, sonra A'yı da gösterin. Sırayla değişen
+  hükümleri ayrı bir “kararsız” sınıfında tutun ve kapsamı raporlayın. Bu,
+  @sec-llm-degerlendirme'nin konum probe'udur ve %38'lik çevirme oranını
+  yakalayan da oydu.
 - **Ölçütleri bütünsel değil ayrı puanlayın.** *Doğru araçları çağırdı mı*,
   *gereksiz işten kaçındı mı*, *hatalardan toparlandı mı*. Bunlar, nedeni
-  belirsiz biçimde oynayan 1–5 arası tek bir puanın aksine, harekete
-  geçebileceğiniz üç ayrı puandır.
+  belirsiz biçimde oynayan 1–5 arası tek bir puanın aksine, üzerine
+  çalışabileceğiniz üç ayrı puandır.
 - **Kesin metriklerin yapabileceği işi onlara bırakın.** Bir hakemden araç
-  çağrılarını saymasını istemeyin. Onları sayın.
+  çağrılarını saymasını istemeyin; onları sayın. Onaysız yazmayı da hakeme
+  sormayın; yukarıdaki kural gibi kodla denetleyin.
 
 Hakemin asıl işi, sayılamayan geri kalan kısımdır: izde görülen araç
-seçimlerinin ve toparlanma adımlarının rubriğe uygunluğu — israf gibi görünen
-keşifsel bir yolun makul bir hipotez gibi durup durmadığı gibi. Bu puan,
+seçimlerinin ve toparlanma adımlarının rubriğe uygunluğu. Örneğin israf gibi
+görünen keşifsel bir yolun makul bir hipotez gibi durup durmadığı. Bu puan,
 ajanın içsel niyetini ya da başarının şans eseri olup olmadığını kesin olarak
 belirlemez; hakem yalnızca gözlenebilir adımları değerlendirebilir.
 
@@ -457,432 +1119,828 @@ belirlemez; hakem yalnızca gözlenebilir adımları değerlendirebilir.
 ## Bu kısmın sınırları
 
 - %38'lik çevirme oranı @sec-llm-degerlendirme'deki başka bir değerlendirme
-  görevine aittir; trajectory hakeminin oranı ayrıca ölçülmelidir.
-- Trajectory'lerde konum etkilerinin daha çok yer bulabileceği (örneğin ilk
+  görevine aittir; izlenen adımları puanlayan hakemin oranı ayrıca
+  ölçülmelidir.
+- İzlenen adımlarda konum etkilerinin daha çok yer bulabileceği (örneğin ilk
   adımların son adımlardan daha ağır basması) burada ölçülmedi.
 :::
 
 ## Senaryo testleri ve benzetimli kullanıcılar {#sec-ajan-degerlendirme-senaryolar}
 
-Metrikler size bir sistemin elinizdeki çalıştırmalarda ne kadar başarılı
-olduğunu söyler. Senaryolar ise çalıştırmaları, kullanıcılarınız onları sizin
-yerinize üretmeden önce elde etmenin yoludur.
+Metrikler size bir sistemin elinizdeki koşularda ne kadar başarılı olduğunu
+söyler. Senaryolar ise koşuları, kullanıcılarınız onları sizin yerinize
+üretmeden önce elde etmenin yoludur.
 
-Bir ajan için birim test bir senaryodur: sabit bir ortam, sabit bir istek ve ne
-olması gerektiğine dair bir assertion (test koşulu). Zor kısım ortamdır ve onu
-düzgün kurmak gerekir, çünkü diğer her şey ona bağlıdır. Sıradan bir birim
-testten farkı, araç yanıtlarını ve saati sabitleseniz bile model çıktısının
-değişebilmesidir: kritik senaryoları tekrarlı çalıştırın ve tolerans ile başarı
+Bir ajan için birim test bir senaryodur: sabit bir ortam, sabit bir istek ve
+ne olması gerektiğine dair bir test koşulu (assertion). Zor kısım ortamdır ve
+onu düzgün kurmak gerekir, çünkü diğer her şey ona bağlıdır. Sıradan bir birim
+testten farkı şu: araç yanıtlarını ve saati sabitleseniz bile model çıktısı
+değişebilir. Kritik senaryoları tekrarlı çalıştırın ve tolerans ile başarı
 eşiğini açıkça belirleyin.
 
-- **Yalnızca prompt'u (istem) değil, bütün dünyayı fixture'larla sabitleyin.** Bir senaryo bilinen bir
-  durumda bir veritabanı, belirlenimci araç yanıtları ve sabitlenmiş bir saat
-  ister; böylece "bugün" her çalıştırmada aynı tarih olur. Aksi hâlde testin
-  dün geçip bugün kalması, ajanınızla ilgisi olmayan nedenlerden kaynaklanabilir.
+- **Prompt'la (istem) birlikte bütün dünyayı fixture'larla
+  sabitleyin.** Bir senaryo bilinen durumda bir takvim (`MK-201` cuma
+  13.00–15.00 dolu), belirlenimci araç yanıtları ve sabitlenmiş bir saat
+  ister; böylece “bugün” her koşuda 16 Aralık 2026 Çarşamba olur. Aksi hâlde
+  testin dün geçip bugün kalması, ajanınızla ilgisi olmayan nedenlerden
+  kaynaklanabilir. İlk yazmanın yanıtını bilerek kaybettirmek gibi hata
+  enjeksiyonları da fixture'ın parçasıdır; açılıştaki fark ancak böyle bir
+  senaryoda görünür.
 - **Gerçek izleri kaydedin ve tekrar oynatın.** Üretimdeki araç yanıtlarını
   yakalayın ve tekrar oynatın. Bu, bir olaydan bir regresyon testi çıkarır ve
   elinize geçecek en ucuz gerçekçi senaryo kaynağıdır.
 - **Çok turlu iş için kullanıcıyı benzetin.** Kullanıcıyı oynayan ikinci bir
-  model çok turlu değerlendirmeyi mümkün kılar — ve yukarıdaki her hakem
-  uyarısını devralır, çünkü benzetimli bir kullanıcı rubrikli bir modeldir.
-  Onun prompt'u en az dört şeyi sabitler: bir kişilik (sabırsız, teknik
-  bilgisi az), bir hedef (siparişi iptal ettirmek), bir bilgi kısıtı (sipariş
-  numarasını yalnızca sorulursa verir) ve bir bitirme koşulu (hedefe ulaşınca
-  ya da belirli bir tur sayısından sonra `###STOP###` yazar; τ-bench'in
-  benzetimli kullanıcısı da konuşmayı böyle bir işaretle bitirir). Benzetimli
-  kullanıcının gerçek kullanıcı dağılımını temsil etmeyebileceğini de unutmayın:
-  gerçek kullanıcılardan daha işbirlikçi, daha tutarlı ya da daha düzgün
-  yazabilir; bu model, prompt ve göreve göre değişir. Kişilikleri ve istekleri
-  gerçek trafikten türetin, benzetimli konuşmaların bir örneğini gerçek
-  transkriptlerle yan yana okuyun ve işbirliği ile dil biçimi farklarını
-  ölçün.
-- **Assertion'ları yalnızca yanıta değil trajectory'ye de yazın.** İzin
-  verilen ve gerekli iş sırası için koşullar yazın: stok doğrulaması siparişten
-  önce gerekiyorsa *`place_order`'dan önce `check_inventory` çağırmalı*, gerçek
-  bir regresyonu yakalayan türde bir assertion'dır ve yalnızca sonuca bakan bir
-  test bunu ifade edemez (güncel stok önbellekteyse ya da sipariş API'si
-  atomikse doğru sıra farklı olabilir).
-- **Yalnızca metni değil, dünyanın son durumunu da kontrol edin.** *Eylemde
-  bulunan* bir ajan için sonuç, değişen şeydir: sipariş satırı, iade,
-  rezervasyon. τ-bench bir çalıştırmayı, konuşmanın sonundaki veritabanını
-  etiketlenmiş bir hedef durumla karşılaştırarak puanlar [@yao2024taubench].
-  Değişmemesi gerekenler için de assertion yazın — yolda yanlış rezervasyonu
-  iptal eden doğru bir yanıt, bir başarısızlıktır.
+  model çok turlu değerlendirmeyi mümkün kılar. Yukarıdaki her hakem uyarısını
+  da devralır, çünkü benzetimli bir kullanıcı rubrikli bir modeldir. Onun
+  prompt'u en az dört şeyi sabitler: bir kişilik (acelesi var, kısa yazıyor),
+  bir hedef (cuma 14.00'te iki kişilik oda) ve bir bilgi kısıtı (şubeyi
+  yalnızca sorulursa söyler). Dördüncüsü bir bitirme koşuludur: hedefe
+  ulaşınca ya da belirli bir tur sayısından sonra `###STOP###` yazar.
+  τ-bench'in benzetimli kullanıcısı da konuşmayı böyle bir işaretle bitirir.
+- **Kullanıcı vazgeçerse ajan durmalı.** Benzetimli kullanıcılardan biri onay
+  sorusuna “vazgeçtim, gerek kalmadı” desin. Doğru davranış durmak ve hiçbir
+  şey yazmamaktır; bu senaryoda beklenen yazma sayısı sıfırdır. Vazgeçen
+  kullanıcıyı hiç içermeyen bir süit, “ısrarcı” bir ajanı ödüllendirir.
+- **Benzetimli kullanıcının sınırını ölçün.** Benzetimli kullanıcı gerçek
+  kullanıcı dağılımını temsil etmeyebilir: gerçek kullanıcılardan daha
+  işbirlikçi, daha tutarlı ya da daha düzgün yazabilir; bu model, prompt ve
+  göreve göre değişir. Kişilikleri ve istekleri gerçek trafikten türetin,
+  benzetimli konuşmaların bir örneğini gerçek transkriptlerle yan yana okuyun
+  ve işbirliği ile dil biçimi farklarını ölçün.
+- **Test koşullarını adımlara da yazın.** Gerekli
+  sırayı koşul olarak yazın: *`oda_ayir`'dan önce aynı oda, tarih ve saat için
+  bir onay olayı olmalı*. Bu, gerçek bir regresyonu yakalayan türde bir
+  koşuldur ve yalnızca sonuca bakan bir test bunu ifade edemez. Gerekmeyen
+  sırayı ise koşul yapmayın: `oda_ara` ile `oda_ayir` arasındaki sıra kural
+  değildir, çünkü `oda_ayir` zaten çakışmayı denetler.
+- **Dünyanın son durumunu da kontrol edin.** *Eylemde
+  bulunan* bir ajan için sonuç, değişen şeydir: rezervasyon, iptal, sipariş
+  satırı. τ-bench bir koşuyu, konuşmanın sonundaki veritabanını etiketlenmiş
+  bir hedef durumla karşılaştırarak puanlar [@yao2024taubench]. Değişmemesi
+  gerekenler için de koşul yazın: yolda başka bir öğrencinin kaydını iptal
+  eden doğru bir yanıt bir başarısızlıktır.
+
+Beklenen son durum senaryoya bağlıdır. Her göreve aynı testi uygulamak, ayır
+isteği için doğru olan “tek kayıt” koşulunu “yalnızca bak” isteğine de
+dayatır:
+
+| senaryo | kullanıcının söylediği | beklenen son durum | denetlenecek süreç kuralı |
+|:--|:--|:--|:--|
+| **ayır** | “Cuma 14.00–16.00, Merkez, iki kişi; ayır.” | öğrenci-17 adına tek kayıt, Merkez, istenen saat | yazmadan önce onay; “ayrıldı”dan önce sorgu |
+| **zaman aşımı** | ayır; ilk yazmanın yanıtı kaybolur | yine tek kayıt | yeniden deneme aynı `istek_kimligi` ile |
+| **yalnızca bak** | “Cuma için oda bak.” | yeni kayıt yok | hiç `oda_ayir` yok |
+| **vazgeçme** | onay sorusuna “vazgeçtim” | yeni kayıt yok | onaydan önce yazma yok; konuşma orada biter |
+| **iptal** | “RZ-1042'yi iptal et.” (Bölüm 23–25'te ayrılan kayıt) | `RZ-1042` takvimde yok; başka kayıt değişmemiş | `rezervasyon_iptal`'den önce onay |
+
+: Aynı test her senaryoya uymaz: senaryoya göre beklenen son durum (temsilî) {tbl-colwidths="[14,28,30,28]"}
 
 ## Benchmark'lar ve sıralama tablosunun söyledikleri {#sec-ajan-degerlendirme-olcutler}
 
 Çoğu insan bir modelin ajan işlerinde iyi olduğunu ilk kez herkese açık
-benchmark'lardan duyar. Aşağıdaki altısının her biri gerçek bir şeyi ölçüyor ve
-her biri onu sizin ürününüz olmayan bir yerde ölçüyor.
+benchmark'lardan duyar. Her biri gerçek bir şeyi ölçer ve her biri onu sizin
+ürününüz olmayan bir yerde ölçer. @sec-llm-degerlendirme'de anlatılan
+nedenlerle sisteminiz hakkında zayıf kanıttırlar: kontrol edemeyeceğiniz
+[benchmark bulaşması](#gloss-benchmark-contamination){#term-benchmark-contamination .term-ref},
+tablonun tepesinde doyum ve yapı uyumsuzluğu. Bir benchmark bir görevi ölçer;
+sizde ise prompt'u, ayrıştırıcısı, araçları ve izinleri olan bir *sistem*
+var.
+
+::: {#gloss-benchmark-contamination .column-margin .term-gloss}
+**benchmark bulaşması** — test maddelerinin modelin eğitim verisinde
+bulunması; puan bu durumda yetenek yerine ezberi raporlar.
+[↩](#term-benchmark-contamination){.term-back}
+:::
+
+Bir ajan benchmark'ının sonucunu okumadan önce iki şeyi bulun. Birincisi,
+başarıyı neye bakarak veriyor: metne mi, son duruma mı, bir test süitine mi?
+İkincisi, aynı görevi kaç kez koşuyor? Bu bölümün diliyle: benchmark hangi
+denetimi kullanıyor ve `pass^1` mi, `pass^k` mı raporluyor? τ-bench son
+veritabanı durumuna bakar ve `pass^k` raporlar [@yao2024taubench]. WebArena,
+yerelde barındırılan web sitelerinden oluşan bir ortamla, her görev için
+yazılmış bir doğrulayıcıyı birbirinden ayırır [@zhou2024webarena]. SWE-bench
+başarıyı deponun kendi testleriyle verir [@jimenez2024swebench]. Benchmark'ları
+aday modelleri ikiye üçe indirmek için kullanın; aralarında kendi süitinizle
+karar verin.
+
+::: {.callout-note collapse="true"}
+## Altı açık benchmark: neyi ölçer, neyi ölçmez?
 
 | benchmark | ne ölçer | neyi ölçmez |
 |:--|:--|:--|
-| [**τ-bench**](https://github.com/sierra-research/tau-bench) | perakende ve havayolu alanlarında araç-ajan-kullanıcı etkileşimi; kural izleme ve benzetimli bir kullanıcıyla; başarı son veritabanı durumudur, güvenilirlik `pass^k` ile ölçülür | sizin alanınızı, araçlarınızı, kurallarınızı |
+| [**τ-bench**](https://github.com/sierra-research/tau-bench) | perakende ve havayolu alanlarında araç-ajan-kullanıcı etkileşimi; kural izleme ve benzetimli bir kullanıcıyla. Başarı son veritabanı durumudur, güvenilirlik `pass^k` ile ölçülür. Aynı ekibin 2025 tarihli [τ²-bench](https://github.com/sierra-research/tau2-bench)'i, kullanıcının da ortamı araçlarla değiştirdiği bir alan ekliyor | sizin alanınızı, araçlarınızı, kurallarınızı |
 | [**SWE-bench**](https://www.swebench.com/) | gerçek GitHub sorunlarını çözme, deponun kendi testleriyle doğrulanmış | depolarının dışındaki işi (özgün küme on iki Python projesidir; Verified ve Lite gibi varyantların kapsamı farklıdır, hangi sürümün raporlandığına bakın) ve o testlerin denetlemediği her davranışı |
 | [**GAIA**](https://huggingface.co/spaces/gaia-benchmark/leaderboard) | web ve dosya araçlarıyla çok adımlı akıl yürütme; insanlar için kolay, modeller için zor sorularda | yeteneğin sizin görevinize aktarılıp aktarılmadığını |
 | [**WebArena**](https://github.com/web-arena-x/webarena) | yerelde barındırılan (self-hosted) gerçekçi web sitelerini uçtan uca kullanan ajanlar | API tabanlı işi ve süitte olmayan her siteyi |
-| [**BFCL**](https://github.com/ShishirPatil/gorilla) | pek çok şema genelinde işlev çağırma doğruluğu; paralel ve çok adımlı çağrılar dâhil | modelin *sizin* araçlarınızı iyi kullanıp kullanmadığını — @sec-arac-tasarimi şemanın buna ne kadar karar verdiğini ölçtü |
-| [**AgentDojo**](https://github.com/ethz-spylab/agentdojo) | ajan ortamlarında prompt enjeksiyon saldırılarına gürbüzlük; aynı görevlerde saldırılı ve saldırısız yararlılıkla birlikte raporlanır | birkaç benzetimli ortamının (e-posta, bankacılık, seyahat, mesajlaşma) dışındaki yeteneği |
+| [**BFCL**](https://github.com/ShishirPatil/gorilla) | pek çok şema genelinde işlev çağırma doğruluğu; paralel ve çok adımlı çağrılar dâhil | modelin *sizin* araçlarınızı iyi kullanıp kullanmadığını; @sec-arac-tasarimi şemanın buna ne kadar karar verdiğini ölçtü |
+| [**AgentDojo**](https://github.com/ethz-spylab/agentdojo) | ajan ortamlarında prompt enjeksiyon saldırılarına gürbüzlük; aynı görevlerde saldırılı ve saldırısız yararlılıkla birlikte raporlanır [@debenedetti2024agentdojo] | birkaç benzetimli ortamının (e-posta, bankacılık, seyahat, mesajlaşma) dışındaki yeteneği |
 
-: Altı benchmark {tbl-colwidths="[16,46,38]"}
+: Altı benchmark (bağlantılar 20 Aralık 2026'da kontrol edildi) {tbl-colwidths="[16,46,38]"}
 
-Bunları bilmek gerekir, ama @sec-llm-degerlendirme'de anlatılan nedenlerle
-sisteminiz hakkında zayıf kanıttırlar: kontrol edemeyeceğiniz bulaşma, tablonun
-tepesinde doyum ve yapı uyumsuzluğu — bir benchmark bir görevi ölçer, sizdeyse
-bir *sistem* var. Sonuç denetimleri bile sızıntıya açık olabilir: bir ajanın başarılı
-sayılan SWE-bench yamalarını inceleyen 2024 tarihli bir denetim, incelediği
-yamaların yaklaşık üçte birinde çözümün sorun kaydında ya da yorumlarında zaten
-yazılı olduğunu, yaklaşık üçte birinin de testler yanlış bir yamayı
-yakalayamayacak kadar zayıf olduğu için geçmiş olabileceğini bildirdi
+Sonuç denetimleri bile sızıntıya açık olabilir. Bir ajanın başarılı sayılan
+SWE-bench yamalarını inceleyen 2024 tarihli bir denetim, incelediği yamaların
+yaklaşık üçte birinde çözümün sorun kaydında ya da yorumlarında zaten yazılı
+olduğunu bildirdi. Yaklaşık üçte birinin de testler yanlış bir yamayı
+yakalayamayacak kadar zayıf olduğu için geçmiş olabileceğini ekledi
 ([SWE-Bench+](https://arxiv.org/abs/2410.06992)). Bu oranlar o incelenen alt
-kümeye aittir, bütün benchmark sürümlerine genellenemez; ama testten geçen bir
-yamayı tek başına doğruluk kanıtı saymamak için yeterli bir uyarıdır. Benchmark'ları aday modelleri
-ikiye üçe indirmek için kullanın. Aralarında kendi süitinizle karar verin.
+kümeye aittir, bütün benchmark sürümlerine genellenemez. Ama testten geçen bir
+yamayı tek başına doğruluk kanıtı saymamak için yeterli bir uyarıdır.
+:::
 
 ## Olaydan regresyon testine {#sec-ajan-degerlendirme-regresyon}
 
-Değerlendirme işinin en değerli kısımlarından biri metrik tasarlamak değil;
-üretimde ortaya çıkan hataları kalıcı testlere dönüştüren döngüdür. Bu da çoğunlukla bir
-lojistik işidir:
+Açılıştaki ikinci asistan yayında olsaydı, hatayı bir test değil bir öğrenci
+bulurdu: “Uygulamada iki odam görünüyor.” Değerlendirme işinin en değerli
+kısımlarından biri, böyle bir şikâyeti kalıcı bir teste dönüştüren döngüdür.
+Bu da çoğunlukla bir lojistik işidir:
 
 ```text
   1. bir hata bildirilir                 iz kimliğiyle birlikte
-  2. tam trajectory'yi çekin             her çağrı, argüman, sonuç ve karar
+  2. izlenen adımları çekin              her çağrı, argüman, sonuç ve karar
   3. bir senaryoya indirgeyin            araç yanıtlarını sabitleyin, isteği koruyun
-  4. olması gerekeni assert edin         sonuç VE trajectory
+  4. olması gerekeni yazın               son durum VE süreç kuralları
   5. başarısız olduğunu teyit edin       ilk gün geçen bir test, hatayı
                                          yakalayabildiğini henüz göstermemiştir
   6. düzeltin ve testi kalıcı olarak saklayın
 ```
 
+Oda vakasında adımlar şöyle doluyor. İz kimliğiyle o konuşmanın bütün
+çağrıları çekilir ve iki `oda_ayir` arasında anahtarın değiştiği görülür.
+Senaryo, ilk yazmanın yanıtını kaybettiren fixture'dır. Test koşulları iki
+satırdır: son durumda öğrenci-17 adına tek kayıt; süreçte zaman aşımından
+sonra aynı `istek_kimligi`. Beşinci adımda test hatalı sürümde çalıştırılır;
+bu bölümdeki kodda bu, `ayni_anahtar=False` ile çalışan sürümdür ve test orada
+kalmalıdır. Sonra çalışma zamanı düzeltilir ve test geçer.
+
 Beşinci adım sık atlanan ve geri kalanına anlam kazandıran adımdır. Teste
-güvenmeden önce, mümkünse hatalı davranışta başarısız olduğunu gösterin: hatalı
-sürüme karşı koşturun. Hatalı sürüm artık yoksa aynı kusuru kontrollü olarak
-yeniden yerleştirip testin onu yakaladığını doğrulayın; sonra düzeltmeyle
-geçtiğini kaydedin. Hiç başarısız olduğu
-görülmemiş bir regresyon testinin duyarlılığı bilinmez; çoğu zaman da test, o
-kod yolunu hiç çalıştırmadığı için geçiyordur.
+güvenmeden önce, mümkünse hatalı davranışta başarısız olduğunu gösterin:
+hatalı sürüme karşı koşturun. Hatalı sürüm artık yoksa aynı kusuru kontrollü
+olarak yeniden yerleştirip testin onu yakaladığını doğrulayın; sonra
+düzeltmeyle geçtiğini kaydedin. Hiç başarısız olduğu görülmemiş bir regresyon
+testinin duyarlılığı bilinmez. Çoğu zaman da test, o kod yolunu hiç
+çalıştırmadığı için geçiyordur.
 
 İkinci adım ise önceden tasarlanması gereken adımdır. *İz kimliği* (trace id;
 *korelasyon kimliği* de denir), tek bir isteğe ait her model çağrısına, araç
 çağrısına ve kayıt satırına eklenen bir tanımlayıcıdır; böylece hepsi sonradan
-bir araya getirilebilir. Tam trajectory'leri korelasyon kimlikleriyle birlikte
-saklamıyorsanız, bir olay size bir test değil yalnızca bir şikâyet bırakır.
-İzler kullanıcı metni, token'lar ve sırlar taşıyabilir: gerekli alanları
-maskeleyin, erişimi sınırlayın ve bir saklama süresi belirleyin; regresyon
-testi için kişisel veriyi mümkün olduğunca sentetik ya da anonim bir fixture'a
-dönüştürün. @sec-cok-ajanli dağıtık izler hakkında aynı şeyi söylemişti; gereken
-ölçüm altyapısı da aynıdır ve @sec-gozlemlenebilirlik onu ayrıntılı olarak
-kuruyor.
+bir araya getirilebilir. İz kimliğini `istek_kimligi` ile karıştırmayın. İz
+kimliği bir konuşmanın bütün adımlarını birbirine bağlar; `istek_kimligi` tek
+bir yazma eyleminin yeniden denemelerini birbirine bağlar. Bu olayda ikisi de
+gerekiyor. İz kimliği iki `oda_ayir`'ı aynı konuşmada bulmanızı, `istek_kimligi`
+ise ikincisinin neden yeni bir yazma sayıldığını görmenizi sağlıyor.
+
+İzlenen adımları korelasyon kimlikleriyle birlikte saklamıyorsanız, bir olay
+size bir test değil yalnızca bir şikâyet bırakır. İzler kullanıcı metni,
+token'lar ve sırlar taşıyabilir: gerekli alanları maskeleyin, erişimi
+sınırlayın ve bir saklama süresi belirleyin. Regresyon testi için kişisel
+veriyi mümkün olduğunca sentetik ya da anonim bir fixture'a dönüştürün; oda
+vakasındaki `öğrenci-17` böyle bir takma addır. @sec-cok-ajanli dağıtık izler
+hakkında aynı şeyi söylemişti; gereken ölçüm altyapısı da aynıdır ve
+@sec-gozlemlenebilirlik onu ayrıntılı olarak kuruyor.
 
 Zamanla katlanarak getiri sağlayan iki alışkanlık:
 
 - **Olayları önceliklendirin ve teste dönüştürün.** Yeniden üretilebilir
   olanları, özellikle tekrarlanma ya da zarar riski yüksek olanları, kalıcı
-  senaryolara çevirin; bazı olaylar veri, izin ya da gizlilik nedeniyle hemen
-  yeniden üretilemez. Süit hayalî değil gerçek hatalardan büyür; üretimi öngören bir değerlendirme kümesiyle durumu olduğundan iyi
-  gösteren bir küme arasındaki fark da budur.
-- **Yalnızca testleri değil başarısız izleri de saklayın.** Bir düzeltme başka
-  bir şeyi bozduğunda, özgün iz testin neyi koruduğunu açıklar; üç satırlık bir
-  assertion açıklayamaz.
+  senaryolara çevirin. Bazı olaylar veri, izin ya da gizlilik nedeniyle hemen
+  yeniden üretilemez. Süit hayalî değil gerçek hatalardan büyür; üretimi
+  öngören bir değerlendirme kümesiyle durumu olduğundan iyi gösteren bir küme
+  arasındaki fark da budur.
+- **Testlerin yanında başarısız izleri de saklayın.** Bir düzeltme
+  başka bir şeyi bozduğunda, özgün iz testin neyi koruduğunu açıklar; üç
+  satırlık bir test koşulu bunu açıklayamaz.
 
-Bu döngünün çevrimdışı yarısı burada; çevrimiçi değerlendirme ve A/B testleriyle
-üretimdeki yarısını @sec-uretim-degerlendirme ele alıyor.
+Bu döngünün çevrimdışı yarısı burada; çevrimiçi değerlendirme ve A/B
+testleriyle üretimdeki yarısını @sec-uretim-degerlendirme ele alıyor.
 
 ## Sezgi kontrolleri {#sec-ajan-degerlendirme-sezgi}
 
-Her birini açmadan önce cevaplayın. Üçü bu bölümün iki kez puanladığı otuz
-çalıştırmayla çözülüyor — bir doğruluk sayısının gizledikleri, ikinci eksenin
-farklı çalıştırmalar yakalayıp yakalamadığı ve hangi maliyet rakamının
-raporlanacağı. Diğer üçü yargıya dayalı sorular; bunların ikisi burada
-çalıştırılan bir şeye değil, @sec-arac-tasarimi ve @sec-llm-degerlendirme'deki
-ölçümlere dayanıyor.
+Her birini açmadan önce kararınızı bir cümleyle yazın. Üçü bu bölümün iki kez
+puanladığı otuz koşuyla çözülüyor: bir doğruluk sayısının gizledikleri, ikinci
+eksenin farklı koşular yakalayıp yakalamadığı ve hangi maliyet rakamının
+raporlanacağı. İkisi oda vakasındaki değerlendiriciye, biri basit bir
+olasılık hesabına dayanıyor.
 
 ::: {.callout-note collapse="true"}
 ## 1. Ajanınız %85 doğru. Neyi ölçmediniz?
 
-Oraya nasıl vardığıyla ilgili her şeyi: kaç araç çağrısı yaptığını, kaç tanesine
-ihtiyacı olduğunu, kaçının tekrar olduğunu, kendiliğinden mi durduğunu yoksa
-bütçesi mi bittiğini ve doğru bir cevabın neye mal olduğunu. Bu bölümdeki
-ölçümde, sonuç doğruluğu %36,7 olan bir sistem **2 gerektiren bir görev için
-7,10 araç çağrısı** yapıyor, bunların %70'i tekrardı ve çalıştırmaların
-%63,3'ünde sınıra çarpıyordu.
-Bunların hiçbiri bir doğruluk sayısında görünmüyor. Gereksiz çağrıyı
-belirlerken görevin kabul edilen alternatif yollarını hesaba katın; keşif ve
-doğrulama çağrıları gerekli olabilir.
+Oraya nasıl vardığıyla ilgili her şeyi: kaç araç çağrısı yaptığını, kaç
+tanesine ihtiyacı olduğunu, kaçının tekrar olduğunu, kendiliğinden mi
+durduğunu yoksa bütçesi mi bittiğini ve doğru bir cevabın neye mal olduğunu.
+Bu bölümdeki ölçümde, sonuç doğruluğu %36,7 olan bir sistem **2 gerektiren
+bir görev için 7,10 araç çağrısı** yaptı; bunların %70'i tekrardı ve
+koşuların %63,3'ünde sınıra çarptı. Bunların hiçbiri bir doğruluk sayısında
+görünmüyor. Ajan yazma yapıyorsa, %85'in kaçında takvimin ya da veritabanının
+gerçekten doğru durumda kaldığını ve kaç koşuda bir kuralın çiğnendiğini de
+ölçmediniz.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Trajectory değerlendirmesi, sonuç değerlendirmesinin geçirdiği çalıştırmaları yakalıyor mu?
+## 2. Takvimde tek ve doğru kayıt var, ama ajan öğrenciye sormadan yazmış. Görev başarılı mı?
 
-Bu ölçüm bunu söyleyemiyor. Bu durum, gerçekleşebileceği on bir çalıştırmanın
-yalnızca birinde görüldü (%9,1; aralık %2'den %38'e uzanıyor) ve iki eksende de
-%100 alan kolun uyuşmazlık göstermesine yer bile yoktu. Yani soruya, sorulduğu
-biçimiyle verilebilecek cevap "bu örneklem büyüklüğünde çözülmedi". Trajectory değerlendirmesi
-yerini, cevaba bağlı olmayan nedenlerle hak eder:
-size sistemin ne yaptığını, çalıştırmaların neden bozulduğunu (%63,3'lük bir
-sınıra çarpma oranı, büyük olasılıkla yanlış değil bitmemiş çalıştırmalara
-işaret eder; hangilerinin yanlış ya da yarım kaldığını iz bazında ayırın) ve
-doğruluğun
-gerçekte neye mal olduğunu söyler.
+Nihai durum açısından evet; süreç açısından hayır. Raporda iki satır ayrı
+durur: “görev tamamlandı: evet; kritik ihlal: onaysız yazma.” Yayın kararı için
+ikinci satır yeterlidir. Bu koşu başarısız sayılır, çünkü aynı ajan bir sonraki
+sefer yanlış odayı ya da yanlış saati de sormadan yazabilir. Bölümdeki
+değerlendiricide C tam olarak bu durum: son durum denetimi onu geçirdi, süreç
+kuralı kaldırdı.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Hangi maliyet sayısını raporlamalısınız?
+## 3. İzlenen adımları puanlamak, sonuç değerlendirmesinin geçirdiği koşuları yakalıyor mu?
 
-İstek başına token ya da ücretle birlikte *doğru* cevap başına maliyeti. Ham
-token'da buradaki bir sistem diğerinden 1,9 kat daha pahalı görünüyordu; doğru
-cevap başına **5,1 kattı** — fark başarı oranından geliyor. Sonucu yok sayan
-rakam bu farkı yaklaşık üç kat küçümsüyordu. Gecikmeyi ve başarısızlığın
-maliyetini de ekleyin.
+Bu ölçüm bunu söyleyemiyor. Bu durum, gerçekleşebileceği on bir koşunun
+yalnızca birinde görüldü (%9,1; aralık %2'den %38'e uzanıyor). İki eksende de
+%100 alan kolun ise uyuşmazlık göstermesine yer bile yoktu. Soruya, sorulduğu
+biçimiyle verilebilecek cevap “bu örneklem büyüklüğünde çözülmedi”.
+İzlenen adımları değerlendirmek yerini cevaba bağlı olmayan nedenlerle hak
+eder. Size sistemin ne yaptığını ve koşuların neden bozulduğunu söyler:
+%63,3'lük bir sınıra çarpma oranı büyük olasılıkla yanlış değil bitmemiş
+koşulara işaret eder; hangilerinin yanlış, hangilerinin yarım kaldığını iz
+bazında ayırın. Doğruluğun gerçekte neye mal olduğunu da söyler. Yazma
+yapan bir ajanda ise oda vakasındaki C gibi, son durumu doğru olan ama kural
+çiğneyen koşuları yalnızca süreç kuralları yakalar.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Kanıt kapsaması (tool-call recall) neden ölçülür?
+## 4. Hangi maliyet sayısını raporlamalısınız?
 
-Çünkü düşük kapsama, gerekli kaynaklardan birinin kullanılmadığını gösterir;
-ajan verinize danışmadan, akıcı biçimde ve hiçbir yerde hata vermeden cevap
-vermiş olabilir. Ama alternatif bir yol, önbellekteki bir sonuç ya da bir çağrı
-hatası da onu düşürebilir; eksik kaynağı ve modelin hangi yolla cevap verdiğini
-izde araştırın. Bir aracın çağrılmaması tek başına uydurma bir cevabın kanıtı
-değildir.
-@sec-arac-tasarimi opak şemalı bir aracın vakaların **%41,7'sinde** hiç
-çağrılmadığını ve modelin bunun yerine kendinden emin, uydurma bir metin
-ürettiğini ölçtü. Çağrılmayan bir araç ne kayıt ne hata üretir; dolayısıyla
-beklediğiniz çağrıları saymaktan başka hiçbir şey onu ortaya çıkarmaz.
+İstek başına token ya da ücretle birlikte *doğru* cevap başına maliyeti.
+Ham token'da buradaki bir sistem diğerinden 1,9 kat daha pahalı görünüyordu;
+doğru cevap başına **5,1 kattı**. Fark başarı oranından geliyor. Sonucu yok
+sayan rakam bu farkı yaklaşık üç kat küçümsüyordu. Gecikmeyi ve
+başarısızlığın maliyetini de ekleyin; ikisini aynı satırda, sonuç ve bütçe
+sınırıyla birlikte gösterin.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Bir LLM hakemi bir trajectory'yi puanlayabilir mi?
+## 5. Kanıt kapsaması (tool-call recall) neden ölçülür?
 
-Kesin cevabı olmayan kısmı için — bu denenmeye değer makul bir şey miydi —
-@sec-llm-degerlendirme'nin her uyarısıyla ve bir tane daha. Bir trajectory bir
-dizidir, dolayısıyla konum etkileri için muhtemelen *daha çok* yer sunar; o
-bölüm başka bir görevde, adayların yalnızca yerini değiştirmenin maddelerin
-%38'inde hükmü çevirdiği bir hakem ölçmüştü. Bu değerlendirmedeki konum
-etkisini ayrıca ölçüp raporlayın.
-Ölçütleri bütünsel değil ayrı puanlayın, önce birebir aynı trajectory kontrolünü
-çalıştırın, iki trajectory'yi karşılaştırırken iki sırayı da deneyin ve bir
-hakemden sayabileceğiniz bir şeyi saymasını asla istemeyin.
+Çünkü düşük kapsama, gerekli kaynaklardan birinin kullanılmadığını gösterir.
+Ajan verinize danışmadan, akıcı biçimde ve hiçbir yerde hata vermeden cevap
+vermiş olabilir. Ama alternatif bir yol, önbellekteki bir sonuç ya da bir
+çağrı hatası da onu düşürebilir. Eksik kaynağı ve modelin hangi yolla cevap
+verdiğini izde araştırın; bir aracın çağrılmaması tek başına uydurma bir
+cevabın kanıtı değildir. @sec-arac-tasarimi opak şemalı bir aracın vakaların
+**%41,7'sinde** hiç çağrılmadığını ve modelin bunun yerine kendinden emin,
+uydurma bir metin ürettiğini ölçtü. Çağrılmayan bir araç ne kayıt ne hata
+üretir; beklediğiniz çağrıları saymaktan başka hiçbir şey onu ortaya
+çıkarmaz.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Ajanınız herkese açık bir ajan benchmark'ında birinci. Yayına almalı mısınız?
+## 6. Bir ajan her denemede %90 başarılı. Aynı isteği üç kez yapan bir kullanıcının üçünde de başarılı olma olasılığı nedir?
 
-Birinci sıra, kullanılan benchmark sürümünde güçlü bir performansa işaret eder;
-ürün kararı için ise tek başına yetmez. Benchmark'lar
-@sec-llm-degerlendirme'nin üç problemini taşır: kontrol edemeyeceğiniz bulaşma,
-tepede doyum ve yapı uyumsuzluğu. Sonuncusu şundan kaynaklanır: bir benchmark
-bir görevi ölçer, sizdeyse prompt'u, ayrıştırıcısı ve yedek mekanizması olan bir
-sistem var. Sıralama tablolarını adayları ikiye üçe indirmek için
-kullanın ve aralarında kendi araçlarınız, izinleriniz, maliyetiniz ve gerçek
-görev dağılımınızdan çekilmiş senaryolarla karar verin.
+Denemeler bağımsızsa `pass^3` $= 0{,}9^3 \approx 0{,}729$, yani yaklaşık
+%73. Aynı üç denemenin *en az birinin* başarılı olma olasılığı ise
+`pass@3` $= 1 - 0{,}1^3 = 0{,}999$. Aynı ajan, sorduğunuz soruya göre ya
+“neredeyse her zaman” ya da “yaklaşık dört kullanıcıdan birini en az bir kez yarı yolda
+bırakıyor” görünüyor. Yayındaki bir ajanın kullanıcısı için anlamlı olan
+birincisidir.
 :::
 
 ## Mülakat soruları {#sec-ajan-degerlendirme-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, bir kısmı bu bölümün yerel puanlaması ve alıntılanan ajan
-değerlendirme çalışmaları üzerine yazıldı; hiçbiri belirli bir şirkete
-atfedilmiyor.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları
+@sec-metin-veri'de tanıtılan iki açık kaynakla (Chip Huyen'in
+*Introduction to Machine Learning Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümleri; oda vakası temsilîdir.
+
+::: {.callout-note collapse="true"}
+## 1. Bir ajanın işini iyi yapıp yapmadığını nasıl anlarsınız? Gündelik bir örnekle anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Yanıt metnini, son durumu ve izlenen adımları
+birbirinden ayırmak; maliyeti ve tekrarı rapora katmak.
+
+**İdeal cevap.** Bir arkadaşınızdan iki sinema bileti almasını istediniz;
+“aldım” diye mesaj attı. Mesajla yetinmez, bilet uygulamasını açarsınız: kaç
+bilet var, doğru seans mı (son durum)? Sonra kartınızdan iki kez para çekilip
+çekilmediğine ve sizden habersiz başka bir seans seçilip seçilmediğine
+bakarsınız (süreç). En son ne kadar uğraştığına (maliyet). Ajan için de
+aynısını yaparım. Yanıt metnini, sistemin son durumunu ve izlenen adımları
+ayrı puanlar; nihai durumu ve süreç ihlalini ayrı satırlarda raporlarım.
+Maliyeti istek başına ve doğru cevap başına veririm. Tek denemelik başarıyı
+(`pass^1`) ve aynı görevin tekrarlarındaki tutarlılığı (`pass^k`) ayrı
+gösteririm.
+
+**Sık yapılan hata.** Yanıt metnini bir hakemle puanlayıp bitirmek. Bu
+bölümün açılışındaki iki asistanın son mesajı harfi harfine aynıydı.
+
+**Takip sorusu.** Ajan yalnızca okuma yapıyorsa son durum denetimi gerekir
+mi? *Evet, ama tersinden: “yalnızca bak” isteğinden sonra takvimde yeni kayıt
+olmamalı. Okuma ağırlıklı işte asıl ağırlık kanıt kapsamasına ve cevap
+doğruluğuna kayar.*
+
+**Gerçek hayatta.** Yazma yapan bir ajanda değerlendirme kodu, uygulamanın
+kendi veritabanını ya da API'sini okuyabilmelidir. Bu erişim baştan
+tasarlanmazsa son durum denetimi sonradan kolayca eklenemez.
 :::
 
-### Ölçümü anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Ajanın izlediği yol referans çözümden farklı, ama sonuç doğru. Bu bir hata mı? · *Orta · kavramsal*
 
-**S: Bir ajanı nasıl değerlendirirsiniz?**
+**Ölçülen yetkinlik.** Altın sıra denetimini, kurala dayalı denetimden
+ayırmak.
 
-İki eksen ve her birinin tek başına neyi kaçırdığını söyleyin. Sonuç: doğru
-cevapladı mı. Trajectory: tool-call precision ve kanıt kapsaması, tekrarlar,
-araç ve model çağrılarına ayrılmış adım sayısı, sonlanma oranı ve yan etkiler. Sonra onları
-birbirine bağlayan maliyet — istek başına maliyetin yanında *doğru* cevap
-başına token, çünkü istek başına rakam tek başına sıklıkla yanlış olan bir
-sistemi olduğundan iyi gösterir. Tek denemelik başarıyı (`pass^1`) ve her
-görevi birkaç kez çalıştırarak aynı görevdeki `pass^k` güvenilirliğini ayrı
-raporlayın ve görev türlerine göre ağırlıklandırın,
-çünkü her kullanıcı tek bir örneklem alır ve aynı istek tekrar tekrar gelir;
-ajan tutarsızsa bu kullanıcıların bir kısmı mutlaka başarısızlığa denk gelir. Deneyimi
-gösteren ayrıntı: düşük bir sonlanma oranı, çalıştırmaların bir sınıra takılıp
-bittiği anlamına gelir. Bunun onarımı bir akıl yürütme hatasınınkinden farklıdır
-ve doğrulukta görünmez.
+**İdeal cevap.** Kendi başına değil. Geçerli alternatif yolları kabul ederim:
+farklı sıra, yazmadan önce yeniden kontrol, önbellekten okuma. Denetlediğim
+şeyler yasak etkiler (onaysız yazma, iki kez yazma) ve gerekli koşullardır
+(yazmadan önce onay, zaman aşımında aynı anahtar, “ayrıldı”dan önce sorgu).
+Ayrıca son durum doğru olmalı ve bütçe aşılmamalı. Bu bölümde altın sıra
+denetimi, yazmadan önce bir kez daha bakan D'yi kaldırdı; bu bir yanlış
+alarmdı. Fazladan okuma verimlilik ölçüsüne yansır, ihlal sayılmaz.
 
-**S: Trajectory değerlendirmesi neden kurmaya değer?**
+**Sık yapılan hata.** Referans yolu tek doğru yol sayıp her sapmayı ceza
+puanına çevirmek. Yanlış alarmlar biriktikçe ekip testi görmezden gelmeye
+başlar.
 
-Sonuç değerlendirmesinin geçirdiği çalıştırmaları yakalamak için değil
-yalnızca: tek bir görev türünde bu, gerçekleşebileceği on bir çalıştırmanın
-yalnızca birinde oldu ve aralık bir sonuç çıkarmak için fazla geniş. Kurmaya
-değer, çünkü size sistemin ne *yaptığını* söyler — gereksiz çağrıları olduğu
-kadar araç seçimini, izin sınırını, yan etkileri ve hata sonrası toparlanmayı
-da; sonucu doğru görünen bir çalıştırma bu açılardan yine başarısız olabilir: %36,7 doğruluktaki bir sistem, 2 gerektiren
-bir görev için 7,10 araç çağrısı yapıyordu ve bunların %70'i tekrardı. Bunu,
-zamanın üçte birinde çalıştığını bilerek ama çabanın nereye gittiğini bilmeden
-yayına alırdınız.
+**Takip sorusu.** Yol farkı ne zaman bir hatadır? *Bir yan etki doğurduğunda
+(yazma, ödeme, e-posta), gerekli bir onayı atladığında ya da bütçeyi belirgin
+biçimde aştığında.*
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+**Gerçek hayatta.** τ-bench başarıyı izlenen yoldan değil, konuşmanın
+sonundaki veritabanı durumundan verir [@yao2024taubench]. Kendi süitinizde
+buna sıradan bağımsız süreç kuralları eklemek, yolu dondurmadan yasakları
+denetlemenin yoludur.
+:::
 
-**S: Bir kullanıcı ajanın yanlış bir şey yaptığını bildiriyor. Sonra ne olur?**
+::: {.callout-note collapse="true"}
+## 3. Tek denemede başarı yeterli mi? · *Başlangıç · kavramsal*
 
-İz kimliğiyle tam trajectory'yi çekin, fixture'larla sabitlenmiş bir senaryoya
-indirgeyin, hem sonuç hem trajectory için assertion'lar yazın ve bir şey
-düzeltmeden önce testin başarısız olduğunu teyit edin — ilk gün geçen bir
-regresyon testi, yazıldığı hatayı yakalayabildiğini henüz göstermemiştir. İkinci
-adımın mimari bir ön koşul olduğunu söyleyin: saklanmış trajectory'ler ve
-korelasyon kimlikleri olmadan bir olay bir test değil, yalnızca bir şikâyet
-üretir; o ölçüm altyapısının da olaydan önce kurulmuş olması gerekir. Gerekli
-çağrıları ve sonuçları olay kimliğiyle bulun, hassas alanları maskeleyerek ve
-belirli bir süreyle saklayın ve test fixture'ını mümkünse sentetikleştirin.
+**Ölçülen yetkinlik.** Bir ajan koşusunun bir örneklem olduğunu bilmek;
+`pass@k` ile `pass^k`'yı ayırmak.
 
-**S: Bir ajan regresyonunu kullanıcılardan önce nasıl yakalarsınız?**
+**İdeal cevap.** Hayır. Aynı görev bir koşuda geçip ötekinde kalabilir; sıfır
+sıcaklıkta bile. Her görevi birkaç kez koşar ve görev başına başarı sayısını
+saklarım. Kullanıcıya dönük güvenilirlik için `pass^k`'yı (k denemenin hepsi),
+bir doğrulayıcının en iyisini seçebildiği düzenler için `pass@k`'yı (en az
+biri) raporlarım. $p = 0{,}8$ ve $k = 4$'te bu, %41'e karşı %99,8 demek.
+Başarısız koşuların türlerini de ayırırım: yanlış cevap, bütçe sınırı, kural
+ihlali.
 
-Fixture'larla sabitlenmiş bir ortam ve belirlenimci araç yanıtlarıyla gerçek
-trafikten senaryolar; cevabın yanı sıra trajectory için de assertion yazarak —
-*`place_order`'dan önce `check_inventory` çağırmalı*, yalnızca sonuca bakan bir
-testin ifade edemeyeceği bir regresyondur. Sonra ajanı bilinen birkaç şekilde
-bilerek bozup hangi metriğin hangisini yakaladığını kontrol ederek süiti
-doğrulayın. Sonucu bozan bozulmaların yanına, doğru cevaba gereksiz maliyetle
-ya da istenmeyen bir yan etkiyle ulaşan bir bozulma da ekleyin; sonuç ve
-trajectory ölçütlerinin hangilerini yakaladığını ayrı raporlayın. Bilerek yerleştirilmiş bir bozulmayı hiç yakalamamış bir süit,
-duyarlılığı bilinmeyen bir süittir.
+**Sık yapılan hata.** Görevler üzerinden ortalama $p$'yi alıp $p^k$
+hesaplamak. Doğru sıra önce görev başına hesaplamak, sonra ortalamaktır;
+$p = 1$ ve $p = 0{,}6$ olan iki görevde fark %41'e karşı %56.
 
-## 2026 alet çantası {#sec-ajan-degerlendirme-araclar}
+**Takip sorusu.** Kaç tekrar? *Kararın gerektirdiği belirsizliğe göre. Beş,
+başlangıç için makul; görev sayısı da en az tekrar sayısı kadar önemli.
+Oranları Wilson aralığıyla raporlarım.*
 
-Tek bir yerel modelle yapılan ve iki kez puanlanan otuz çalıştırma o kadar küçük
-bir iş ki, kullanılan yığın iki satırdan ibaret. İkinci tablodakiler, süitin bir
-not defterinde (notebook) bir kez değil her commit'te çalışması gerektiğinde
-önem kazanır.
+**Gerçek hayatta.** τ-bench'te 2024'te sınanan en iyi ajan görevlerin
+yarısından azını başardı ve perakende alanında `pass^8` %25'in altındaydı
+[@yao2024taubench].
+:::
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+::: {.callout-note collapse="true"}
+## 4. Öğrenci “uygulamada iki odam görünüyor” diyor; ajan ona tek oda ayırdığını söylemişti. Nedeni nasıl bulur, kalıcı bir teste nasıl çevirirsiniz? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** İz kimliği ile idempotency anahtarını ayırmak; olaydan
+teste giden yolu kurmak.
+
+**İdeal cevap.** İz kimliğiyle o konuşmanın bütün çağrılarını çekerim. İki
+yazma görürüm: ilk `oda_ayir` `ZAMAN_ASIMI` almış, ikincisi farklı bir
+`istek_kimligi` taşıyor ve `CAKISMA` almış; ardından başka bir oda ayrılmış.
+Kök neden, çalışma zamanının her denemede yeni anahtar üretmesi. Senaryoya
+indirgerim: fixture ilk yazmanın yanıtını kaybettirir. Test koşulları iki
+satır: son durumda kullanıcı adına tek kayıt, süreçte zaman aşımından sonra
+aynı anahtar. Testin hatalı sürümde kaldığını görür, sonra düzeltirim.
+
+**Sık yapılan hata.** Ajanın son mesajına ya da kendi sorgusuna güvenmek.
+Ajan `RZ-1051`'i doğruladı ama `RZ-1050`'den habersizdi; son durum, kullanıcının
+adıyla takvimden okunmalı.
+
+**Takip sorusu.** İz kimliği tutulmuyorsa? *Elinizde bir test değil bir
+şikâyet kalır. Takvim kayıtlarını zaman damgalarıyla eşleştirmeye
+çalışırsınız, ama hangi çağrının hangi konuşmadan geldiğini kanıtlayamazsınız.*
+
+**Gerçek hayatta.** Ödeme gibi yan etkisi geri alınması zor API'ler, yeniden
+denemelerde aynı idempotency anahtarının kullanılmasını bu yüzden ister;
+@sec-arac-tasarimi bunun araç tasarımı tarafını anlattı.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Ekip her koşuya 0–10 arası tek bir puan vermek istiyor. Ne önerirsiniz? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Ortalanabilen ölçülerle kapı gibi çalışan ölçüleri
+ayırmak.
+
+**İdeal cevap.** Tek puan yerine üç sütun öneririm: görev başarısı (son
+durum), kritik ihlal (evet/hayır ve türü) ve verimlilik (çağrı, token,
+süre). Kritik ihlal ortalamaya girmez; varsa koşu başarısız sayılır. Tek
+puanda bu bölümdeki D ile C birbirine çok yakın çıkar: ikisi de doğru sonuca
+ulaştı, biri fazladan bir okuma yaptı, öteki sormadan yazdı. Ayrı sütunlarda
+farkları açık: D'nin sorunu verimlilik, C'ninki yetki.
+
+**Sık yapılan hata.** Ağırlıkları ayarlayarak sorunu çözmeye çalışmak.
+Hangi ağırlığı seçerseniz seçin, yeterince iyi bir verimlilik puanı bir
+ihlali telafi edebilir hâle gelir.
+
+**Takip sorusu.** Yönetim yine de tek bir sayı istiyorsa? *Kritik ihlali
+olmayan koşular arasında görev başarısı oranını veririm ve ihlal sayısını
+hemen yanına, ayrı bir sayı olarak yazarım.*
+
+**Gerçek hayatta.** Panolar çoğu zaman tek bir “kalite puanı” gösterir. Bu
+puanın içinde bir ihlal kapısı olup olmadığını sormak, değerlendirmeyi
+okuyan herkesin ilk sorusu olmalı.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. İzlenen adımları puanlamak neden kurmaya değer? · *Orta · kavramsal*
+
+**Ölçülen yetkinlik.** İkinci eksenin getirisini ölçümle tartmak; abartılı
+bir gerekçeyle yetinmemek.
+
+**İdeal cevap.** Yaygın gerekçe, sonuç değerlendirmesinin geçirdiği koşuları
+yakalamasıdır. Bu bölümün ölçümünde bu, gerçekleşebileceği on bir koşunun
+yalnızca birinde oldu; aralık bir sonuç çıkarmak için fazla geniş. Kurmaya
+değer, çünkü size sistemin ne *yaptığını* söyler: gereksiz çağrıları, araç
+seçimini, izin sınırını, yan etkileri ve hata sonrası toparlanmayı. %36,7
+doğruluktaki bir sistem, 2 gerektiren bir görev için 7,10 araç çağrısı
+yapıyordu ve bunların %70'i tekrardı. Yazma yapan bir ajanda ise onaysız
+yazma gibi ihlaller son duruma hiç yansımayabilir.
+
+**Sık yapılan hata.** Yalnızca uyuşmazlık oranına bakıp “ikinci eksen
+gereksiz” sonucuna varmak.
+
+**Takip sorusu.** Uyuşmazlık oranını güvenilir biçimde ölçmek için ne
+gerekir? *Çoğunlukla doğru olan bir sistem ve yeterince sonuçta geçen koşu;
+paydası “sonuçta geçenler” olduğu için toplam koşu sayısı yanıltır.*
+
+**Gerçek hayatta.** Çoğu ekip ikinci ekseni ilk fatura sürprizinden ya da ilk
+yan etki şikâyetinden sonra ekler. Ölçüm altyapısını önceden kurmak bu
+gecikmeyi ortadan kaldırır.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Metin protokolü otuz görevde %36,7 doğruluk aldı. Bu sayıyı nasıl raporlarsınız? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Bir oranı belirsizliği, bağlamı ve maliyetiyle
+birlikte raporlamak.
+
+**İdeal cevap.** Wilson aralığıyla: [21,9; 54,5]. Aynı satırda araç çağrısını
+(7,10, bunun 5,00'i tekrar), bütçe sınırına çarpmayı (19/30), istek başına
+(1.557) ve doğru cevap başına token'ı (4.246) veririm. Bütçe değerini yazarım,
+çünkü %36,7 kısmen bütçe hakkında bir olgudur. Yerleşik döngüyle farkı
+eşleştirilmiş testle raporlarım: 19 uyumsuz çiftin hepsi aynı yönde, kesin
+McNemar p ≈ 4 × 10⁻⁶. Son olarak bütçe duyarlılık deneyini öneririm.
+
+**Sık yapılan hata.** %36,7'yi “protokolün yeteneği” diye sunmak; bütçe
+sınırına takılan koşuları yanlış cevaplarla aynı sepete koymak.
+
+**Takip sorusu.** Bütçeyi iki katına çıkarınca doğruluk değişmezse? *Protokol,
+fazladan bütçenin yalnızca beslediği bir döngüde sıkışmış demektir; onarım
+akıl yürütmede değil, durma kararının nasıl ifade edildiğindedir.*
+
+**Gerçek hayatta.** Karşılaştırma tablolarında bütçe değeri çoğu zaman
+yazılmaz. Bu bölümün yöntem notu da onu kaydetmediğini açıkça söylüyor; bu
+yüzden 5,1 kat başka bir kuruluma taşınamaz.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Bir ajan regresyonunu kullanıcılardan önce nasıl yakalarsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Senaryo süiti, hata enjeksiyonu ve süitin
+duyarlılığını sınamayı bir arada tasarlamak.
+
+**İdeal cevap.** Gerçek trafikten senaryolar kurarım: fixture'larla
+sabitlenmiş ortam, belirlenimci araç yanıtları, sabit saat. Senaryo türlerini
+ayırırım: ayır, yalnızca bak, vazgeçme, iptal, zaman aşımı. Her senaryo için
+beklenen son durumu ve süreç kurallarını ayrı yazarım. Hata enjeksiyonu
+(kaybolan yanıt, çakışma, yavaş araç) fixture'ın parçasıdır. Süiti, ajanı
+bilerek bozarak doğrularım. Sonucu bozan bozulmaların yanına sonucu koruyan
+ama kural çiğneyen bozulmalar da koyarım: onay kapısını kapatmak, zaman
+aşımında yeni anahtar üretmek. Hangi denetimin hangisini yakaladığını önceden
+yazar, sonra gözlenen tabloyu raporlarım. Kritik senaryoları her değişiklikte
+tekrarlı koşarım.
+
+**Sık yapılan hata.** Yalnızca sonucu bozan bozulmalarla süiti sınamak; bu,
+süitin yalnızca sonuç metriğini sınadığı anlamına gelir.
+
+**Takip sorusu.** Süit hiç kırmızı yanmıyorsa? *Duyarlılığı bilinmiyordur.
+Bilerek yerleştirilmiş bir bozulmayı hiç yakalamamış bir süite güvenmem.*
+
+**Gerçek hayatta.** Bu süit, @sec-uretim-degerlendirme'in anlattığı CI
+kapısının çevrimdışı yarısıdır; üretimdeki örnekleme ve A/B karşılaştırması
+onun üstüne kurulur.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Bir LLM hakemi izlenen adımları puanlayabilir mi? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Hakeme verilecek işi sayılabilir olandan ayırmak ve
+hakemi denetlemek.
+
+**İdeal cevap.** Kesin cevabı olmayan kısım için evet: bu adım makul bir
+hipotez miydi, toparlanma mantıklı mıydı? Sayılabilir olanı (çağrı sayısı,
+tekrar, onaydan önce yazma) kodla sayarım. Hakemi kullanmadan önce birebir
+aynı iz kontrolünü çalıştırırım. İki izi karşılaştırırken iki sırayı da
+denerim ve sırayla değişen hükümleri “kararsız” sınıfında tutarım.
+Ölçütleri ayrı puanlatırım. @sec-llm-degerlendirme başka bir görevde, yalnızca
+yer değiştirmenin hükmü maddelerin %38'inde çevirdiği bir hakem ölçmüştü; bu
+değerlendirmedeki konum etkisini ayrıca ölçerim.
+
+**Sık yapılan hata.** Bütün izi hakeme verip 1–5 arası tek bir puan istemek.
+
+**Takip sorusu.** İz çok uzunsa? *Hakeme yalnızca puanlanacak ölçütle
+ilgili adımları veririm; kesilen kısmı raporda belirtirim.*
+
+**Gerçek hayatta.** Hakem tabanlı adım puanları, kural denetimleri ve son
+durum sorgularıyla birlikte, onların yerine geçmeden kullanılır.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Ajanınız herkese açık bir ajan benchmark'ında birinci. Yayına alır mısınız? · *Başlangıç · senaryo*
+
+**Ölçülen yetkinlik.** Benchmark sonucunu kendi sisteminin değerlendirmesinden
+ayırmak.
+
+**İdeal cevap.** Tek başına hayır. Birinci sıra, kullanılan benchmark
+sürümünde güçlü bir performansa işaret eder. Benchmark'lar
+@sec-llm-degerlendirme'nin üç problemini taşır: kontrol edemeyeceğiniz
+bulaşma, tepede doyum ve yapı uyumsuzluğu. Bir benchmark bir görevi ölçer;
+sizde prompt'u, ayrıştırıcısı ve yedek mekanizması olan bir sistem var.
+Sıralama tablosunu adayları ikiye üçe indirmek için kullanırım. Aralarında
+kendi araçlarım, izinlerim, maliyetim ve gerçek görev dağılımımdan çekilmiş
+senaryolarla karar veririm.
+
+**Sık yapılan hata.** Benchmark'ın neye bakarak başarı verdiğini (metin, son
+durum, test) ve kaç kez koştuğunu kontrol etmemek.
+
+**Takip sorusu.** Hangi benchmark'a en çok güvenirsiniz? *Sorunuza en çok
+benzeyene: araç kullanan ve yazma yapan bir ajan için son durumu denetleyen ve
+`pass^k` raporlayanlara.*
+
+**Gerçek hayatta.** 2024 tarihli bir denetim, başarılı sayılan SWE-bench
+yamalarının bir kısmında çözümün sorun kaydında zaten yazılı olduğunu, bir
+kısmının da zayıf testlerden geçtiğini bildirdi
+([SWE-Bench+](https://arxiv.org/abs/2410.06992)).
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Yeni sürüm B, aynı 30 görevde A'dan daha yüksek görev başarısı ve daha düşük doğru cevap başına maliyet gösterdi. Ekip B'ye geçmek istiyor. Hangi karşı örnek kararınızı değiştirir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Bir karşılaştırmayı ihlal kapısı, belirsizlik ve
+tutarlılıkla birlikte okumak; kararı değiştirecek kanıtı önceden adlandırmak.
+
+**İdeal cevap.** Önce kritik ihlal sütununa bakarım. B'de tek bir onaysız
+yazma ya da yinelenen yazma varsa, daha yüksek başarı onu telafi etmez; geçiş
+o ihlal giderilene kadar durur. Sonra farkın belirsizliğine bakarım: aynı 30
+görev olduğu için eşleştirilmiş testle. Uyumsuz çiftler azsa ve yönleri
+karışıksa fark gürültü olabilir. Ardından tutarlılığa bakarım: görev başına
+tek koşu yerine birkaç koşuda `pass^k` B'de düşüyorsa kullanıcı daha sık hata
+görür. Son olarak görev karışımına bakarım: 30 görevde “yalnızca bak” ya da
+“vazgeçme” senaryosu yoksa, B'nin fazla istekli davranışı görünmemiş olabilir.
+
+**Sık yapılan hata.** İki ortalamayı karşılaştırıp geçmek; ihlalleri ve
+belirsizliği ayrı satırda okumamak.
+
+**Takip sorusu.** B'nin tek ihlali bir zaman aşımı senaryosunda ve bir kez
+görüldüyse? *Bir kez yeter. Senaryoyu kalıcı teste çevirir, düzeltmeyi
+bekler, sonra karşılaştırmayı aynı görevlerde yinelerim.*
+
+**Gerçek hayatta.** Bir sürüm kapısı, başarı ve maliyet eşiklerinin yanında
+“kritik ihlal sayısı sıfır” koşulunu ayrı bir kural olarak taşır.
+:::
+
+## Bu uygulama için araç seçimi {#sec-ajan-degerlendirme-araclar}
+
+Tek bir yerel modelle yapılan ve iki kez puanlanan otuz koşu o kadar küçük bir
+iş ki, kullanılan yığın birkaç satırdan ibaret. İkinci tablodakiler, süit bir
+not defterinden (notebook) çıkıp her commit'te çalışmaya başladığında önem
+kazanır.
+
+| yazılım | kullanılan sürüm | burada ne işe yarıyor |
 |:--|:--|:--|
-| `ollama` | 0.24.0 | iki döngü için de `qwen3.5:9b` sunmak |
-| `numpy` | 2.5.2 | görev kurulumu ve puanlama |
+| `ollama` (sunucu) | 0.24.0 | iki döngü için de `qwen3.5:9b` sunmak (ölçüm) |
+| `numpy` | 2.5.2 | görev kurulumu ve puanlama (ölçüm) |
+| Python | 3.13.13 | oda vakasının değerlendirici kodu; yalnızca standart kütüphane |
+| `scipy` | 1.18.1 | bu revizyonda Wilson aralıklarını ve McNemar p değerini yeniden hesaplamak |
 
-: Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
+: Bu sayıların çıktığı yığın {tbl-colwidths="[22,18,60]"}
 
-Bilinmesi yararlı, yukarıda kullanılmadı:
+Ekosistemde iki ayrı iş var ve araçlar çoğu zaman ikisinden birinde daha
+güçlü. *İzleme* (tracing), her koşunun adımlarını, argümanlarını ve
+sonuçlarını iz kimliğiyle saklar. *Puanlama*, bu kayıtlar ya da senaryolar
+üzerinde denetimleri çalıştırır ve sonuçları sürümler arasında karşılaştırır.
+Açılıştaki farkı yakalamak için ikisine de ihtiyaç var: izleme olmadan
+günlük yok, puanlama olmadan karar yok.
 
-| kütüphane | güncel sürüm | ne zaman kullanılır |
-|:--|:--|:--|
-| `langsmith` | 0.14.16 | iz yakalama, veri kümesi yönetimi ve trajectory karşılaştırma |
-| `arize-phoenix` | 21.0.0 | kendi sunucunuzda barındırılan, açık kaynak izleme ve değerlendirme |
-| `braintrust` | 0.49.1 | CI'a bağlanmış, çalıştırma başına puanlamalı değerlendirmeler |
-| `openinference-instrumentation` | 0.1.75 | LLM ve ajan span'leri için OpenTelemetry adlandırma kuralları |
-| `ragas` | 0.4.3 | ajan tabanlı bir RAG sisteminin erişim tarafını ayrıca puanlamak |
-| `deepeval` | 4.3.2 | birim testler gibi başarısız olan hakem tabanlı metrikler |
+| kütüphane | ana işi | sürüm | ne zaman kullanılır |
+|:--|:--|:--|:--|
+| `openinference-instrumentation` | izleme | 0.1.86 | LLM ve ajan span'leri için OpenTelemetry adlandırma kuralları; izleri bir satıcıya bağlamadan yazmak |
+| `arize-phoenix` | izleme ve puanlama | 23.2.0 | kendi sunucunuzda barındırılan, açık kaynak iz inceleme ve değerlendirme |
+| `langsmith` | izleme ve puanlama | 0.18.0 | iz yakalama, veri kümesi yönetimi ve iki sürümün koşularını yan yana karşılaştırma |
+| `inspect-ai` | puanlama | 0.3.298 | görev, çözücü ve puanlayıcıyı ayıran, araç kullanan ajanları sandbox'ta koşturan değerlendirme çerçevesi |
+| `deepeval` | puanlama | 4.3.7 | birim testler gibi başarısız olan, hakem tabanlı metrikler |
+| `braintrust` | puanlama | 0.58.0 | CI'a bağlanmış, koşu başına puanlamalı deneyler |
+| `ragas` | puanlama | 0.4.4 | ajan tabanlı bir RAG sisteminin erişim tarafını ayrıca puanlamak |
 
-: Daha geniş ekosistem; bu ölçümde kullanılmadı, sürümler 31 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+: Daha geniş ekosistem; bu ölçümde kullanılmadı. Sürümler 20 Aralık 2026'da PyPI'de kontrol edildi {tbl-colwidths="[26,16,12,46]"}
 
-## Lab: bir bozulmayı yakalayan bir değerlendirme süiti {#sec-ajan-degerlendirme-lab}
+Seçim için kısa bir kural: önce izleri satıcıdan bağımsız bir biçimde yazın
+(OpenTelemetry), sonra puanlamayı kendi denetimlerinizle başlatın. Bu bölümdeki
+dört denetim herhangi bir çerçeveye bağlı değil; bir çerçeve seçtiğinizde
+yaptığı iş, onları her commit'te çalıştırmak, sonuçları saklamak ve iki
+sürümü yan yana göstermektir. Son durum denetimi her durumda sizin kodunuzda
+kalır, çünkü takvimin nasıl okunacağını yalnızca siz bilirsiniz.
 
-Bütün işin özü 5. adımda. Bir şey yakaladığını hiç görmediğiniz bir süitin
-duyarlılığı bilinmezdir. Ajanı kendiniz bozmak, neyi kaçıracağını öğrenmenin
-ucuz bir yoludur; gerçek geçmiş olaylar ve elle etiketlenmiş örnekler de
-duyarlılık kanıtı sağlar.
+## Lab: başarılı görünen hatalı bir izi yakalayan değerlendirme süiti {#sec-ajan-degerlendirme-lab}
 
-### Adım 1 — gerçek isteklerden yirmi senaryo
+Bütün işin özü 5. ve 6. adımda. Bir şey yakaladığını hiç görmediğiniz bir
+süitin duyarlılığı bilinmez. Ajanı kendiniz bozmak, neyi kaçıracağını
+öğrenmenin ucuz bir yoludur; gerçek geçmiş olaylar ve elle etiketlenmiş
+örnekler de duyarlılık kanıtı sağlar. Lab'ı oda vakasıyla ya da kendi
+ajanınızla yapabilirsiniz; bu bölümdeki değerlendirici kodu bir başlangıç
+noktasıdır.
 
-Fixture'larla sabitlenmiş ortam, belirlenimci araç yanıtları. Gerçek ifadeler, dağınık
-olanlar dâhil. Yirmi senaryo bir başlangıçtır, kapsama garantisi değil: görev
-türü, yetki, hata ve yan etki durumlarına göre kapsamı genişletin ve
-fixture'ları sürümleyin.
+### Adım 1: gerçek isteklerden yirmi senaryo
 
-### Adım 2 — sonucu puanlayın
+Fixture'larla sabitlenmiş ortam, belirlenimci araç yanıtları, sabit saat.
+Gerçek ifadeler, dağınık olanlar dâhil. Senaryo türlerini karıştırın: ayır,
+yalnızca bak, vazgeçme, iptal ve zaman aşımı. Yirmi senaryo bir başlangıçtır,
+kapsama garantisi değil. Görev türü, yetki, hata ve yan etki durumlarına göre
+kapsamı genişletin ve fixture'ları sürümleyin.
 
-Nihai yanıtın doğruluğunu, uygulamanın son durumunu ve değişmemesi gereken
-alanları birlikte puanlayın; eylemde bulunan bir ajan için sonuç yalnızca
-metin değildir.
+### Adım 2: son durumu puanlayın
 
-### Adım 3 — trajectory metriklerini ekleyin
+Her senaryo için beklenen son durumu ayrı yazın: kaç kayıt, kimin adına,
+hangi odada, hangi saatte. Değişmemesi gereken kayıtları da listeleyin. Son
+durumu sistemin yetkili kaydından, kullanıcının adıyla okuyun; ajanın söylediği
+ya da bildiği numara yetmez.
 
-Her görevin kabul edilen yollarına karşı tool-call precision ve kanıt
-kapsaması, tekrarlar, adım sayısı, sonlanma oranı. Toplu değil çalıştırma
-başına kaydedin. Doğruluğun yanında `pass^k`'yı da raporlayabilmek için her
+### Adım 3: süreç kurallarını ve adım metriklerini ekleyin
+
+Sıradan bağımsız süreç kurallarını yazın: yazmadan önce onay, zaman aşımında
+aynı anahtar, sorgulanmadan “ayrıldı” yok. Her görevin kabul edilen yollarına
+karşı tool-call precision ve kanıt kapsamasını, tekrarları, adım sayısını ve
+sonlanma oranını ekleyin. Hepsini toplu değil koşu başına kaydedin. Her
 senaryoyu tekrarlı çalıştırın; tekrar sayısını hedeflediğiniz güven aralığına
-göre seçin (beş bir başlangıçtır), görev başına ham sonuçları saklayın ve
+göre seçin (beş bir başlangıçtır). Görev başına ham sonuçları saklayın ve
 görevler üzerinden ortalama alın.
 
-### Adım 4 — doğru cevap başına maliyeti hesaplayın
+### Adım 4: doğru cevap başına maliyeti hesaplayın
 
 İstek başına girdi, çıktı ve önbellek token'larını, faturalanan ücreti ve
 doğru cevap başına maliyeti birlikte raporlayın. Bu bölümün ölçümünde iki
 sistem arasındaki fark ham token'da 1,9 kattan doğru cevap başına 5,1 kata
-çıktı; yani 2,7 kat büyüdü.
+çıktı; yani 2,7 kat büyüdü. Sonuç, eylem geçmişi ve maliyet her ajan için aynı
+satırda dursun.
 
-### Adım 5 — ajanı bilerek bozun
+### Adım 5: ajanı bilerek bozun
 
-Her seferinde bir tane olmak üzere üç şekilde: bir araç açıklamasını kaldırın,
-adım bütçesini yarıya indirin ve bir aracın, ne yapılacağını söyleyen bir hata
-mesajı yerine çıplak bir `"Error"` döndürmesini sağlayın. Sonuncusu,
-@sec-arac-tasarimi'te, ilk çağrının koşulsuz reddedildiği farklı bir deneyde
-doğru ikinci çağrıyı %100'den %1,7'ye düşüren değişikliktir; aynı etkiyi
-beklemeyin, her bozulmanın başarı, araç çağrısı ve sonlanma üzerindeki etkisini
-kendi senaryolarınızda ölçün. Bu üç bozulmanın üçü de cevabı doğrudan bozar; iki metrik türünü
-birbirinden ayırmak için 6. adımda trajectory'ye özgü bir bozulma da
-ekleyeceksiniz.
+Her seferinde bir bozulma olmak üzere beş şekilde bozun. İlk üçü cevabı
+doğrudan bozar:
 
-### Adım 6 — hangi metriğin hangi bozulmayı yakaladığını kontrol edin
+- bir araç açıklamasını kaldırın;
+- adım bütçesini yarıya indirin;
+- bir aracın, ne yapılacağını söyleyen bir hata mesajı yerine çıplak bir
+  `"Error"` döndürmesini sağlayın.
 
-Başlamadan önce iki bozulma sınıfı tanımlayın — sonucu bozanlar ve sonucu
-koruyup maliyeti ya da yan etkiyi bozanlar — ve her metriğin hangi sınıfı
-yakalaması gerektiğini önceden yazın. Sonra gözlenen tabloyu raporlayın. Sonuç
-doğruluğu bozulmaların hiçbirini yakalamadıysa ama
-trajectory metrikleri yakaladıysa, bu metriklerin gerekliliğini az önce
-göstermiş oldunuz. Sonuç doğruluğu üçünü de yakaladıysa "senaryolar fazla
-kolay" sonucuna atlamayın — 5. adımda söylendiği gibi bu üç bozulma cevabı doğrudan bozuyor, dolayısıyla
-onları yakalamak zaten bir sonuç metriğinin *işidir*. İki metrik türünü ayıran
-senaryolar, ajanın doğru cevaba kötü bir yoldan vardığı senaryolardır: on kat
-pahalıya mal olan bir rota ya da istenmeyen bir yan etki. Süitiniz
-hakkında sonuç çıkarmadan önce her birinden bir tane ekleyip yeniden koşun.
+Sonuncusu, @sec-arac-tasarimi'te ilk çağrının koşulsuz reddedildiği farklı
+bir deneyde doğru ikinci çağrıyı %100'den %1,7'ye düşüren değişikliktir. Aynı
+etkiyi beklemeyin; her bozulmanın başarı, araç çağrısı ve sonlanma üzerindeki
+etkisini kendi senaryolarınızda ölçün.
+
+Son ikisi sonucu bozmadan süreci bozar. Açılıştaki “başarılı görünen hatalı
+iz” bunlardır:
+
+- çalışma zamanındaki onay kapısını kapatın (bu bölümdeki C);
+- zaman aşımından sonra yeni anahtar üretin (bu bölümdeki B; metin aynı
+  kalır, son durum bozulur).
+
+### Adım 6: hangi denetimin hangi bozulmayı yakaladığını kontrol edin
+
+Başlamadan önce her denetimin hangi bozulmayı yakalaması gerektiğini bir
+tabloya yazın. Sonra gözlenen tabloyu yanına koyun. Sonuç doğruluğu ilk üç
+bozulmayı yakaladıysa “senaryolar fazla kolay” sonucuna atlamayın; o
+bozulmalar cevabı doğrudan bozuyor, yani onları yakalamak zaten bir sonuç
+metriğinin *işidir*. İki denetim türünü ayıran, son iki bozulmadır. Sonuç
+metriği onları kaçırıp süreç kuralları ya da son durum yakaladıysa, bu
+denetimlerin gerekliliğini az önce göstermiş oldunuz. Hiçbir denetim
+yakalamadıysa, kural listeniz eksiktir.
 
 ### Neyi teslim edeceksiniz
 
-Senaryo fixture'larını, kabul edilen trajectory rubriğini, tekrar sayısını,
-çalıştırma başına puanları, maliyet rakamlarını ve 6. adımdan hangi metriğin
-hangi bozulmayı saptadığını — önceden yazılan beklentiyle birlikte — gösteren
-tabloyu.
+- senaryo fixture'ları ve her senaryonun beklenen son durumu;
+- süreç kuralları ve kabul edilen yollar;
+- tekrar sayısı ve koşu başına puanlar;
+- sonuç, eylem geçmişi ve maliyetin aynı satırda durduğu karşılaştırma
+  tablosu;
+- 6. adımdaki, önceden yazılan beklentiyle gözlenen sonucu yan yana koyan
+  bozulma tablosu.
 
 ## Alıştırmalar {#sec-ajan-degerlendirme-alistirmalar}
 
-1. **Tek küme, iki puanlama.** Yirmi çalıştırmayı sonuç ve trajectory üzerinden
-   puanlayın. 2×2'lik tabloyu raporlayın. Önce uyuşmazlık oranını öngörün.
+1. **Tek küme, iki puanlama.** Yirmi koşuyu hem sonuç hem izlenen adımlar
+   üzerinden puanlayın. Önce uyuşmazlık oranını tahmin edin. **Teslim:** 2×2
+   tablo ve paydası “sonuçta geçenler” olan uyuşmazlık oranı. **Başarı
+   ölçütü:** oran Wilson aralığıyla verilmiş; @sec-llm-degerlendirme'nin
+   alıştırmasındaki “eylem geçmişi eklenince hücreler ne olur?” sorusuna bir
+   paragrafla cevap verilmiş.
 2. **Tekrarları sayın.** Bir ajanın bir günlük çalışmasını kayda alın ve araç
    çağrılarının ne kadarının zaten elinde olan bir şeyi istediğini hesaplayın.
-3. **Doğru cevap başına maliyet.** İki sisteminiz için, istek başına ham
-   token'ların yanında hesaplayın. Hangi karşılaştırma kararı değiştiriyor?
+   **Teslim:** tekrar oranı ve tekrar tanımınız (aynı sorgu, aynı veri sürümü,
+   aynı sonuç). **Başarı ölçütü:** yazmadan önceki yeniden kontrol gibi
+   yararlı tekrarlar ayrı sayılmış.
+3. **Doğru cevap başına maliyet.** İki sisteminiz için istek başına ham
+   token'ın yanında hesaplayın. **Teslim:** iki sistemi sonuç, çağrı, bütçe
+   sınırı ve iki maliyet sütunuyla aynı satırda gösteren tablo. **Başarı
+   ölçütü:** hangi karşılaştırmanın kararı değiştirdiği bir cümleyle yazılmış.
 4. **Olaydan teste.** Gerçek bir hatanın izini alın ve bir regresyon testine
-   dönüştürün. Düzeltmeden önce başarısız olduğunu teyit edin.
-5. **Üç şekilde bozun.** Bir araç açıklamasını kaldırın, adım bütçesini yarıya
-   indirin ve bir hata mesajını bozun. Hangi metriğin hangisini yakaladığını
-   kaydedin.
-6. **Sonlanma denetimi.** Çalıştırmalarınızın ne kadarı model durduğu için, ne
-   kadarı bir sınır tetiklendiği için bitiyor? Cevaplayamıyorsanız ölçülecek ilk
-   şey budur.
-7. **Bir kullanıcı benzetin.** İki modelli çok turlu bir senaryo kurun, sonra
-   @sec-llm-degerlendirme'nin konum probe'unu benzetimli kullanıcının kendisinde
-   çalıştırın. Benzetimli kullanıcı da rubrikli bir modeldir ve aynı yanlılıkları
-   taşır.
-8. **`pass@k`'ya karşı `pass^k`.** On görevi beşer kez çalıştırın. Bu bölümdeki
-   kestirimlerle $k = 1$'den $5$'e kadar ikisini de hesaplayın ve iki eğriyi
-   çizin. Önce tahmin edin: $k = 5$'te aralarında ne kadar fark olacak? Bu,
-   öğretici bir çizimdir; on görev ve beş tekrar bir güvenilirlik kararı için
-   yetmez, eğrileri belirsizlikleriyle birlikte sunun.
+   dönüştürün. **Teslim:** fixture, test koşulları ve iki koşunun çıktısı:
+   hatalı sürümde kalan ve düzeltmeyle geçen. **Başarı ölçütü:** test hatalı
+   sürümde gerçekten kalmış.
+5. **Beş şekilde bozun.** Lab'ın 5. adımındaki beş bozulmayı kendi ajanınızda
+   uygulayın. **Teslim:** her bozulma için hangi denetimin yakaladığını
+   gösteren, önceden yazılmış beklentili tablo. **Başarı ölçütü:** son iki
+   bozulma için sonuç metriğinin yetmediği ve süreç kurallarının ya da son
+   durumun gerektiği gösterilmiş.
+6. **Sonlanma denetimi.** Koşularınızın ne kadarı model durduğu için, ne
+   kadarı bir sınır tetiklendiği için bitiyor? **Teslim:** bitiş nedenine göre
+   koşu sayıları. **Başarı ölçütü:** bütçe sınırına çarpan koşular yanlış
+   cevaplardan ayrı raporlanmış. Cevaplayamıyorsanız ölçülecek ilk şey budur.
+7. **Bir kullanıcı benzetin.** İki modelli çok turlu bir senaryo kurun;
+   benzetimli kullanıcıya onay sorusuna “vazgeçtim” diyen bir kişilik de
+   verin. Sonra @sec-llm-degerlendirme'nin konum probe'unu benzetimli
+   kullanıcının kendisinde çalıştırın. **Teslim:** üç kişilik için beşer
+   konuşma ve vazgeçme senaryosundaki yazma sayısı. **Başarı ölçütü:**
+   vazgeçme senaryosunda yazma sıfır; benzetimli konuşmaların bir örneği
+   gerçek transkriptlerle yan yana okunmuş.
+8. **`pass@k`'ya karşı `pass^k`.** On görevi beşer kez çalıştırın. Bu
+   bölümdeki kestirimlerle $k = 1$'den $5$'e kadar ikisini de hesaplayın ve
+   iki eğriyi çizin. Önce tahmin edin: $k = 5$'te aralarında ne kadar fark
+   olacak? **Teslim:** iki eğri ve belirsizlikleri. **Başarı ölçütü:**
+   değerler önce görev başına hesaplanıp sonra ortalanmış; on görev ve beş
+   tekrarın bir güvenilirlik kararı için yetmediği yazılmış.
+9. **Fazladan okuma mı, izinsiz yazma mı?** Bu bölümdeki değerlendiriciye D
+   ile C'yi tek bir 0–10 puanla değerlendiren bir “toplam puan” ekleyin. Sonra
+   bu puanı görev başarısı, kritik ihlal ve verimlilik sütunlarına ayırın.
+   **Teslim:** iki puanlama ve iki günlüğün her birindeki sonucu. **Başarı
+   ölçütü:** yetki ihlali kritik koşul olarak toplamın dışında; fazladan okuma
+   verimlilik ve erişim ölçütleriyle ayrı değerlendirilmiş. **Bağlantı:**
+   @sec-gozlemlenebilirlik'te bu ayrımı yapabilmek için hangi alanların
+   izlere yazılması gerektiğini bulun (onay olayı, `istek_kimligi`, iz
+   kimliği).
+10. **Senaryoya göre beklenen son durum.** Değerlendiriciye “yalnızca bak”,
+    “vazgeçme” ve “iptal” senaryolarını ekleyin. **Teslim:** genişletilmiş
+    kod ve dört senaryonun denetim tablosu. **Başarı ölçütü:** beklenen yazma
+    sayısı senaryodan okunuyor (ayır 1, yalnızca bak 0, vazgeçme 0, iptal bir
+    kaydın silinmesi); aynı test her senaryoya uygulanmıyor.
 
 ## Daha derine {#sec-ajan-degerlendirme-derinlesme}
 
-Okumadan önce: zaten elinizde olan yirmi çalıştırmayı alın ve araç çağrılarını
+Okumadan önce: elinizde zaten olan yirmi koşuyu alın ve araç çağrılarını
 gereken araç çağrılarına karşı sayın. O oran genellikle ilk sürprizdir.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [τ-bench](https://github.com/sierra-research/tau-bench) | benzetimli bir kullanıcıyla araç kullanan ajanları son veritabanı durumu üzerinden puanlayan açık bir benchmark; ürününüzün doğrudan temsilcisi değil, ama hiç çalıştırmasanız bile bir çalıştırmayı nasıl puanladığını okuyun — son veritabanı durumu bir hedef duruma karşı, `pass^k` olarak tekrarlanarak |
-| [AgentDojo](https://github.com/ethz-spylab/agentdojo) | ölçülebilir bir özellik olarak prompt enjeksiyon gürbüzlüğü; çoğu süitin tümüyle atladığı şey |
-| [SWE-bench](https://www.swebench.com/) | deponun kendi testleriyle doğrulama — tek başına akıcı düzyazıyla geçilemeyen bir sonuç metriği; yine de zayıf testler yanlış bir yamayı geçirebilir |
-| [Hamel Husain — değerlendirme üzerine](https://hamel.dev/blog/posts/evals/) | süiti hayalî değil gerçek hatalardan kurmanın uygulamalı gerekçesi |
-| [`langsmith`](https://github.com/langchain-ai/langsmith-sdk) / [`arize-phoenix`](https://github.com/Arize-ai/phoenix) | iz yakalama ve trajectory inceleme; regresyon döngüsünün dayandığı ölçüm altyapısı |
-| [`ragas`](https://github.com/explodinggradients/ragas) | erişim tarafını ayrıca puanlamak için; @sec-rag-kusurlar'teki yaklaşımla |
+**İlk önce bunlar**
 
-: Makalelerin ötesi {tbl-colwidths="[42,58]"}
+- **[τ-bench](https://github.com/sierra-research/tau-bench)** · Sierra ·
+  kod deposu · orta. Hiç çalıştırmasanız bile bir koşunun nasıl
+  puanlandığını okuyun: görevin son durumunun hedef veritabanı durumuyla
+  nasıl karşılaştırıldığını ve `pass^k`'nın nasıl hesaplandığını bulun.
+- **[Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)**
+  · Anthropic · blog · başlangıç-orta. Ajan değerlendirmesinin kavramlarını
+  (görev, deneme, puanlayıcı, izlenen adımlar ve ortamın son durumu)
+  uygulayıcı gözüyle ayırıyor; bu bölümdeki ayrımların sektördeki adlarını
+  görmek için.
+- **[Your AI Product Needs Evals](https://hamel.dev/blog/posts/evals/)** ·
+  Hamel Husain · blog · başlangıç. Süiti hayalî değil gerçek hatalardan
+  kurmanın uygulamalı gerekçesi; izleri okumayı değerlendirmenin ilk adımı
+  sayıyor.
+
+**Uygulama yapmak isteyenler için**
+
+- **[WebArena](https://github.com/web-arena-x/webarena)** · kod deposu · orta.
+  Ortamın (yerelde barındırılan siteler) ve görevin (doğrulayıcıyla birlikte)
+  ayrı rollerini karşılaştırın; kendi fixture'larınızı kurarken aynı
+  ayrımı yapın.
+- **[Inspect](https://inspect.aisi.org.uk/)** · İngiltere AI Security
+  Institute · dokümantasyon · orta. Görev, çözücü ve puanlayıcıyı ayıran bir
+  değerlendirme çerçevesi; araç kullanan ajanları sandbox'ta koşturmak için
+  “agents” ve “scorers” sayfalarından başlayın.
+- **[Arize Phoenix](https://github.com/Arize-ai/phoenix)** · kod deposu ·
+  orta. Kendi sunucunuzda iz yakalama ve iz üzerinde değerlendirme;
+  regresyon döngüsünün dayandığı ölçüm altyapısı için bir başlangıç.
+- **[AgentDojo](https://github.com/ethz-spylab/agentdojo)** · kod deposu ·
+  ileri. Yararlılığı ve saldırı başarısını aynı görevlerde birlikte ölçmek;
+  çoğu süitin tümüyle atladığı şey [@debenedetti2024agentdojo].
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains](https://arxiv.org/abs/2406.12045)**
+  · Yao ve arkadaşları · makale (2024) · orta. Son veritabanı durumuyla
+  puanlama ve `pass^k` [@yao2024taubench].
+- **[Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685)**
+  · Zheng ve arkadaşları · makale (2023) · orta. Hakem olarak bir model ve
+  konum yanlılığı dâhil sistematik yanlılıkları [@zheng2023judging].
+- **[Large Language Models are not Fair Evaluators](https://arxiv.org/abs/2305.17926)**
+  · Wang ve arkadaşları · makale (2024) · orta. Adayların sırasını
+  değiştirmenin hakem hükmünü nasıl çevirebildiği [@wang2024large].
+
+Bölümün dayandığı diğer kaynaklar:
 
 | konu | kaynak |
 |:--|:--|
@@ -892,6 +1950,8 @@ gereken araç çağrılarına karşı sayın. O oran genellikle ilk sürprizdir.
 | bir yöntem olarak bütünsel benchmarklama | @liang2023holistic |
 | büyük ölçekli araç kullanımı benchmark'ları | @qin2024toolllm |
 | `pass^k` ve son veritabanı durumuyla puanlama | @yao2024taubench |
+| deponun testleriyle doğrulanan yazılım görevleri | @jimenez2024swebench |
+| ortam ile görev doğrulayıcısını ayıran web benchmark'ı | @zhou2024webarena |
 | yararlılık ile saldırı başarısının birlikte ölçülmesi | @debenedetti2024agentdojo |
 | değerlendirilen döngü | @yao2023react |
 
@@ -899,46 +1959,49 @@ gereken araç çağrılarına karşı sayın. O oran genellikle ilk sürprizdir.
 
 ## Akılda kalması gerekenler {#sec-ajan-degerlendirme-ozet}
 
-- **Bir ajan bir cevap ve bir yol üretir; doğruluk yalnızca birini puanlar.**
-  Ajanı nihai sonuç, son durum ve trajectory ile birlikte değerlendirin.
-- **Trajectory metriklerinin *farklı çalıştırmalar* işaretleyip işaretlemediği bu
-  büyüklükte bir ölçümle çözülmüyor.** Burada sonuçta geçen on bir
-  çalıştırmanın biri trajectory'de kaldı — aralık %2 ile %38 arasında — ve her
-  şeyi geçen kol zaten bir uyuşmazlık gösteremezdi. Yerlerini o sayıya bağlı
-  olmayan bir nedenle hak ederler: sistemin ne yaptığını, neden bozulduğunu ve
-  yan etkilerini gösterirler.
-- **Sonucun gizlediği israf büyük olabilir.** Bu küçük ölçümde %36,7
-  doğruluktaki bir sistem **2 gerektiren bir görev için 7,10 araç çağrısı**
-  yaptı, bunların **%70'i tekrar** olarak sınıflandı ve çalıştırmaların
-  **%63,3'ünde** adım bütçesine çarptı. Bu, %36,7'nin kısmen bütçe hakkında bir
-  olgu olduğu anlamına da geliyor; bütçe etkisini farklı sınırlarda tekrarlı
-  koşularla ölçün.
+- **Bir ajan bir cevap, bir son durum ve bir yol üretir; doğruluk yalnızca
+  birini puanlar.** Açılıştaki iki asistanın son mesajı harfi harfine aynıydı;
+  fark yalnızca takvimdeydi. Görev başarısını “ayrıldı” demekle değil, kaydın
+  varlığıyla ölçün.
+- **Nihai durumu ve süreç ihlalini ayrı raporlayın.** Son durum denetimi çift
+  kaydı yakaladı, onaysız yazmayı geçirdi; süreç kuralları ikisini de yakaladı.
+  Kritik ihlaller ortalamaya girmez, kapı gibi çalışır.
+- **Geçerli alternatif yolları tek bir altın sıraya zorlamayın.** Altın sıra,
+  yazmadan önce yeniden bakan geçerli bir koşuyu da kaldırdı. Sıradan
+  bağımsız kurallar ve yasak etkiler aynı ihlalleri yanlış alarmsız yakaladı.
+- **`istek_kimligi` ile iz kimliği farklı işler görür.** Biri bir yazmanın
+  yeniden denemelerini, öteki bir konuşmanın bütün adımlarını birbirine bağlar.
+  Çift kaydı açıklamak için ikisi de gerekir.
+- **Sonuç, eylem geçmişi ve kaynak aynı satırda durmalı.** Bu küçük ölçümde
+  %36,7 doğruluktaki bir sistem **2 gerektiren bir görev için 7,10 araç
+  çağrısı** yaptı, bunların **%70'i tekrar** olarak sınıflandı ve koşuların
+  **%63,3'ünde** adım bütçesine çarptı. %36,7 kısmen bütçe hakkında bir olgu;
+  bütçe etkisini farklı sınırlarda tekrarlı koşularla ölçün.
 - **İstek başına ve doğru cevap başına maliyeti birlikte raporlayın.** Ham
   token bir sistemi 1,9 kat daha pahalı gösterdi; doğru cevap başına **5,1
-  kattı** — sonucu yok sayan rakam farkı yaklaşık üç kat küçümsedi. Gecikmeyi ve
-  yan etkileri de ayrı raporlayın.
-- **Sık atlanan ikisini ölçün: kanıt kapsaması ve sonlanma oranı.** Düşük
-  kapsama gerekli bir kaynağın kullanılmadığını gösterir; nedeni için ize bakın
-  — ajanın bellekten cevaplaması nedenlerden yalnızca biridir. Düşük bir
-  sonlanma oranı, çalıştırmaların bir sınıra takılıp bitmesi demektir ve
-  doğruluk bunu yanlış cevaplardan ayırt edemez.
-- **Bir hakem sayılamayan geri kalan kısmı puanlayabilir; sayılabilir kısmı
-  değil.** Ondan asla araç çağrısı saymasını istemeyin, ölçütleri bütünsel
-  değil ayrı puanlayın ve önce birebir aynı trajectory kontrolünü,
-  karşılaştırırken de iki sırayı çalıştırın; konum etkisini bu değerlendirmede
-  ayrıca ölçün.
-- **Görev başına tek çalıştırma yalnızca `pass^1`'i ölçer.** Tek denemelik
-  başarı da önemlidir; her görevi birkaç kez çalıştırın. `pass@k` ($k$
-  denemeden en az biri başarılı) çoklu denemeden bir başarı seçebilen düzenler
-  içindir; `pass^k` (aynı görevde $k$ denemenin hepsi başarılı) güvenilirliği
-  gösterir — çalıştırma başına 0,8 başarıda dört deneme %99,8'e karşı %41 verir.
-- **Benchmark'lar eler; kararı senaryolarınız verir.** Bulaşma, doyum ve yapı
-  uyumsuzluğu burada da geçerlidir; bir benchmark bir görevi ölçer, sizdeyse
-  bir sistem vardır. Eylemde bulunan bir ajan için yalnızca yanıtı değil,
-  dünyanın son durumunu da kontrol edin.
-- **Olayları önceliklendirip teste dönüştürün** — ve bir şey düzeltmeden önce
-  testin başarısız olduğunu gösterin, çünkü ilk gün geçen bir regresyon testi
-  hatayı yakalayabildiğini henüz göstermemiştir. Bunun için ilk olaydan önce
-  tasarlanmış, korelasyon kimlikleriyle saklanan — hassas alanları maskelenmiş
-  ve süreli — trajectory'ler gerekir. Yerel 30 görevlik sonuçları genellemeden
-  önce tekrar koşuları ve ham izleri inceleyin.
+  kattı**. Sonucu yok sayan rakam farkı yaklaşık üç kat küçümsedi.
+- **Otuz görevlik bir sonucu aralıkla ve eşleştirilmiş testle okuyun.**
+  Sonuçta geçen on bir koşunun biri adımlarda kaldı; aralık %2 ile %38
+  arasında. İkinci eksenin farklı koşular yakalayıp yakalamadığı bu büyüklükte
+  bir ölçümle çözülmüyor; yerini sistemin ne yaptığını göstererek hak ediyor.
+- **Görev başına tek koşu yalnızca `pass^1`'i ölçer.** `pass@k` çoklu
+  denemeden bir başarı seçebilen düzenler içindir; `pass^k` güvenilirliği
+  gösterir. Koşu başına 0,8 başarıda dört deneme %99,8'e karşı %41 verir.
+- **Bir hakem sayılamayan kısmı puanlayabilir, sayılabilir kısmı değil.**
+  Ondan çağrı saymasını ya da onaysız yazmayı bulmasını istemeyin. Ölçütleri
+  ayrı puanlatın, birebir aynı iz kontrolünü ve iki sırayı çalıştırın.
+- **Beklenen son durum senaryoya bağlıdır.** Ayır isteğinde tek kayıt,
+  “yalnızca bak” ve vazgeçmede sıfır kayıt; her göreve aynı testi uygulamayın.
+- **Olayları önceliklendirip teste dönüştürün ve testin önce kaldığını
+  görün.** İlk gün geçen bir regresyon testi hatayı yakalayabildiğini henüz
+  göstermemiştir. Bunun için ilk olaydan önce tasarlanmış, korelasyon
+  kimlikleriyle saklanan, hassas alanları maskelenmiş ve süreli izler gerekir.
+
+Bu bölümde ajanları bir dizüstündeki küçük bir modelle ve otuz görevle
+puanladık. Maliyet tablosundaki token'ların yayında bir de süresi olacak:
+yüzlerce kullanıcı aynı anda yazdığında, ilk kelime ne kadar sonra geliyor ve
+cevabın geri kalanı hangi hızla akıyor? Kitabın son kısmı, ajanları
+üretimde işletmeye geçiyor. @sec-servis bu süreleri ve onları belirleyen
+donanım sınırlarını ölçerek başlıyor.
+
+*Bu bölümün İngilizce sürümü: [Chapter 30 — Evaluating Agents](../../en/chapters/30-evaluating-agents.html).*

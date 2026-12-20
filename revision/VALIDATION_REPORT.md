@@ -715,6 +715,25 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - 23–27 eşzamanlı revize ediliyor; aşağıdaki bağımlılıklarda bir sayı değişirse 28'deki karşılığı güncellenmeli.
 - OpenAI Agents SDK ve LangChain belge sayfalarının içeriği yalnızca başlık isteğiyle doğrulandı; sayfa başlıkları ileride değişebilir.
 
+### 30 · Ajanları Değerlendirmek
+
+- **`make check`:** kırmızı, ama 30'a ait satır yok.
+  - `check-links`: 12 sorun, hepsi 10, 32 ve 33'te (`sec-gecit-*` çapaları yok).
+  - `check-suffixes`: 32'de bir hata (`@sec-dagitim'in` → `'ün`) ve 35'te elle bakılacak bir ek.
+  - `glossary-check`, `check-numbering`, `check-glossary-use`, `check-ojs`, `check-themes`, `check-tables` temiz.
+  - `check-markdown` ilk koşularda temizdi. Son koşuda 35'te iki iç içe liste sorunu çıktı (satır 779 ve 996); 30'a ait satır yok.
+  - Bu bölümdeki iki ek hatası (`-lab'deki` → `'daki`, `@sec-uretim-degerlendirme'nin` → `'in`) düzeltildi.
+- **`qa_chapter.py 30`:** status_box=False, method_note, short_path, goals, sezgi, exercises, takeaways ve en_link True; mulakat_q=11, deeper_links=10, deeper_groups=3, svg=2 (hatasız), domain_hits=0, todo=0, dash 0,4/1k, değil-kalıbı 0,7/1k.
+- **Sandbox render:** başarılı. Yalnızca tek dosya render'ında beklenen bölümler arası çapraz başvuru uyarıları çıktı. Başka uyarı yok, atıflar çözüldü. Sandbox silindi.
+- **SVG XML ayrıştırma:** render edilmiş HTML'deki iki SVG ElementTree ile ayrıştı. viewBox 620 ve 760; marker id yok.
+- **Tarayıcı (375 px, koyu tema):** OJS'nin üç çifti denendi. SVG'ler temanın %80 alt sınırında (496/608 px) kutu içinde kayıyor; sayfa genişliği 375.
+
+**Bekleyen / doğrulanamayan.**
+
+- Yeni bağlantıların açıklamaları önceki bilgiye dayanıyor, sayfa içerikleri okunmadı (talimat gereği yalnız HEAD). Bunlar: Anthropic “Demystifying evals for AI agents”, Inspect, τ²-bench notu. Bir editör sayfaları bir kez göz atarak doğrulayabilir.
+- Ölçümün ham kayıtları, adım bütçesi değeri ve token sütununun tanımı hâlâ yayımlanmadı (yöntem notunda yazıyor). Bütçe duyarlılık deneyi yapılmadı.
+- Ekosistem tablosundaki sürümler 20 Aralık 2026 anlık görüntüsü.
+
 ### 31 · Servis ve Çıkarım Altyapısı
 
 - **make check** (`make` ilk hatada durduğu için hedefler tek tek de çalıştırıldı). Bu dosyaya ait satır **yok**.
