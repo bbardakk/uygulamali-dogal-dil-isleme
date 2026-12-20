@@ -62,6 +62,27 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Defterin Colab'da çalışması** doğrulanmadı (yerelde de çalıştırılmadı; içerik okundu).
 - **Defterin anlatımı** hâlâ ürün yorumları üzerine kurulu. TR-42 kural örneği defterde yok; ayrı depoda ileride eklenebilir.
 
+### 03 · Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler
+
+- **make check:** Kendi dosyama ait satır yok. Hedefler tek tek koşturuldu:
+  - geçti: check-ojs (545 hücre, çakışma yok), check-markdown, check-tables, check-glossary-use, check-themes, glossary ve numbering;
+  - check-links yalnız 08 `@penedo2025fineweb2` yüzünden düşüyor;
+  - check-suffixes yalnız 35 ve ek A/B yüzünden düşüyor.
+- **qa_chapter.py 03:**
+  - `status_box=False`, `method_note=True`, `short_path=True`, `mulakat_q=12`, `deeper_groups=3`, `en_link=True`, `svg=5`, `dash_per_1k=0.6` (önce 3,8).
+  - `todo=1`: `Inputs.text`'in `placeholder:` özelliği, yanlış pozitif.
+  - `domain_hits=2`: yukarıda gerekçeli.
+- **Sandbox render** (`sb-03-EttP`, `quarto render chapters/03-gommeler.qmd`): rc = 0, iki kez (son düzenlemelerden sonra da). Uyarıların tamamı tek dosya render'ında beklenen “Unable to resolve crossref @sec-…”; atıf uyarısı yok.
+- **Tarayıcı** (yerel sunucu): 8 widget, 5 grafik, OJS hatası yok, okumalar doğru. Eksen etiketleri Türkçe biçimde (“−0,5”, “200.000”).
+- **SVG XML ayrıştırma:** 5/5 `xml.etree` ile ayrıştı.
+- Sandbox, yerel sunucu ve tarayıcı sekmelerim silindi/kapatıldı.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Defter deposu:** bölümle tutarlılık için şu hücrelerdeki endüstriyel örneklerin tren/train örneğine güncellenmesi gerekiyor: 19, 20, 21, 23, 33, 34, 43, 53, 54, 74, 83, 96. Ayrı depo olduğu için dokunulmadı.
+- Koyu tema ve 375 px yalnız kod düzeyinde ele alındı (`--fig-*` belirteçleri, `Math.max(300, …)` genişlikleri); ekran görüntüsüyle denetlenmedi.
+- Tam kitap render'ı yapılmadı; çapraz referans çözümü yalnız etiketlerin `tr/**/*.qmd` içinde var olmasıyla denetlendi.
+
 ### 04 · Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler
 
 - **make check:** `check-links` başka bölümlerdeki eksik bib anahtarları yüzünden düşüyor ve zinciri durduruyor: 05 `calderon2025alternative`, 07 `jain2019attention` / `wiegreffe2019attention`, 08 `penedo2025fineweb2`. Kalan hedefler tek tek koşturuldu:
@@ -134,6 +155,35 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - PyTorch kodu ve bütün derlem ölçümleri yeniden çalıştırılmadı (özgün sayılar korundu).
 - Koyu tema yalnız yeni SVG için ekran görüntüsüyle denendi; OJS çubuk renkleri sayfa yüklenirken okunuyor. Kullanıcı temayı sonradan değiştirirse renkler sayfa yenilenene kadar güncellenmiyor (kitaptaki mevcut `figVars` deseni).
 - Video süreleri ("yaklaşık iki saat", "10 dakikadan kısa") sayfadan ölçülmedi; özgün metindeki bilgiyle tutarlı yazıldı.
+
+### 07 · Transformer'lar ve Attention
+
+- **make check:**
+  - `make check` ilk hatada durduğu için `make -k check` ile hepsi çalıştırıldı.
+  - Temiz geçenler: glossary-check, check-numbering, check-glossary-use, check-ojs (540 hücre, isim çakışması yok), check-themes, check-tables, check-markdown.
+  - Kırmızı kalanlar başka dosyalardan, bu bölüme ait satır yok:
+    - check-links: `tr/chapters/08-on-egitim.qmd:531 @penedo2025fineweb2`
+    - check-suffixes: 35. bölüm ve ekler A/B
+  - Ara bulgu: 07'de bir `check-markdown` uyarısı (satır başında `(@sec-karsilastirma)`) çıktı ve düzeltildi.
+- **qa_chapter.py 07:** `status_box=False`, `method_note=True`, `short_path=True`, `mulakat_q=10`, `deeper_groups=3`, `takeaways=True`, `en_link=True`, `domain_hits=0`, `todo=0`, `dash_per_1k=0.3` (önce 7,3), `not_but_per_1k=1.1`.
+- **Sandbox render:** `quarto render chapters/07-transformerlar.qmd`, çıkış kodu 0.
+  - Uyarıların tamamı (24) tek bölüm render'ında beklenen, başka bölümlere giden `@sec-` crossref'leri: dil-modelleri, gommeler, karsilastirma, servis, siniflandirma*, on-egitim, erisim, promptlama, cok-modlu, baglam-muhendisligi.
+  - Bölüm içi çapa ya da “Citation not found” uyarısı yok; üç yeni atıf HTML'de çözüldü.
+  - Sandbox silindi.
+- **Tarayıcı testi** (sandbox `_book`, yerel sunucu):
+  - 8 aracın hepsi çalıştı; OJS hata hücresi 0, `NaN` transform 0.
+  - Tek satır aracında `sütü` + maske → `[0,2046; 0,7954; 0]`.
+  - KV aracında GQA-8 → 4,0 kat.
+  - Açık↔koyu tema geçişinde Plot renkleri güncellendi.
+  - 375 px genişlikte araçlar taşmıyor (scrollWidth = clientWidth).
+  - Not: tarayıcı paneli eş zamanlı editörlerle paylaşıldığı için ekran görüntüsüyle görsel inceleme yapılmadı; kontroller DOM üzerinden.
+- **SVG XML ayrıştırma:** 7/7 SVG `xml.etree.ElementTree` ile hatasız ayrıştı.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Tohumlu deneylerin özgün tohumu bilinmiyor.** Kitapta özgün sayılar kaldı; yeniden koşu farkı Yöntem notunda.
+- **`qwen3.6:35b-a3b` süre ölçümleri** (0,353 / 0,365 / 0,592 s, 23,9 GB) 12. bölümden alıntı; burada yeniden ölçülmedi.
+- **Kitabın tamamı render edilmedi.** Çapraz bölüm crossref'leri yalnız `check-links` ve `check-suffixes` ile doğrulandı (07 için temiz).
 
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 

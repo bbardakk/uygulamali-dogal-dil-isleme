@@ -32,6 +32,26 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 
 **Sözlük önerileri.** - Yok. Kullanılan 8 gloss terimi glossary.csv'de mevcut: baseline, fine-tuning, large language model, prompt, language model, pretraining, hallucination, prompt injection.
 
+### 03 · Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış + kısa yol | Ortak kelimesi olmayan iki kelimeyi bağlamla karşılaştırmak | “Tren perona yanaştı.” / vapur–lokomotif | Bağlam, tanımdan önce bilgi verir | — | — |
+| `Bağlamları saymak: iki sütunluk bir tablo` | Yönü uzunluktan ayırmak; kosinüs | tren (4,0), otobüs (2,0), vapur (2,1), kahve (0,3) | Aynı yön → 1,000; ortak bağlam yok → 0; tek ek gözlem → 0,894 | Temsilî; EN'de passenger/cup ile aynı sayılar kullanılabilir | Yeni OJS `cnt*` aracı + `kosinus` parçası |
+| word2vec mimarileri + skip-gram aracı | Aynı cümleyle çift üretimi | “yolcu dolu bir tren perona yavaşça yanaştı” | Merkez = tren (4 çift); varsayılan pencerede toplam 22, pencere 4'te 36 çift | EN cümlesinde çift sayıları | SVG + `sg*` aracı |
+| Elle güncelleme | Bir SGNS adımında iki tablonun değişimi | tren / perona / kahve | −log σ(0,6) = 0,4375 | — | — |
+| GloVe ana metin | Türkçe temsilî ilişkinin İngilizce ölçümü | `train`–`trains` 0,866, `train`–`bus` 0,847, `train`–`coffee` 0,195 | Zaten EN ölçümü | — | Kod bloğu |
+| fastText | Görülmemiş ekli biçim | tren / trenle (18 parça); kitaplarımızdaki 15 dört-gram, 6 ortak | Alt kelime paylaşımı ≠ anlam paylaşımı | EN örnek kelimede n-gram sayıları | SVG + `ft*` aracı |
+| Geometri / nadir kelime | Nadir kelime komşularının sıklık etkisi | water…cortado listesi | EN ölçüm | — | Kod bloğu |
+| `#sec-gommeler-mulakat` | 12 soru, §9 biçimi | Soru 1 tren; Soru 10 `TR-42` | — | — | — |
+| Alıştırma 1 | Ayırt edici bağlamın etkisini ölçmek | gar/otogar: 1,000 → 0,868 / 0,444 / 0,963 | Ayırt edici sütun kosinüsü düşürür | Temsilî | — |
+
+**Sözlük önerileri.** Bölümdeki 7 glossun hepsi glossary.csv'de var (check-glossary-use geçti); yeni gloss eklenmedi. İsteğe bağlı öneriler:
+
+- anisotropy → anizotropi
+- subword (character n-gram) → alt kelime (karakter n-gramı)
+- shifted PMI → kaydırılmış PMI
+
 ### 04 · Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -102,6 +122,22 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - recurrent neural network (RNN) · tekrarlayan sinir ağı
 - vanishing / exploding gradient · kaybolan / patlayan gradyan
 - out-of-vocabulary / `<unk>` · sözlük dışı kelime
+
+### 07 · Transformer'lar ve Attention
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| sec-transformers açılışı + yeni alt başlık | tek satırı hesapla, sonra matrise geç | “Kedi sütü içti” (aynı 3 token, aynı E ve W matrisleri) | fiil→özne/nesne ağırlığı 0,42/0,50/0,08 | yok (elle kurulmuş, aynı sayılar) | tek satır aracı (qkvRow), önce tahmin et kutuları |
+| sec-attention-ornek | maske softmax'tan önce; satır yine 1 | maskeli `sütü` satırı | 0,2046/0,7954/0 ve 0,8554 karşı-olgusu | yok | NumPy bloğu ve çıktısı |
+| sec-blok (yorumlama deneyi) | ağırlık ≠ açıklama | robot/kahve, elle kurulmuş | 46/34 bölünmesi | yok | jain2019/wiegreffe2019 en/references.bib'e taşınabilir |
+| sec-attention-maliyeti | Qwen3.6 güncellemesi | 30 DeltaNet + 10 tam attention, 2 KV head, ~20 KB/token | config.json tarihi | config'i yeniden kontrol | yok |
+| sec-attention-lab | şekil/satır toplamı testi ilk görev | assert'ler (a–d) | sol dolgu + nedensel maske → `nan` | yok | yok |
+| bölüm sonu | mülakat §9, Akılda kalması gerekenler, Daha derine 3 grup | — | — | — | figVars tema-duyarlı Plot renkleri; `dx`/`textAnchor` fonksiyon hatası EN'de de varsa düzeltilmeli |
+
+**Sözlük önerileri.** - **Yeni terim önerisi yok.** Kullanılan bütün kenar notu terimleri `en/appendices/glossary.csv`'de var.
+- **Yeni eklenen kenar notları:** self-attention, multi-head attention, feed-forward network (FFN), prefill / decode.
+- **Bölümde toplam 10 kenar notu var (bütçenin üst sınırı).** Liste: self-attention, multi-head attention, residual connection, layer normalization, feed-forward network, positional encoding, causal mask, KV cache, prefill, mixture of experts.
+- Önerilen tek not: glossary.csv'de “puan” (attention score) için TR karşılığı açıkça “puan” olarak yazılırsa, bölümler arası “skor/puan” tutarlılığı sağlanır.
 
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 

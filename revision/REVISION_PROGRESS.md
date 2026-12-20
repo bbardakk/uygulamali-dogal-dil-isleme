@@ -25,13 +25,13 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 
 | No | Bölüm | Dosya | Satır (önce) | Durum | Değişiklik özeti | Görsel | Kod | Kaynak | Test | Bekleyen | Bağımlılık |
 |---|---|---|---:|---|---|---|---|---|---|---|---|
-| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | REVISED | [rapor](progress/01.md) | 1728 satır · mülakat 11 · kaynak 9 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
+| 01 | NLP: Neden ve Neden Şimdi | `01-neden-nlp.qmd` | 1088 | REVISED | [rapor](progress/01.md) | 1729 satır · mülakat 11 · kaynak 9 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 02 | Veri Olarak Metin: Token'lar, Normalleştirme, Zipf | `02-metin-veri.qmd` | 2655 | IN_PROGRESS | | | | | | | |
-| 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | IN_PROGRESS | | | | | | | |
+| 03 | Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler | `03-gommeler.qmd` | 4106 | REVISED | [rapor](progress/03.md) | 4711 satır · mülakat 12 · kaynak 9 · SVG 5 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=1, svg_err=0 | rapora bkz. | rapora bkz. |
 | 04 | Metin Temsillerini Karşılaştırmak: Sayımlar ve Embedding'ler | `04-karsilastirma.qmd` | 2272 | REVISED | [rapor](progress/04.md) | 2925 satır · mülakat 10 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 05 | Veri, Etiketleme ve Referans Etiketler | `05-veri-etiketleme.qmd` | 1746 | REVISED | [rapor](progress/05.md) | 3197 satır · mülakat 10 · kaynak 10 · SVG 4 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 06 | Dil Modelleri: Saymaktan Sinir Ağlarına | `06-dil-modelleri.qmd` | 2293 | VALIDATED | [rapor](progress/06.md) | 3240 satır · mülakat 10 · kaynak 11 · SVG 4 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | IN_PROGRESS | | | | | | | |
+| 07 | Transformer'lar ve Attention | `07-transformerlar.qmd` | 3581 | VALIDATED | [rapor](progress/07.md) | 4381 satır · mülakat 10 · kaynak 12 · SVG 7 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | IN_PROGRESS | | | | | | | |
 | 09 | Eğitim Sonrası: Uyarlama ve Hizalama | `09-egitim-sonrasi.qmd` | 2499 | NOT_STARTED | | | | | | | |
 | 10 | Akıl Yürüten Modeller ve Test Anında Hesaplama | `10-akil-yuruten-modeller.qmd` | 2898 | NOT_STARTED | | | | | | | |
