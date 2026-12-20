@@ -563,6 +563,36 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
   - "multi round-trip request (MRTR)" → "çok turlu istek";
   - "A2A / Agent2Agent" → aynen.
 
+### 28 · Çok Ajanlı Örüntüler
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-multi-agent` | Bağımsız işi, onları bağlayan kısıttan ayırmak | Aile günü: üç şube programı, ortak saat kısıtı | Okumalar paralelleşir, çakışma denetimi tek yerde | Yok (temsilî) | Ortak vaka kutusu |
+| Baseline | Üç gerekçeyi gündelik görevde tartmak | Aile günü: bağlam zayıf, paralellik küçük, yalıtım yok | Tek ajan güçlü aday | Yok | — |
+| Topolojiler | Geçen süre ile toplam hesap tüketimini ayırmak | Kod 1–2; 10.600/8,7 s, 5.300/4,2 s, 14.360/19,6 s, 14.360/11,4 s | Paralellik süreyi kısaltır, token'ı değil; küçük işte iş bölümü kaybeder | Yok (tohumlu temsilî) | Gantt SVG + iki kod bloğu |
+| Maliyet (başlık değişti) | Bölmenin ek maliyetini hesaplamak; alt ajan sayısının iki ölçüye etkisi | Tekrar sayımı kodu; OJS aracı (12/800 hücresi) | Tablo değerleri aynı; 3 → 6 alt ajanda süre 22 → 20 s, kırpılmış geçmişte iş bölümü token kazandırmıyor (1,12×) | Yok | Izgara SVG (başlık), OJS aracı |
+| Dürüst (başlık değişti) | Devirde kaybolan koşulu göstermek | Kod 3: yaş koşulu düşünce yanlış plan | Hata sessiz; çare şemalı koşul alanı | Yok | Kod bloğu |
+| Paylaşılan durum | Yazmayı tek sahibe, onaya ve idempotency anahtarına bağlamak | Oda akışı: `MF-12` → `RZ-1042` | Bulundu ≠ ayrıldı | Yok | Metin bloğu |
+| Çatılar / araçlar | — | Agent Framework satırı; Aralık 2026 sürümleri | — | Sürümler | — |
+| Lab | Eş bütçeli karşılaştırma | Adım 4 | Tek ajana aynı bütçe | Kullanıcının kendi ölçümü | — |
+
+**Sözlük önerileri.** - critical path → kritik yol
+- elapsed time / wall-clock time → geçen süre (başlangıçtan sonuca kadar geçen süre)
+- total compute / total token consumption → toplam hesap tüketimi
+- fan-out → paralel dağılım
+- orchestrator-worker / supervisor → merkez ve uçlar
+- delegation → görevlendirme
+- single writer → tek yazar
+- optimistic concurrency → iyimser eşzamanlılık
+- saga (pattern) → saga örüntüsü
+- event sourcing → olay kaynaklama
+- confused deputy → şaşkın vekil
+- lost update → kayıp güncelleme
+- race condition → yarış koşulu
+- backpressure → geri basınç
+- poison message → zehirli mesaj
+- multi-agent debate → çok ajanlı tartışma
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

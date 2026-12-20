@@ -99,6 +99,12 @@ Kullanıcının ilk mesajındaki "tekerlekli sandalye erişimi gerekli" kısıt�
 - Şube ya da tarih belirsizse ajan önce sorar.
 - Kütüphane kuralı (K-derlemine eklenebilir): grup odası en fazla 3 saat ayrılabilir.
 
+**Kullanılmış rezervasyon numaraları ve idempotency anahtarları** (koordinatör dağıttı; yeni bölüm boştaki ilk numarayı alır):
+- `RZ-1041`: Bölüm 27, `MK-201`, 18 Aralık (var olan kayıt).
+- `RZ-1042`: Bölüm 23–25, `MK-204`, cuma 18 Aralık 14.00–16.00, `istek_kimligi="k-7f3a91c2"`.
+- `RZ-1043`: Bölüm 28, `MF-12`, cuma 18 Aralık 14.00–16.00, `istek_kimligi="k-2b8e40d5"`. Başta RZ-1042 ve aynı anahtarla yazılmıştı; aynı anahtar ikinci isteği yeni kayıt açmadan eski kayda bağlayacağı için 20 Aralık'ta ayrıldı.
+- Bölüm 29: `RZ-1044`–`RZ-1049`. Bölüm 30: `RZ-1050` ve sonrası. Her yeni yazma kendi `istek_kimligi` değerini alır.
+
 **Bölümlere düşen tipik işler:**
 - 23: öneri → yürütme → gözlem → bitiş adımları.
 - 24: araç şeması ve hata dönüşleri.
@@ -477,6 +483,22 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
   - A2A kısmının sonundaki soru (arayan ve ayıran iki ajan) 28'in açılışına köprü.
 - **34 ve 36.** @sec-mcp'ye yapılan bütün atıflar (iz bağlamının süreç sınırında taşınması; araç açıklamalarının bağlam olması; tanım sabitleme ve özet; açıklama enjeksiyonu alıştırması) içerikçe hâlâ karşılanıyor.
 - Bölüm başlığı ve `#sec-mcp` değişmediği için Ek E'deki atıf etkilenmez.
+
+### 28 · Çok Ajanlı Örüntüler
+
+- **Ortak vaka (koordinatör / CROSS_CHAPTER_NOTES için) · 28'de eklenenler:**
+  - Yeni şube: **Sosyal Bilimler Kütüphanesi (`SB`)**. Odası tanımlanmadı.
+  - Yeni okuma aracı: **`etkinlik_ara(sube, tarih)`**, bir şubenin o günkü etkinlik programını döndürür.
+  - Cumartesi etkinlikleri (temsilî): MK masal saati 10.30–11.30 (5–8 yaş), MK harita sergisi turu 14.00–15.00; MF aile robot atölyesi 11.00–12.30 (8+ yaş), MF bilim deneyleri gösterisi 16.00–17.00; SB kukla gösterisi 13.00–14.00, SB aile kitap kulübü 14.30–15.30. Şubeler arası yürüme payı 15 dk.
+  - Yazma örneği isteği: “Cuma 14.00–16.00 için iki kişilik bir oda ayır; Merkez de olur, Mühendislik de.” `MK-201` 18 Aralık 13.00–15.00 dolu olduğu için MK okuyucusu `MK-204`'ü, MF okuyucusu `MF-12`'yi buluyor; koordinatör `MF-12`'yi seçip onayla ayırıyor → `RZ-1042`. Araç argüman biçimi `oda_ara("MK", "2026-12-18", "14:00", "16:00", 2)`; 24'ün kesin biçimi farklıysa 28'deki metin bloğu uyarlanmalı.
+- **23:** “beş arama → 2,0 model çağrısı”, “%100 → %40”, “on dört ifadelik döngü” cümlelerine dayanılıyor.
+- **24:** `@sec-arac-tasarimi-hatalar`'daki %1,7; vaka ayrıntıları (öğrenci-17, k-7f3a91c2, RZ-1042, idempotency denetimi çakışmadan önce, 18 Aralık cuma, MK-201 dolu kaydı).
+- **25:** `-yalitim` ve `-cache` çapalarına gönderme var. 25'in metni 28'den “1,20 kat” ve “üçte iki tasarruf” sonuçlarını alıntılıyor; ikisi de korunmuş durumda. 25'in “devir notunun neyi taşıması gerektiğini @sec-cok-ajanli ele alıyor” sözü artık 28.4'teki yaş koşulu örneği ve labın 3. adımıyla karşılanıyor.
+- **26:** dört problem tablosundaki çelişki yoklaması atfı (“tarih ve kural yokken model çoğunlukla kaçamak cevap verdi”).
+- **27:** araç tanımı başına 89 token (örnek parametre).
+- **10:** `@sec-paralel-hesap'teki` (10.3) eki iki yerde kullanıldı; 10'un iç numarası değişirse ek kontrol edilmeli.
+- **29:** 29'daki “@sec-cok-ajanli'in okuma ağırlıklı durumu, yani fan-out” göndermesi geçerli (28.2'de fan-out adı geçiyor). 28'in kapanış paragrafı 29'a bağımsız / bağımlı alt sorular üzerinden geçiyor.
+- **30, 33, 34, 36:** 30 ve 36'nın 28'e göndermeleri (dağıtık izler, handoff'lar) geçerli. 28, 33'teki `-yeniden-deneme` çapasına parantez içinde gönderiyor.
 
 ### Ek A · Ortam Kurulumu
 

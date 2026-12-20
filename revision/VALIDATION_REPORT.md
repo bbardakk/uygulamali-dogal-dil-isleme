@@ -701,6 +701,20 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Yeni temsilî öğeler.** `RZ-1041` (MK-201, 18 Aralık 13:00–15:00 mevcut kaydı), JSON id'leri (7, 12, 13), `oda:yaz` kapsamı ve "takvim yardımcısı / `etkinlik_ozetle`" gölgeleme örneği. Hiçbiri ölçüm değil.
 - **Uzunluk.** Bölüm uzadı (8162 → 13920 sözcük). Ek uzunluğun çoğu kapalı kutularda, mülakatta ve kodda. Ana okuma yolu "İlk okuma için kısa yol"da tarif edildi.
 
+### 28 · Çok Ajanlı Örüntüler
+
+- **make check:** bütün hedefler geçti; bu dosyaya ait satır yok. `check-suffixes` tek elle kontrol satırı 35'te (`@sec-llm-degerlendirme'deydi`).
+- **qa_chapter.py 28:** hedeflerin hepsi sağlandı (yukarıda); `dash_per_1k` 11,3 → 0,4.
+- **Sandbox render** (`quarto` 1.11.9, izole kopya): çıktı oluştu. Uyarılar yalnızca tek dosya render'ında beklenen dış bölüm çapraz göndermeleri (`@sec-ajan-anatomisi`, `@sec-mcp` vb.); iç `@sec-cok-ajanli-*` göndermelerinin ve atıfların hepsi çözüldü. Numaralar planla aynı: 28.1 baseline … 28.9 lab.
+- **SVG XML ayrıştırma:** 2/2 iyi biçimli (`xml.etree.ElementTree`).
+- **Tarayıcı** (sandbox'tan yerel sunucu): 375 px ve koyu temada konsol hatası yok, sayfa yatay kaydırma yok (SVG'ler sitenin yatay kaydırma kabında), OJS etkileşimi (mod değişimi, N = 6) beklenen değerleri gösterdi. Plot arka planı ilk denemede beyazdı; `style: {background: "transparent"}` ile düzeltildi. Sandbox silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- Tam kitap render'ı yapılmadı (iş akışı gereği); dış çapraz göndermeler `check-links` ile doğrulandı.
+- 23–27 eşzamanlı revize ediliyor; aşağıdaki bağımlılıklarda bir sayı değişirse 28'deki karşılığı güncellenmeli.
+- OpenAI Agents SDK ve LangChain belge sayfalarının içeriği yalnızca başlık isteğiyle doğrulandı; sayfa başlıkları ileride değişebilir.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
