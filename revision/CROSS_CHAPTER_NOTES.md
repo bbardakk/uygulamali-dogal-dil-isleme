@@ -79,6 +79,14 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - `oda_ayir` önce idempotency denetimini (aynı `istek_kimligi` daha önce işlendi mi?), sonra çakışma denetimini yapar.
 - Senaryonun "bugünü": **16 Aralık 2026, Çarşamba**. "Cuma" = 18 Aralık 2026.
 
+**Bölüm 25'in eklediği öznitelik (bağlayıcı):** `erisilebilir`.
+- `MK-201`: hayır
+- `MK-204`: evet
+- `MF-12`: evet
+- `MF-15`: evet
+
+Kullanıcının ilk mesajındaki "tekerlekli sandalye erişimi gerekli" kısıtı kaybolursa öneri `MK-201` olur, korunursa `MK-204`. 25'in olgu kaydındaki mutlak tarih: `2026-12-21 14.00–16.00`.
+
 **Kurallar:**
 - Okuma, karar ve yazma ayrı olaylardır.
 - "Oda bulundu" ile "oda ayrıldı" farklıdır. `rezervasyon_no` dönmeden ve kayıt sorgulanmadan kullanıcıya "ayrıldı" denmez.

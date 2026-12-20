@@ -1,108 +1,327 @@
 # Bağlam Mühendisliği {#sec-baglam-muhendisligi}
 
+Bir öğrenci, kampüsün asistanından çalışma odası istiyor. İlk mesajı şu:
+“Yarın kütüphanede iki kişilik boş oda bul. Arkadaşım için tekerlekli
+sandalye erişimi gerekli.” Sonra konuşma uzuyor. Asistan şubeyi soruyor,
+saat aralığını netleştiriyor, projeksiyonun yalnız bir şubede olduğunu
+söylüyor, grup odalarının en fazla üç saat ayrılabildiğini hatırlatıyor.
+Konuşma üç sayfayı buluyor. Ajan her model çağrısında bu geçmişin tamamını
+yeniden gönderiyor ve bir noktada geçmiş modele sığmamaya başlıyor. Bir
+şeyleri atmanız gerekiyor.
+
+**Geçmişi kısaltırken ilk mesajdaki “tekerlekli sandalye erişimi gerekli”
+cümlesinin kaybolmadığını nasıl anlarsınız?**
+
+Akla ilk gelen çözüm en eski mesajları atmak. Yakın zamanda konuşulan
+ayrıntılar nasılsa son mesajlarda duruyor. Sorun şu ki zorunlu kısıt tam da en
+eski mesajda. Üstelik asistanın kendi ara özeti (“Not aldım: Merkez, yarın
+14.00–16.00, iki kişi, sessiz oda.”) erişim koşulunu anmıyor. Son mesajları
+okuyan bir insan da, model de eksik bir şey görmez. Ajan iki kişilik `MK-201`'i
+önerir ve bu oda erişilebilir değildir. Hata mesajı çıkmaz; yanlış öneri gayet
+makul görünür.
+
+Çözümün sezgisi, bağlamdaki bilgiyi iki türe ayırmaktır. Bazı bilgiler her
+model çağrısında bağlamda durmalı: görev, kullanıcının koyduğu zorunlu
+kısıtlar, kararın dayandığı doğrulanmış olgular. Bazıları ise ancak ihtiyaç
+doğduğunda alınmalı: odaların o anki doluluğu, kütüphane yönetmeliğinin
+tamamı, eski bir aramanın uzun çıktısı. [Bağlam mühendisliği, her model
+çağrısında modele neyin gideceğine ve neyin dışarıda kalacağına karar verme
+işidir.]{.hl} Bölümün ana fikri bu ayrım: **bağlamda tutulacak bilgi ile
+ihtiyaç olunca alınacak bilgi**.
+
+Önceki bölümler bu işin zeminini kurdu. Prompt (istem) tasarımı
+(@sec-promptlama) tek bir talimatın nasıl yazılacağıyla ilgileniyordu.
+@sec-ajan-anatomisi, transkriptin ajanın durumunun kendisi olduğunu ve her
+çağrıda yeniden gönderildiğini gösterdi. @sec-arac-tasarimi ise bir aracın
+döndürdüğü her şeyin bu duruma yapılan bir yazma işlemi olduğunu gösterdi. Bu
+bölüm, o durumun hangi parçasının modele gideceğine karar veriyor.
+
 ::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 25. bölüm](../../en/chapters/25-context-engineering.html). Ölçümlerde
-`qwen3.5:9b`, `ollama` 0.24.0 üzerinden, gerçek Türkçe haberlerin içine
-yerleştirilmiş uydurma olgularla sınandı; uydurma rakamlar, doğru cevabın
-modelin ön bilgisinden gelme olasılığını çok düşürür. Model digest'i, `num_ctx`,
-sunucunun raporladığı prompt token sayısı ve iğnenin kesilmeden kaldığını
-gösteren kontrol bu bölümde yayımlanmadı; 11 bin token'lık koşu bunlar olmadan
-bağımsız doğrulanamaz. Bu bölüm, @sec-ajan-anatomisi'teki bir bulgunun
-doğal sonucudur: transkript, ajanın durumunun *kendisidir*. Çalıştırmalar
-arasında neyin kaldığını @sec-bellek ele alıyor. Uzun bağlam deneyini yeniden
-koşarsanız bir tekrarlanabilirlik notu: `ollama`, sunulan `num_ctx`'ten (bağlam
-uzunluğu ayarı) uzun bir prompt'u (istemi) sessizce kırpar ve hiçbir uyarı vermez. Bu
-ayarı en uzun koşulunuzun üstünde açıkça belirleyin ve sunulan uzunluğu
-varsaymak yerine doğrulayın. Sessizce 4 bine kesilmiş 11 bin token'lık bir
-prompt artık uzun bağlam koşulu değildir; kesinti bir iğneyi (aranan olguyu)
-de silmiş olabilir. Bu durumda ne düz bir eğriye ne de bir düşüşe
-güvenebilirsiniz. Yazılım: NumPy 2.5.2, Python 3.14.5.
+**Bu bölümdeki ortak vaka (temsilî).** @sec-ajan-anatomisi'ten beri izlenen
+oda ayırma vakası: kurgusal bir üniversitenin iki kütüphanesi ve dört çalışma
+odası. Gerçek bir sistem ya da API değildir. Bu bölüm odalara yalnız bir
+öznitelik ekliyor: `erisilebilir`. `oda_ara` aracının döndürdüğü her oda
+kaydında bu alan da bulunur.
+
+| Oda | Şube | Kapasite | Not | `erisilebilir` |
+|:--|:--|:--|:--|:--|
+| `MK-201` | Merkez Kütüphane (`MK`) | 2 kişi | | hayır |
+| `MK-204` | Merkez Kütüphane (`MK`) | 4 kişi | | evet |
+| `MF-12` | Mühendislik Fakültesi Kütüphanesi (`MF`) | 2 kişi | | evet |
+| `MF-15` | Mühendislik Fakültesi Kütüphanesi (`MF`) | 6 kişi | projeksiyonlu | evet |
+
+Kısıt kaybolursa ajan Merkez'de kapasiteye en uygun odayı, yani `MK-201`'i
+seçer. Kısıt korunursa `MK-201` elenir ve öneri `MK-204` olur. Vakanın öteki
+kuralları burada da geçerli: “oda bulundu” ile “oda ayrıldı” farklıdır ve
+yazma işlemi kullanıcı onayı ister.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
 
-- bağlam penceresini kapasitesi olan bir kap değil, ölçülebilir getirisi olan
-  bir bütçe olarak görebilirsiniz;
-- büyük bir pencerenin bedava ya da yıkıcı olduğunu varsaymak yerine bozulmayı
-  kendi görevinizde ölçebilirsiniz;
-- sıkıştırma (compaction: geçmişi özetleyip gereksiz ayrıntıları çıkararak
-  bağlamı küçültme), bağlam yalıtımı (context isolation: alt görevi ayrı
-  bağlamda çalıştırma) ve tam zamanında erişim (just-in-time retrieval: bilgiyi
-  ihtiyaç doğduğunda getirme) tekniklerini ve dosya sistemini dış bellek olarak
-  kullanmayı, her birinin bedelini bilerek bilinçli uygulayabilirsiniz;
-- token'ı ve varsa fatura maliyetini düşüren bağlam değişikliklerini, görev
-  doğruluğu ve kritik hata oranıyla birlikte değerlendirebilirsiniz.
+- bir model çağrısının bütçesini kalemlere (kurallar, araç tanımları, geçmiş,
+  kanıt) ve yanıt payına ayırıp kalan alanı hesaplamak; hesap negatif
+  çıktığında sessiz kesmeye bırakmadan neyin kısalacağına karar vermek;
+- her çağrıda bağlamda kalması gereken bilgiyi (görev, zorunlu kısıtlar,
+  doğrulanmış olgular) ihtiyaç olunca alınacak bilgiden (oda doluluğu, uzun
+  belgeler, eski araç çıktıları) ayırmak;
+- son mesajları tutma, özetleme ve kısıtları sabitleme stratejilerini, bir
+  kısıtın bağlamda kalıp kalmadığını ölçen tek bir testle karşılaştırmak;
+- uzun bağlamdaki bir başarısızlığı yorumlamadan önce girdinin modele tam
+  ulaştığını doğrulamak, ardından konum ve görev türü etkisini ayırmak;
+- tam zamanında erişimi, bağlam yalıtımını ve dosya sistemini dış bellek
+  olarak kullanmayı bedelleriyle birlikte seçmek;
+- token ve fatura tasarrufunu görev başarısı ve kritik hata oranıyla birlikte
+  raporlamak.
 
-## Kapasite ve bütçe {#sec-baglam-muhendisligi-butce}
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz: *geçmişi kısaltırken zorunlu bir
+kısıtı nasıl koruruz ve korunduğunu nasıl anlarız?* Bu soruyu cevaplamak için
+şu yolu izleyin:
 
-Önce ayrımı koyalım: prompt tasarımı (@sec-promptlama) tek bir talimatın nasıl
-yazılacağıyla ilgilenir; bağlam mühendisliği ise her model çağrısında pencereye
-*neyin* girdiğini — sistem prompt'u, araç tanımları, erişilen belgeler, geçmiş
-— ve neyin dışarıda kaldığını yönetir.
+1. Açılış ve ortak vaka tablosu.
+2. Bütçe (@sec-baglam-muhendisligi-butce): ilk hesap ve ilk şekil.
+3. Sıkıştırma (@sec-baglam-muhendisligi-sikistirma): “Her token aynı değerde
+   değildir” tablosu, kısaltma kodu ve etkileşimli araç.
+4. Uzun bağlam (@sec-baglam-muhendisligi-curume): “İlk kontrol” alt başlığı,
+   ölçüm tablosu ve iki şekil.
+5. Tam zamanında erişim (@sec-baglam-muhendisligi-jit): bağlamda tutulacak ve
+   ihtiyaç olunca alınacak bilgi tablosu.
 
-Pencere genellikle yalnızca bir kapasite olarak tarif edilir: *200 bin token,
-yani 200 bin token sığdırabilirsiniz*. Kapasite gerçek bir kısıttır, ama bu
-çerçeve tek sorunun bir şeylerin sığıp sığmadığı olduğunu düşündürür; oysa
-pencerenin bir de kullanım bedeli vardır.
+İlk okumada atlayabilecekleriniz: başlığı “İleri ayrıntı” ile başlayan kapalı
+kutular, “Bu kısmın sınırları” kutuları, önbellek hesabı ve yalıtım, dosya
+sistemi, yapısal veri kısımları. Bunlar ikinci okumada, laboratuvarda ve
+mülakat hazırlığında işe yarar.
 
-Önceki bölümlerden üç sonuç aksini söylüyor ve birlikte pencereyi **her token'ın
-yarıştığı** bir bütçe olarak görmenin gerekçesini kuruyorlar:
+Kısa yolun sonunda şunları yapabilmelisiniz: bir çağrının bütçesini kalemlere
+ayırmak, bir kısıtı sabitleyip korunduğunu tek bir testle ölçmek ve uzun
+bağlamdaki bir hatayı yorumlamadan önce girdinin modele ulaştığını doğrulamak.
+:::
+
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
+
+- **Ölçüm.** @sec-baglam-muhendisligi-curume'teki tablo bu bölüm için yapılan
+  tek yerel ölçümdür: `ollama` 0.24.0 üzerinden `qwen3.5:9b`, gerçek Türkçe
+  haberlerin içine yerleştirilmiş iki uydurma rakamı bulup toplama görevi, 60
+  görev, 0 ile 60 arasında dikkat dağıtıcı belge. Uydurma rakamlar, doğru
+  cevabın modelin ön bilgisinden gelme olasılığını çok düşürür. Yazılım: NumPy
+  2.5.2, Python 3.14.5.
+- **Yayımlanmayanlar.** Model digest'i, bağlam uzunluğu ayarı (`num_ctx`),
+  sunucunun raporladığı prompt token sayısı ve iğnenin (aranan olgunun)
+  kesilmeden modele ulaştığını gösteren kontrol bu bölümde yok. Görev
+  kimlikleri, dikkat dağıtıcı belgeler, tam prompt'lar ve yanıtlar da
+  yayımlanmadı. Tablodaki `prompt tokens` sütununun hangi sayaçla üretildiği
+  kayıtlı değil. Bu yüzden 11 bin token'lık koşu bağımsız olarak
+  doğrulanamıyor.
+- **Tekrarlanabilirlik.** `ollama`, sunulan `num_ctx`'ten uzun bir prompt'u
+  sessizce kırpar ve uyarı vermez. Bu ayarı en uzun koşulunuzun üstünde açıkça
+  belirleyin; sunulan uzunluğu varsaymak yerine doğrulayın. Sessizce 4 bine
+  kesilmiş 11 bin token'lık bir prompt artık uzun bağlam koşulu değildir ve
+  kesinti bir iğneyi de silmiş olabilir. O durumda ne düz bir eğriye ne de bir
+  düşüşe güvenebilirsiniz.
+- **Bu revizyonda eklenenler (Aralık 2026).** Oda vakası, `erisilebilir`
+  özniteliği, bütçe hesabı, kısaltma kodu ve etkileşimli araçtaki konuşma ile
+  özetler temsilîdir. Kodlar Python 3.13.13 ile çalıştırıldı; hiçbir model ya
+  da API çağrılmadı. Kısaltma örneğindeki sayılar gerçek token değil, kaba bir
+  sayacın birimleridir. Yeni bir model ölçümü yapılmadı.
+:::
+
+## Pencereye sığan her şeyi göndermeli miyiz? {#sec-baglam-muhendisligi-butce}
+
+Hesaba kısıtla başlayalım. “Tekerlekli sandalye erişimi gerekli” cümlesi
+yaklaşık 20 token (metin parçası) eder; kesin sayı tokenizer'a göre değişir.
+Bu 20 token hiçbir koşulda dışarıda kalmaması gereken bir kalemdir. Geri kalan
+her şey bu koşulun yanında yer bulmak zorunda.
+
+Yer dediğimiz şey modelin
+[**bağlam penceresi**](#gloss-context-window){#term-context-window .term-ref}.
+Pencere yalnız girdiyi taşımaz; modelin yazacağı cevap da aynı pencereye
+sığmalıdır. Bu yüzden cevaba baştan bir pay ayırmak gerekir.
+
+::: {#gloss-context-window .column-margin .term-gloss}
+**Bağlam penceresi** (context window) — modelin tek bir çağrıda işleyebildiği
+en uzun token dizisi. Girdi (sistem prompt'u, araç tanımları, geçmiş, kanıt)
+ve modelin ürettiği cevap bu sınırı paylaşır. [↩](#term-context-window){.term-back}
+:::
+
+Temsilî bir yerel kurulum düşünün: sunucu 4.096 token'lık bir pencereyle
+çalışıyor. Kalemler şöyle olsun (hepsi temsilî): kurallar, yani sistem
+prompt'u, 400 token; araç tanımları 600; `oda_ara`'nın döndürdüğü kanıt 300;
+yanıt payı 800. Konuşma geçmişi 2.500 token'a ulaşmış ve kısıt bu geçmişin ilk
+mesajında. Kodu çalıştırmadan önce tahmin edin: geçmişin tamamı sığıyor mu,
+sığmıyorsa kaç token taşıyor?
+
+```python
+pencere = 4096                       # bir çağrıda modele verilebilecek en çok token
+paylar = {
+    "kurallar (sistem prompt'u)": 400,
+    "araç tanımları": 600,
+    "kanıt (oda_ara sonucu)": 300,
+    "yanıt payı": 800,               # cevap da aynı pencereye sığmalı
+}
+
+def kalan(gecmis, kisit=0):
+    return pencere - sum(paylar.values()) - gecmis - kisit
+
+print("önce :", kalan(gecmis=2500))            # kısıt geçmişin ilk mesajında
+print("sonra:", kalan(gecmis=1000, kisit=20))  # kısıt ayrı, her çağrıda sabit
+```
+
+```text
+önce : -504
+sonra: 976
+```
+
+Geçmişin tamamıyla hesap 504 token açık veriyor. Bu açık bir yerden kapanmak
+zorunda ve kapatma kararını siz vermezseniz başka bir katman verir. Kimi
+sunucu prompt'u sessizce kırpar, kimi hata döndürür, kimi kütüphane en eski
+mesajları atar. Hangi uçtan kırpıldığı sunucuya ve sürüme bağlıdır. En eski
+mesajları atan bir politika ise ilk mesajdaki kısıtı ilk kaybeder. İkinci
+satırda kısıt geçmişten çıkarılıp 20 token'lık ayrı bir kalem yapıldı ve
+geçmiş son mesajlara, 1.000 token'a kısaltıldı. Pencerede 976 token boş
+kalıyor ve kısıt her çağrıda yerinde.
+
+Bu küçük hesaptan iki kural çıkıyor. Birincisi: negatif kalan, sessiz kesmeye
+bırakılacak bir durum değildir. Neyin kısalacağını kural olarak yazın
+(geçmiş kısalır, kısıt kısalmaz) ve her kısaltmayı kayda geçirin. İkincisi:
+hesaptaki sayılar yaklaşıktır. Sohbet şablonunun özel token'ları, rol
+etiketleri ve araç şemalarının metne dönüştürülmesi ek token getirir. Bu yükü
+tahmin etmek yerine sağlayıcının ya da sunucunun raporladığı girdi token
+sayısından okuyun.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Kısıt geçmişin içindeyken geçmişi kısaltmak onu da atar</div>
+<svg viewBox="0 0 760 300" style="max-width:760px" role="img" aria-label="Temsilî bir 4.096 token'lık pencere için iki yatay çubuk. Üstteki çubuk önceki durum: kurallar 400, araç tanımları 600, konuşma geçmişi 2.500, kanıt 300 ve yanıt payı 800 token; toplam 4.600 token, pencere sınırını 504 token aşıyor. Tekerlekli sandalye erişimi kısıtı geçmişin ilk mesajında, çubuğun kısaltılacak bölümünde duruyor. Alttaki çubuk sonraki durum: kısıt 20 token'lık ayrı ve sabit bir kalem, geçmiş son mesajlara kısaltılmış 1.000 token; toplam 3.120 token, pencerede 976 token boş kalıyor.">
+  <defs>
+    <pattern id="ch25-tasma" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="6" class="ln-rose"/>
+    </pattern>
+  </defs>
+
+  <text x="20" y="20" class="t-xs t-b t-muted">ÖNCE · GEÇMİŞİN TAMAMI GÖNDERİLİYOR: 4.600 TOKEN</text>
+  <text x="172" y="38" class="t-xs t-b t-rose">mesaj 1: “tekerlekli sandalye erişimi gerekli”</text>
+  <line x1="177" y1="41" x2="177" y2="48" class="ln-rose"/>
+  <text x="672" y="38" class="t-xs t-b t-rose t-mid">504 TAŞIYOR</text>
+  <rect x="20" y="48" width="60" height="28" class="box-navy"/>
+  <rect x="80" y="48" width="90" height="28" class="box-warm"/>
+  <rect x="170" y="48" width="375" height="28" class="box"/>
+  <rect x="170" y="48" width="14" height="28" class="box-rose"/>
+  <rect x="545" y="48" width="45" height="28" class="box-accent"/>
+  <rect x="590" y="48" width="120" height="28" class="box ln-dash"/>
+  <rect x="634" y="48" width="76" height="28" class="ln-rose" style="fill:url(#ch25-tasma)"/>
+  <text x="50" y="90" class="t-xs t-mid">kurallar</text>
+  <text x="50" y="102" class="t-xs t-muted t-mid">400</text>
+  <text x="125" y="90" class="t-xs t-mid">araç tanımları</text>
+  <text x="125" y="102" class="t-xs t-muted t-mid">600</text>
+  <text x="357" y="90" class="t-xs t-mid">konuşma geçmişi (kısıt içinde)</text>
+  <text x="357" y="102" class="t-xs t-muted t-mid">2.500</text>
+  <text x="567" y="90" class="t-xs t-mid">kanıt</text>
+  <text x="567" y="102" class="t-xs t-muted t-mid">300</text>
+  <text x="650" y="102" class="t-xs t-muted t-mid">yanıt payı 800</text>
+
+  <text x="20" y="134" class="t-xs t-b t-muted">SONRA · KISIT AYRI VE SABİT, GEÇMİŞ SON MESAJLARA KISALTILDI: 3.120 TOKEN</text>
+  <text x="172" y="152" class="t-xs t-b t-rose">sabit kısıt: “tekerlekli sandalye erişimi gerekli” · 20 token</text>
+  <line x1="172" y1="155" x2="172" y2="162" class="ln-rose"/>
+  <rect x="20" y="162" width="60" height="28" class="box-navy"/>
+  <rect x="80" y="162" width="90" height="28" class="box-warm"/>
+  <rect x="170" y="162" width="4" height="28" class="box-rose"/>
+  <rect x="174" y="162" width="150" height="28" class="box"/>
+  <rect x="324" y="162" width="45" height="28" class="box-accent"/>
+  <rect x="369" y="162" width="120" height="28" class="box ln-dash"/>
+  <rect x="489" y="162" width="145" height="28" class="chip ln-dash"/>
+  <text x="561" y="180" class="t-xs t-muted t-mid">boş 976</text>
+  <text x="50" y="204" class="t-xs t-mid">kurallar</text>
+  <text x="50" y="216" class="t-xs t-muted t-mid">400</text>
+  <text x="125" y="204" class="t-xs t-mid">araç tanımları</text>
+  <text x="125" y="216" class="t-xs t-muted t-mid">600</text>
+  <text x="249" y="204" class="t-xs t-mid">geçmiş (son mesajlar)</text>
+  <text x="249" y="216" class="t-xs t-muted t-mid">1.000</text>
+  <text x="346" y="204" class="t-xs t-mid">kanıt</text>
+  <text x="346" y="216" class="t-xs t-muted t-mid">300</text>
+  <text x="429" y="204" class="t-xs t-mid">yanıt payı</text>
+  <text x="429" y="216" class="t-xs t-muted t-mid">800</text>
+
+  <line x1="634" y1="44" x2="634" y2="232" class="ln ln-dash"/>
+  <text x="634" y="246" class="t-xs t-muted t-mid">pencere sınırı: 4.096 token</text>
+
+  <rect x="20" y="256" width="720" height="38" rx="4" class="chip"/>
+  <text x="380" y="272" class="t-sm t-b t-mid">Geçmişi kısaltmak, geçmişin içindeki kısıtı da kısaltır.</text>
+  <text x="380" y="287" class="t-xs t-muted t-mid">Ayrı ve sabit bir kalem olunca kısıt 20 token'la her çağrıda pencerede kalır. Bütün sayılar temsilî.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim; sayılar temsilî, uzunluklar ölçeklidir. Kısıtın metni iki
+çubukta aynı, değişen yalnız yeri: üstte kısaltılacak geçmişin ilk mesajında,
+altta ayrı ve sabit bir kalem olarak. Kesikli çerçeveli yanıt payı henüz
+kullanılmamış ama ayrılmış alandır. Üstteki taramalı bölge pencereyi aşan 504
+token; bunun nereden kırpılacağına siz karar vermezseniz sunucu karar verir.
+:::
+::::
+
+Peki pencere 200 bin token olsaydı kısıt sorunu ortadan kalkar mıydı? Sığma
+sorunu kalkardı, ama ikinci bir soru kalırdı. Pencere genellikle yalnız bir
+kapasite olarak anlatılır: 200 bin token'lık bir model 200 bin token alır.
+Kapasite gerçek bir kısıttır, ama pencerenin bir de kullanım bedeli vardır.
+Önceki bölümlerden üç sonuç, pencereyi **her token'ın yer için yarıştığı** bir
+bütçe olarak görmeyi gerektiriyor:
 
 - @sec-rag'nin basit iğne testinde, önemli olan tek belge yerine seksen belge
   göndermek **aynı doğruluk için yaklaşık 148 kat girdi token'ı** gerektirdi.
-  Bu testte fazlalık doğruluğu düşürmedi; ama bu bir girdi token oranıdır,
-  gerçek fatura ve gecikme bununla aynı değildir.
-- @sec-ajan-anatomisi, bir ajanda bağlamın bir kez hazırlayıp değişmeden
-  bıraktığınız bir girdi olmadığını gösterdi: transkript durumun
-  *kendisidir*, yalnızca büyür ve her model çağrısı hepsini yeniden gönderir.
-- @sec-arac-tasarimi, bu yüzden bir aracın dönüş değerinin o duruma yapılan
-  bir **yazma** işlemi olduğunu gösterdi. 50.000 token döndüren bir araç, bu
-  nedenle sonraki adımların ihtiyaç duyacağı yeri kaplayabilir ve sonraki her
-  çağrıya taşınır.
+  Bu testte fazlalık doğruluğu düşürmedi. Bu oran bir girdi token oranıdır;
+  gerçek fatura ve gecikme bununla aynı şey değildir.
+- @sec-ajan-anatomisi, bir ajanda bağlamın bir kez hazırlanıp değişmeden
+  bırakılan bir girdi olmadığını gösterdi. Transkript durumun *kendisidir*,
+  yalnızca büyür ve her model çağrısı hepsini yeniden gönderir.
+- @sec-arac-tasarimi bu yüzden bir aracın dönüş değerinin o duruma yapılan bir
+  **yazma** işlemi olduğunu gösterdi. 50.000 token döndüren bir araç, sonraki
+  adımların ihtiyaç duyacağı yeri kaplayabilir ve sonraki her çağrıya taşınır.
 
-[Yani soru bir değil ikidir: "sığıyor mu" — kapasite gerçek bir kısıt — ve
-sığan her şey için "her token ne kazandırıyor".]{.hl} İkincisi sık atlanır:
-girdi sığsa bile her parçanın token'ını, gecikmesini ve cevap kalitesine
-katkısını ölçün.
+[Yani iki soru var: girdi sığıyor mu ve sığan her parça ne kazandırıyor?]{.hl}
+İkincisi sık atlanır. Girdi sığsa bile her parçanın token'ını, gecikmesini ve
+cevap kalitesine katkısını ölçün.
 
-Bu bakış açısı değişikliğinin hemen ortaya çıkan pratik bir sonucu var: ikinci
-soruyu ölçüm altyapısı kurmadan cevaplayamazsınız. Bağlam mühendisliğindeki ilk
-hamle bir teknik değil, **kategori bazında bir bütçedir**: kaç token sistem
-prompt'una, araç tanımlarına, erişilen belgelere, gözlemlere, geçmişe gitti?
-Önceden beklemediğiniz bir kalem yüksek çıkarsa onu ayrıca inceleyin.
+İkinci soruyu ölçmeden cevaplayamazsınız. Bu yüzden bağlam mühendisliğindeki
+ilk hamle bir teknik değil, **kategori bazında bir bütçedir**: kaç token
+kurallara, araç tanımlarına, erişilen belgelere, araç sonuçlarına ve geçmişe
+gitti? Beklemediğiniz bir kalem yüksek çıkarsa önce onu inceleyin.
 
 ::: {.column-margin}
-Sık gözden kaçan kategorilere örnekler: her çağrıda yeniden gönderilen ve araç
-sayısıyla ölçeklenen araç tanımları; aylardır
-kimsenin okumadığı talimatlar biriktirmiş bir sistem prompt'u; ve *k*'sı bir kez
-ayarlanıp bir daha gözden geçirilmemiş erişilen belgeler. Bunların hiçbiri
-saymadan görünmez.
+Sık gözden kaçan kalemlere örnekler: her çağrıda yeniden gönderilen ve araç
+sayısıyla büyüyen araç tanımları; aylardır kimsenin okumadığı talimatlar
+biriktirmiş bir sistem prompt'u; *k*'sı bir kez ayarlanıp bir daha gözden
+geçirilmemiş erişilen belgeler. Bunların hiçbiri saymadan görünmez.
 :::
 
-### Aritmetiği değiştiren tek şey {#sec-baglam-muhendisligi-cache}
+### Önbellek hesabı nasıl değiştirir? {#sec-baglam-muhendisligi-cache}
 
-Bu hesabı kullanmadan önce bir çekinceyi belirtelim. Pek çok sağlayıcı bir
-prompt'un **ön ekini** önbelleğe alabilir (prompt önbellekleme, *prompt
-caching*): aynı kalan bir sistem prompt'u ve araç bloğu, sonraki çağrıda yeniden
-gönderildiğinde daha düşük bir fiyatla faturalanabilir ve *prefill*'in (ilk
-çıktı token'ından önce prompt'u okuyan geçişin) çoğunu atlayabilir — @sec-servis,
-kendi servis kurulumunda önbellekteki bir ön ekle prefill süresini prompt
-uzunluğundan bağımsız olarak 12–16 ms'de sabit ölçtü. Yani "her token her
-çağrıda yeniden gönderilir" ifadesi *token'lar* için tam olarak doğru, *fatura*
-için yalnızca kısmen.
+Bu hesabı kullanmadan önce bir çekince gerekiyor. Pek çok sağlayıcı bir
+prompt'un **ön ekini** saklayıp yeniden kullanabilir. Bu yönteme
+[**prompt önbellekleme**](#gloss-prompt-caching){#term-prompt-caching .term-ref}
+denir. Aynı kalan bir sistem prompt'u ve araç bloğu sonraki çağrıda daha düşük
+bir fiyatla faturalanabilir. Model, prompt'u okuyan ilk geçişin (*prefill*)
+çoğunu da atlayabilir. @sec-servis, kendi servis kurulumunda önbellekteki bir
+ön ekle prefill süresini prompt uzunluğundan bağımsız olarak 12–16 ms'de sabit
+ölçtü. Yani “her token her çağrıda yeniden gönderilir” ifadesi *token'lar*
+için tam olarak doğru, *fatura* için yalnızca kısmen doğrudur.
 
-Neden yalnızca *ön ek*? Çünkü attention (dikkat mekanizması) *nedensel* (causal)
-çalışır: *i*. token için saklanan anahtar ve değerler, yani
+::: {#gloss-prompt-caching .column-margin .term-gloss}
+**Prompt önbellekleme** (prompt caching) — bir prompt ön ekinin KV önbelleğini
+istekler arasında yeniden kullanmak. Böylece tekrar eden bir sistem prompt'u
+her çağrıda yeniden hesaplanmaz; çoğu sağlayıcıda indirimli de faturalanır. [↩](#term-prompt-caching){.term-back}
+:::
+
+Neden yalnızca *ön ek*? Çünkü attention (dikkat mekanizması) *nedensel*
+(causal) çalışır. *i*. token için saklanan anahtar ve değerler, yani
 @sec-attention-maliyeti'daki KV önbelleği, kendisinden önceki her token'a
 bağlıdır. Tek bir token'ı değiştirirseniz ondan sonraki her şey yeniden
-hesaplanmak zorundadır; ondan öncesi ise olduğu gibi yeniden kullanılabilir.
-Pratik kurallar bu tek olgudan çıkar (mekanizma @sec-servis-onbellek'te
-anlatılıyor). Ön ek bayt bayt aynı olmalıdır; sistem prompt'unun
-başına yakın bir zaman damgası ya da kullanıcı adı, altındaki her şey için
-önbelleği sessizce kapatır. Ayrıca bir önbellek kaydı varsayılan olarak birkaç
-dakika kullanılmayınca silinir ve bazı sağlayıcılar önbelleğe yazmak için ek
-ücret alır.
+hesaplanmak zorundadır; ondan öncesi olduğu gibi yeniden kullanılabilir.
+Pratik kurallar bu tek olgudan çıkar (mekanizma @sec-servis-onbellek'te). Ön
+ek bayt bayt aynı olmalıdır. Sistem prompt'unun başına yakın bir zaman damgası
+ya da kullanıcı adı, altındaki her şey için önbelleği sessizce kapatır. Bir
+önbellek kaydı varsayılan olarak birkaç dakika kullanılmayınca silinir ve bazı
+sağlayıcılar önbelleğe yazmak için ek ücret alır.
 
 ::: {.column-margin}
 Kısa bir sistem prompt'unda hiç önbellek isabeti görmüyorsanız önce iki şeye
@@ -113,57 +332,515 @@ işaretlemeniz gerekir. İkisi için de kullandığınız sağlayıcının belge
 bakın.
 :::
 
-Etkinin büyüklüğünü bir örnek somutlaştırır. Sistem prompt'u ve araç tanımları
-toplam 5.000 token olan, 10 model çağrılık bir ajan çalıştırması düşünün ve
-varsayımsal çarpanlar kullanın: önbelleğe yazma normal girdi fiyatının 1,25
-katı, önbellekten okuma 0,1 katı. Önbelleksiz, sabit kısım 10 × 5.000 = 50.000
-girdi token'ının fiyatına mal olur. Önbellekle 1,25 × 5.000 + 9 × 0,1 × 5.000 =
-10.750 eşdeğer taze girdi token'ının fiyatına — yaklaşık 4,65 kat daha ucuz.
+Etkinin büyüklüğünü bir örnek somutlaştırır. Sistem prompt'u ve araç
+tanımları toplam 5.000 token olan, 10 model çağrılık bir ajan çalıştırması
+düşünün ve varsayımsal çarpanlar kullanın: önbelleğe yazma normal girdi
+fiyatının 1,25 katı, önbellekten okuma 0,1 katı. Önbelleksiz, sabit kısım
+10 × 5.000 = 50.000 girdi token'ının fiyatına mal olur. Önbellekle
+1,25 × 5.000 + 9 × 0,1 × 5.000 = 10.750 eşdeğer taze girdi token'ının
+fiyatına mal olur; yaklaşık 4,65 kat daha ucuz.
 
-Bundan iki sonuç çıkıyor ve ikisi de token kesmenin, ham sayının düşündürdüğünden
-daha az kazandırdığını gösteriyor. Sabit maliyetler göründüklerinden ucuzdur;
-dolayısıyla sistem prompt'unu budamak, token sayısını adım sayısıyla çarparak
-bulunan rakamdan daha az kazandırabilir.
+Bundan iki sonuç çıkıyor. Birincisi, sabit maliyetler göründüklerinden
+ucuzdur: sistem prompt'unu budamak, token sayısını adım sayısıyla çarparak
+bulunan rakamdan daha az kazandırabilir. İkincisi, **sıkıştırma önbellek
+isabetini azaltabilir**. Bir bağlamın ortasını yeniden yazmak, önbellekteki ön
+eki o noktadan itibaren kullanılamaz hâle getirir. Sıkıştırmadan sonraki ilk
+çağrı, yeniden yazılan noktadan sonraki her şey için tam fiyat öder (varsa
+yazma ücretiyle birlikte). Bu yüzden durağan bir ön ek ve büyüyen bir son ek
+düzeni yararlıdır. Açılıştaki sabit kısıt da bu düzene uyar: kısıt, ön ekin
+değişmeyen kısmında durabilir.
 
-Ve **sıkıştırma önbellek isabetini azaltabilir**: bir bağlamın ortasını yeniden
-yazmak, önbellekteki ön eki o noktadan itibaren kullanılamaz hâle getirir; yani
-sıkıştırmadan sonraki ilk çağrı, yeniden yazılan noktadan sonraki her şey için
-tam fiyat — varsa yazma ücretiyle birlikte — öder. Sabit ön eki korumak
-(durağan ön ek, büyüyen son ek) yararlı olabilir.
-
-**Neye bakacağız.** Önce uzun bağlamların gerçekten bozulup bozulmadığına: bu
-bölümün kendi ölçümü hiçbir şey bulmuyor, yayımlanmış benchmark'lar
-(kıyaslamalar) ise bir çöküş buluyor — ve bu uyuşmazlığın nedeni, o alt
-bölümdeki en işe yarar şey. Sonra dört tekniğe: sıkıştırma, yani neyi
-kaybedeceğinizi önceden seçmeniz gereken kayıplı bir özetleme problemi; yalıtım,
-yani çoğu zaman elinizdeki en büyük kaldıraç; her şeyi önden yüklemek yerine
-tam zamanında erişim; ve transkriptin taşıyamayacağı bilgiyi koymak için bir
-yer olarak dosya sistemi. Son olarak da bunların hepsinin yine de başarısız
-olduğu duruma bakacağız: verinin aslında hiç metin olmadığı duruma.
+**Neye bakacağız.** Bölümün geri kalanı açılıştaki soruyu adım adım
+genişletiyor. Önce sıkıştırma: geçmişi kısaltırken neyin birebir kalacağını
+önceden seçmek. Sonra kısıt pencerede kaldığında modelin onu gerçekten
+kullanıp kullanmadığı, yani uzun bağlamın bozulup bozulmadığı. Bu bölümün
+kendi ölçümü burada bir düşüş bulmuyor, yayımlanmış benchmark'lar
+(kıyaslamalar) ise buluyor; bu uyuşmazlığın nedeni o kısmın en işe yarar
+dersidir. Ardından bilgiyi önden yüklemek yerine ihtiyaç anında getirmek,
+okuma ağırlıklı işleri ayrı bir pencereye yalıtmak ve transkriptin
+taşıyamayacağı bilgiyi dosyaya yazmak geliyor. Son olarak bunların hepsinin
+yetmediği durum: verinin aslında metin olmadığı durum.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
+- Bütçe hesabındaki 4.096, 400, 600, 300 ve 800 temsilî değerlerdir. Kendi
+  sisteminizde her kalemi sağlayıcının raporladığı sayılarla ölçün.
 - Önbellek indirimi, en kısa ön ek, yaşam süresi ve önbellek kesme noktası
   sağlayıcıya bağlıdır; kendi isteklerinizde okunan ve yazılan önbellek
   token'larını ve ilk token süresini kaydedin.
 - 4,65 katlık fark bir fiyat değil, varsayımsal çarpanlarla kurulmuş bir
   örnektir; gerçek çarpanlar sağlayıcıya ve modele göre değişir.
-- Sıkıştırmanın aralığını ve boyutunu önbellek isabeti, bağlam sınırı ve olgu
-  kaybıyla birlikte, gerçek görevlerde doğruluk/maliyet dengesine göre seçin;
-  seyrek ve büyük bir özet daha fazla olgu kaybedebilir.
 :::
+
+## Sıkıştırma: neyi tutmak, neyi özetlemek, neyi düşürmek {#sec-baglam-muhendisligi-sikistirma}
+
+Açılıştaki konuşmaya dönelim. Geçmişi kısaltmanın üç yaygın yolu var: son
+mesajları sığdığı kadar tutmak, eski mesajları bir özetle değiştirmek ve
+zorunlu kısıtları ayrı, sabit bir bloğa alıp geri kalanı kısaltmak. Üçü de
+[**sıkıştırma**](#gloss-compaction){#term-compaction .term-ref} örneğidir.
+Sıkıştırma kayıplı bir veri sıkıştırma (lossy compression) problemidir ve
+alışılmadık bir özelliği vardır: **neyi kaybedeceğinizi siz seçersiniz, üstelik
+çoğu zaman neye ihtiyaç duyulacağını tam bilmeden önce.** Bu yüzden
+özetlenebilir geçmişi; birebir korunması gereken kısıtlardan, kaynaklardan,
+sayılardan, tarihlerden ve kimliklerden ayırın.
+
+::: {#gloss-compaction .column-margin .term-gloss}
+**Sıkıştırma** (compaction) — bağlamın büyümesi dursun diye bir ajanın
+transkriptinin parçalarını özetlemek ya da düşürmek. Kayıplıdır ve kayıp çoğu
+zaman neye ihtiyaç duyulacağı tam bilinmeden seçilir. [↩](#term-compaction){.term-back}
+:::
+
+İşe yarar hamle, transkripti tek bir şey olarak görmeyi bırakmaktır. Token
+başına değeri çok farklı olan parçaları vardır:
+
+| transkriptin parçası | nasıl tutulur | neden |
+|:--|:--|:--|
+| **Görev**: kullanıcının gerçekte istediği | her zaman birebir; sona yakın bir yerde de yinelenerek | kısadır, optimize edilen hedefin kendisidir ve geçmiş baskın hâle geldiğinde kaybolan şey odur |
+| **Zorunlu kısıtlar**: erişim, kişi sayısı, kesin saat | her zaman birebir; özetin dışında, ayrı ve sabit bir blokta | bir kısıt kaybolduğunda hata mesajı çıkmaz; yalnızca uygun olmayan seçenek elenmez |
+| Ajanın verdiği **kararlar** ve gerekçeleri | özetlenerek | *neyin* kararlaştırıldığı gerekir; onu üreten müzakere genellikle gerekmez |
+| Hâlâ canlı olan **araç sonuçları** | cevap için gereken doğrulanmış olgular ve kaynak kimlikleri kayıpsız; uzun çıktılar bir kaynak işaretçisiyle (dosya yolu, kayıt kimliği) geri getirilebilir biçimde | bunlar cevabın dayandığı olgulardır; bir sayıyı ya da kimliği özetlemek onu kaybetmenin yoludur |
+| Zaten aşılmış ya da tüketilmiş **araç sonuçları** | metni düşürün; neyin neden elendiğini tek satırla tutun | reddedilen on arama sonucunun metni artık maliyettir, ama neden elendiklerini bilmek aynı aramanın tekrarını önler ve denetimi mümkün kılar |
+| Zaten atlatılmış **hatalar** | stack trace'i (yığın izini) düşürün, öğrettiği tek satırı tutun | eskimiş bir hata bağlamda durdukça modeli yol açtığı karışıklığa doğru çekmeye devam eder (@sec-ajan-anatomisi); “tarih alanı ISO-8601 istiyor” ise aynı hatanın tekrarını önleyen, sekiz token'lık bir cümledir |
+
+: Her token aynı değerde değildir {tbl-colwidths="[26,18,56]"}
+
+### Kısıt sabitlenmezse ne olur?
+
+İkinci satırı somut olarak sınayalım. Aşağıdaki kod açılıştaki konuşmanın
+temsilî bir sürümünü iki stratejiyle kısaltıyor: son mesajları sığdığı kadar
+tutmak ve kısıtı sabitleyip kalan bütçeye son mesajları koymak. Gerçek bir
+tokenizer yerine kaba bir sayaç kullanıyor; strateji mantığı sayacın
+inceliğine bağlı değil. Kendi sisteminizde `say` işlevini modelinizin
+tokenizer'ıyla değiştirin. Çalıştırmadan önce tahmin edin: 100 birimlik
+bütçede son mesajlar stratejisi kısıtı korur mu?
+
+```python
+import re
+
+def say(metin):
+    # Kaba sayaç: her kelime ve her noktalama işareti bir birim.
+    # Gerçek bir tokenizer Türkçe metinde bundan farklı (çoğu zaman daha çok) sayar.
+    return len(re.findall(r"\w+|[^\w\s]", metin))
+
+gecmis = [  # temsilî konuşma; 1. mesaj zorunlu kısıtı taşıyor
+    "K: Yarın kütüphanede iki kişilik boş oda bul. Arkadaşım için tekerlekli sandalye erişimi gerekli.",
+    "A: Hangi şubede arayayım: Merkez Kütüphane mi, Mühendislik Fakültesi Kütüphanesi mi?",
+    "K: Merkez olsun, eve daha yakın.",
+    "A: Saat aralığını söyler misiniz?",
+    "K: Öğleden sonra, 14.00 gibi. Ama arkadaşımın dersi uzayabilir.",
+    "A: 14.00–16.00 için mi bakayım, yoksa 15.00'te mi başlayalım?",
+    "K: 14.00–16.00 iyi. Projeksiyon lazım mı diye düşünüyorum.",
+    "A: Projeksiyonlu oda yalnız Mühendislik'te var; Merkez'de yok.",
+    "K: Tamam, projeksiyon şart değil. Sunumu dizüstünden yaparız.",
+    "A: Grup odaları en fazla 3 saat ayrılabiliyor; iki saat sorun değil.",
+    "K: Güzel. Sessiz bir oda olursa daha iyi.",
+    "A: Not aldım: Merkez, yarın 14.00–16.00, iki kişi, sessiz oda.",
+    "K: Evet, bu kadar. Uygun odayı söyle.",
+]
+SABIT = "Zorunlu kısıt (mesaj 1): tekerlekli sandalye erişimi gerekli."
+
+def son_mesajlar(mesajlar, butce):
+    secilen, toplam = [], 0
+    for m in reversed(mesajlar):          # en yeniden geriye doğru
+        if toplam + say(m) > butce:
+            break
+        secilen.insert(0, m)
+        toplam += say(m)
+    return secilen
+
+def sabitle(mesajlar, butce):
+    return [SABIT] + son_mesajlar(mesajlar, butce - say(SABIT))
+
+def kisit_baglamda(baglam):               # bölümün tek testi
+    return any("tekerlekli sandalye" in m for m in baglam)
+
+odalar = [  # oda_ara(sube="MK", ..., kisi=2) dönüşü (temsilî; erisilebilir bu bölümde eklendi)
+    {"oda": "MK-201", "kapasite": 2, "erisilebilir": False},
+    {"oda": "MK-204", "kapasite": 4, "erisilebilir": True},
+]
+
+def oner(odalar, erisim_sart):            # kısıtı gören karar verici
+    aday = [o for o in odalar if o["erisilebilir"] or not erisim_sart]
+    return min(aday, key=lambda o: o["kapasite"])["oda"]
+
+butce = 100
+print("tüm geçmiş:", sum(map(say, gecmis)), "birim; geçmiş bütçesi:", butce)
+for ad, strateji in [("son mesajlar", son_mesajlar), ("kısıt sabit", sabitle)]:
+    baglam = strateji(gecmis, butce)
+    kaldi = kisit_baglamda(baglam)
+    print(f"{ad:13s} {sum(map(say, baglam)):3d} birim  {len(baglam):2d} parça  "
+          f"kısıt: {'evet ' if kaldi else 'hayır'}  öneri: {oner(odalar, kaldi)}")
+
+def test_kisit_korunur():                 # 3. alıştırmanın testi bu kalıpta
+    baglam = sabitle(gecmis, butce)
+    assert kisit_baglamda(baglam)
+    assert oner(odalar, kisit_baglamda(baglam)) != "MK-201"
+
+test_kisit_korunur()
+print("test geçti")
+```
+
+```text
+tüm geçmiş: 188 birim; geçmiş bütçesi: 100
+son mesajlar   86 birim   6 parça  kısıt: hayır  öneri: MK-201
+kısıt sabit    98 birim   7 parça  kısıt: evet   öneri: MK-204
+test geçti
+```
+
+İki strateji aynı son altı mesajı tutuyor. Fark, sabit bloğun getirdiği 12
+birimde: kısıt bağlamda kalıyor ve `MK-201` eleniyor. Son mesajlar
+stratejisinde altı mesajın hiçbiri erişimden söz etmiyor. Asistanın 12.
+mesajdaki ara özeti de söz etmiyor; bu yüzden bağlam eksiksiz görünüyor.
+
+Kodda bir varsayım gizli: `oner` işlevi bağlamda duran kısıtı her zaman
+kullanıyor. Gerçek bir model için bu ayrıca sınanması gereken bir iddiadır ve
+@sec-baglam-muhendisligi-curume tam bu soruyu ele alıyor. Kısıtı mesajdan
+çıkaran adım da sınanmalıdır. Bu adım bir model olabilir; o zaman çıkarılan
+kısıtı kullanıcıya bir kez gösterip onaylatmak ucuz bir güvencedir.
+
+Aşağıdaki araç aynı konuşmayı dört stratejiyle kısaltıyor: son mesajlar, iki
+farklı özetle son mesajlar ve sabit kısıtla son mesajlar. İki özet de
+temsilîdir; ikisi de makul bir özetleyicinin yazabileceği metinlerdir. Aracı
+kullanmadan önce tahmininizi seçin: varsayılan ayarda (son mesajlar, 100 birim)
+kısıt bağlamda kalır mı? Sonra bütçeyi ikiye katlayın ve tahmininizi yeniden
+sınayın.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Geçmişi kısaltınca 1. mesajdaki erişim kısıtı bağlamda kalıyor mu?</div>
+```
+
+```{ojs}
+//| echo: false
+bgMesajlar = [
+  "K: Yarın kütüphanede iki kişilik boş oda bul. Arkadaşım için tekerlekli sandalye erişimi gerekli.",
+  "A: Hangi şubede arayayım: Merkez Kütüphane mi, Mühendislik Fakültesi Kütüphanesi mi?",
+  "K: Merkez olsun, eve daha yakın.",
+  "A: Saat aralığını söyler misiniz?",
+  "K: Öğleden sonra, 14.00 gibi. Ama arkadaşımın dersi uzayabilir.",
+  "A: 14.00–16.00 için mi bakayım, yoksa 15.00'te mi başlayalım?",
+  "K: 14.00–16.00 iyi. Projeksiyon lazım mı diye düşünüyorum.",
+  "A: Projeksiyonlu oda yalnız Mühendislik'te var; Merkez'de yok.",
+  "K: Tamam, projeksiyon şart değil. Sunumu dizüstünden yaparız.",
+  "A: Grup odaları en fazla 3 saat ayrılabiliyor; iki saat sorun değil.",
+  "K: Güzel. Sessiz bir oda olursa daha iyi.",
+  "A: Not aldım: Merkez, yarın 14.00–16.00, iki kişi, sessiz oda.",
+  "K: Evet, bu kadar. Uygun odayı söyle."
+]
+```
+
+```{ojs}
+//| echo: false
+// Bölümdeki Python say() işlevinin karşılığı: kelime ve noktalama başına bir birim.
+bgSay = s => (s.match(/[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]/gu) ?? []).length
+```
+
+```{ojs}
+//| echo: false
+bgBloklar = ({
+  "son mesajlar": null,
+  "özet A + son mesajlar": "Özet (eski mesajlar): Yarın Merkez'de iki kişilik oda aranıyor; tekerlekli sandalye erişimi gerekli.",
+  "özet B + son mesajlar": "Özet (eski mesajlar): Yarın Merkez'de iki kişilik, sessiz bir oda aranıyor; saat 14.00–16.00.",
+  "sabit kısıt + son mesajlar": "Zorunlu kısıt (mesaj 1): tekerlekli sandalye erişimi gerekli."
+})
+```
+
+```{ojs}
+//| echo: false
+viewof bgTahmin = Inputs.radio(["kalır", "kaybolur"], {label: "Tahmininiz (son mesajlar, 100 birim)"})
+```
+
+```{ojs}
+//| echo: false
+viewof bgStrateji = Inputs.radio(Object.keys(bgBloklar), {label: "Kısaltma", value: "son mesajlar"})
+```
+
+```{ojs}
+//| echo: false
+viewof bgButce = Inputs.range([40, 200], {step: 5, value: 100, label: "Geçmiş bütçesi (kaba birim)"})
+```
+
+```{ojs}
+//| echo: false
+bgSonuc = {
+  const kur = (strateji, butce) => {
+    const toplam = bgMesajlar.reduce((s, m) => s + bgSay(m), 0);
+    const ozetMi = strateji.startsWith("özet");
+    const metin = bgBloklar[strateji];
+    // Özet yalnız geçmiş sığmadığında devreye girer; sabit kısıt her zaman eklenir.
+    const blok = metin && (!ozetMi || toplam > butce) ? metin : null;
+    const blokBirim = blok ? bgSay(blok) : 0;
+    const tutulan = bgMesajlar.map(() => false);
+    let kullanilan = blokBirim;
+    if (blokBirim <= butce) {
+      for (let i = bgMesajlar.length - 1; i >= 0; i--) {
+        const b = bgSay(bgMesajlar[i]);
+        if (kullanilan + b > butce) break;
+        tutulan[i] = true;
+        kullanilan += b;
+      }
+    }
+    const giden = [blok, ...bgMesajlar.filter((m, i) => tutulan[i])].filter(Boolean);
+    return {
+      toplam, blok, blokBirim, tutulan, kullanilan, giden,
+      kisit: giden.some(m => m.includes("tekerlekli sandalye")),
+      sigmadi: blokBirim > butce
+    };
+  };
+  return {simdi: kur(bgStrateji, bgButce), varsayilan: kur("son mesajlar", 100)};
+}
+```
+
+```{ojs}
+//| echo: false
+bgGorunum = {
+  const r = bgSonuc.simdi, v = bgSonuc.varsayilan;
+  const kac = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const kutu = document.createElement("div");
+  kutu.style.fontSize = "0.9rem";
+  if (bgTahmin === null) {
+    kutu.innerHTML = `<p style="margin:0.4rem 0;color:var(--fig-muted)">Önce tahmininizi seçin: varsayılan ayarda (son mesajlar, 100 birim) 1. mesajdaki kısıt bağlamda kalır mı? Sonuç seçiminizden sonra burada açılır.</p>`;
+    return kutu;
+  }
+  const dogru = (bgTahmin === "kalır") === v.kisit;
+  const geri = `<p style="margin:0.3rem 0"><b>Tahmininiz ${dogru ? "doğru" : "yanlış"}.</b> Varsayılan ayarda son mesajlar stratejisi son ${v.tutulan.filter(Boolean).length} mesajı (${v.kullanilan} birim) tutuyor; 1. mesaj dışarıda kalıyor.</p>`;
+  const pay = x => Math.max(0, Math.min(100, 100 * x / bgButce)).toFixed(1);
+  const cubuk = `<div style="display:flex;height:12px;border:1px solid var(--fig-border);border-radius:4px;overflow:hidden;margin:0.3rem 0;max-width:640px">
+      <div style="width:${pay(r.sigmadi ? 0 : r.blokBirim)}%;background:var(--fig-warm)"></div>
+      <div style="width:${pay(r.kullanilan - r.blokBirim)}%;background:var(--fig-accent)"></div></div>`;
+  const blokCip = r.blok
+    ? `<span style="display:inline-block;margin:2px;padding:2px 7px;border:1.5px solid var(--fig-warm);background:var(--fig-warm-wash);border-radius:4px"><b>${bgStrateji.startsWith("özet") ? bgStrateji.slice(0, 6) : "sabit kısıt"}</b> · ${r.blokBirim} birim</span>`
+    : "";
+  const cipler = bgMesajlar.map((m, i) => {
+    const t = r.tutulan[i];
+    const not = i === 0 ? `<br><b style="color:var(--fig-rose)">kısıt</b>` : "";
+    return t
+      ? `<span style="display:inline-block;margin:2px;padding:2px 7px;min-width:2.6em;text-align:center;border:1.5px solid var(--fig-accent);background:var(--fig-wash);border-radius:4px">${i + 1} ✓${not}</span>`
+      : `<span style="display:inline-block;margin:2px;padding:2px 7px;min-width:2.6em;text-align:center;border:1px dashed var(--fig-border);color:var(--fig-muted);border-radius:4px">${i + 1} ×${not}</span>`;
+  }).join("");
+  const karar = r.sigmadi
+    ? `Sabit blok tek başına bütçeyi aşıyor; bütçeyi büyütün.`
+    : r.kisit
+      ? `Kısıt bağlamda: <b>evet</b>. Kısıtı kullanan bir model <code>MK-201</code>'i eler ve <code>MK-204</code>'ü önerir.`
+      : `Kısıt bağlamda: <b>hayır</b>. Modelin elinde kısıt yok; Merkez'de kapasiteye en uygun oda olarak erişilebilir olmayan <code>MK-201</code>'i önerir.`;
+  const ozetNotu = bgStrateji.startsWith("özet") && r.blok
+    ? `<p style="margin:0.3rem 0;color:var(--fig-muted)">Özet metni (temsilî): “${kac(r.blok.replace("Özet (eski mesajlar): ", ""))}” Hangi özeti alacağınızı özetleyiciyi çalıştırıp test etmeden bilemezsiniz.</p>`
+    : "";
+  const liste = r.giden.map(m => `<li style="margin:0.1rem 0">${kac(m)}</li>`).join("");
+  kutu.innerHTML = `${geri}
+    <p style="margin:0.4rem 0 0.1rem 0">Bütçe: <b>${r.sigmadi ? 0 : r.kullanilan}</b> / ${bgButce} birim kullanıldı · tüm geçmiş ${r.toplam} birim</p>
+    ${cubuk}
+    <div style="display:flex;flex-wrap:wrap;align-items:flex-start;margin:0.3rem 0">${blokCip}${cipler}</div>
+    <p style="margin:0.4rem 0">${karar}</p>
+    ${ozetNotu}
+    <details style="margin:0.3rem 0"><summary>Modele giden geçmiş (${r.sigmadi ? 0 : r.giden.length} parça)</summary><ol style="margin:0.3rem 0;padding-left:1.4em">${r.sigmadi ? "" : liste}</ol></details>`;
+  return kutu;
+}
+```
+:::
+
+Varsayılan ayarda kısıt kaybolur: son mesajlar stratejisi son altı mesajı
+tutuyor. Bütçeyi 150 birime çıkarsanız da kaybolur (son on mesaj, 147 birim).
+Bu stratejinin kısıtı koruması için bütçenin geçmişin tamamına, 188 birime
+yetmesi gerekiyor; o noktada ortada bir kısaltma kalmıyor. Özet A kısıtı
+korur, özet B korumaz. İkisi de akla yatkın özetlerdir ve aradaki fark ancak
+test edildiğinde görünür. Sabit kısıt 12 birimle her bütçede yerinde kalır.
+Varsayımın sınırı da araçta görünüyor: bağlamda olmak, kullanılmak demek
+değildir. Bunu @sec-baglam-muhendisligi-curume ayrıca ele alıyor.
+
+Kısıtlar sabitlendikten sonra da geçmişi kısaltırken bilmeniz gereken üç kusur
+biçimi var.
+
+**Sayıları ve kimlikleri özetlemek.** Bir özetleyici “`RZ-1042` numaralı
+rezervasyon cuma 14.00–16.00 için oluşturuldu” cümlesini memnuniyetle
+“rezervasyon yapıldı” cümlesine çevirir. Rezervasyon numarası gidince ajan
+kaydı `rezervasyon_sorgula` ile doğrulayamaz; ortak vakanın kuralına göre de
+kayıt sorgulanmadan kullanıcıya “ayrıldı” denemez. Nihai cevabın içermesi
+gereken her değer sıkıştırmadan umutla değil kuralla muaf tutulmalıdır. Daha
+güvenli bir uygulama, kritik sayı, tarih, kimlik ve kısıtları kaynak araç
+çıktısından ve kullanıcı mesajından kodla çıkarıp doğrular. Bunları
+düzyazının yanında tipli bir olgu kaydında tutar ve her kayda kaynağını
+ekler. Özetleyici bu kayıtları üretmez ya da değiştirmez; bir özetleyici de
+yanlış sayı yazabilir ya da sayıyı yanlış kaynağa bağlayabilir. Özetleyici
+yalnızca kararların düzyazı özetini yazar. Biçim ve özetleyiciye verilecek
+talimat şöyle basit olabilir:
+
+```text
+olgular (kullanıcı mesajından ve araç çıktısından kodla çıkarılıp
+         doğrulanır; özetleyici bu listeyi üretmez ve değiştirmez):
+  [{"key": "erisim", "value": "tekerlekli sandalye erişimi gerekli",
+    "type": "zorunlu_kisit", "source": "mesaj 1"},
+   {"key": "zaman", "value": "2026-12-21 14.00-16.00",
+    "type": "tarih_saat", "source": "mesaj 7"},
+   {"key": "rezervasyon_no", "value": "RZ-1042", "type": "kimlik",
+    "source": "oda_ayir, adım 9", "dogrulama": "rezervasyon_sorgula"}]
+
+özetleyici talimatı:
+  Aşağıdaki geçmişi en fazla 150 token'la özetle.
+  Verilen kararları ve gerekçelerini tek cümleyle koru.
+  Reddedilen arama sonuçlarını ve çözülmüş hataları at;
+  bir hatadan çıkan dersi tek satırla bırak.
+  Sayı, saat, kimlik ve kısıt yazma: onlar olgular listesinde.
+```
+
+Olgu kaydında “yarın” yerine mutlak bir tarih durduğuna dikkat edin. Göreli
+bir ifade, konuşma ertesi güne sarktığında anlamını değiştirir.
+
+**Görevi sıkıştırıp yok etmek.** Geçmiş büyüdükçe özgün istek uzun bir
+bağlamın ortasına doğru kayar. @liu2024lost bunun neye mal olduğunu ölçtü: bir
+erişim görevinde doğruluk, ilgili malzeme girdinin başında ya da sonunda
+olduğunda en yüksek, ortadayken belirgin biçimde düşük. Bu olguya
+[**ortada kaybolmak**](#gloss-lost-in-the-middle){#term-lost-in-the-middle .term-ref}
+denir. @sec-rag'deki iğne testi bunu yeniden üretmedi (her konumda %100). Olası
+neden, @sec-baglam-muhendisligi-curume'te göreceğimiz gibi, birebir bir metin
+eşleşmesinin nerede durduğundan daha az etkilenmesi. Hedefi bağlamın sonunda
+yinelemek ucuzdur: görev kısadır ve sona eklendiği için önbellekteki ön eki
+bozmaz. Görevin ortada kaybolmasına karşı yararlı olabilir. Ortada kalan
+*kanıt* sorununu ise tek başına çözmez; onun çaresi bu bölümün geri kalanının
+konusu olan seçmek ve azaltmaktır.
+
+::: {#gloss-lost-in-the-middle .column-margin .term-gloss}
+**Ortada kaybolmak** (lost in the middle) — bir modelin uzun bir bağlamın
+başını ve sonunu ortasından daha iyi kullanması. Bu yüzden daha fazla bağlam
+kendiliğinden daha fazla bilgi demek değildir. [↩](#term-lost-in-the-middle){.term-back}
+:::
+
+**Tekrarlandıkça ek bilgi kaybettiren (non-idempotent) sıkıştırma.** Bir
+özetin özetini almak genellikle her turda biraz daha bilgi kaybettirir ve uzun
+süren ajanlar bunu tekrar tekrar yapar. Gerekirse yeni özeti *özgün kayıttan*
+üretin. Bu, ham geçmişi saklamak demektir: ona erişimi yetkili ve süreli
+tutun, sınırsız saklamayın.
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- Kısaltma örneği ve araçtaki konuşma temsilîdir; birimler gerçek token
+  değildir. Kendi konuşmalarınızda modelin tokenizer'ıyla sayın.
+- Araç ve kod, bağlamdaki kısıtın her zaman kullanıldığını varsayıyor. Bu
+  varsayım modelinizde ayrıca ölçülmeli.
+- Görevi bağlamın sonunda yinelemenin doğruluğu artırıp artırmadığı bu
+  bölümde ölçülmedi; bunu ek token bedeliyle birlikte kendi görevlerinizde
+  sınayın.
+- Tekrarlanan sıkıştırmada olgu kaybını ve kaymayı ardışık özetler boyunca
+  ölçün. Sıkıştırmanın aralığını ve boyutunu önbellek isabeti, bağlam sınırı
+  ve olgu kaybıyla birlikte seçin; seyrek ve büyük bir özet daha fazla olgu
+  kaybedebilir.
+:::
+
+### Somut olarak: kayan geçmiş penceresi (rolling history)
+
+Pratikte işleyen örüntü beş katmanlı bir penceredir:
+
+```text
+  [ sistem prompt'u + araçlar ]  sabit, her zaman mevcut
+  [ zorunlu kısıtlar, olgular ]  sabit blok; özetin dışında, kaynağıyla birlikte
+  [ sıkıştırılmış geçmiş      ]  son N adımdan eskisi, bir kez özetlenmiş
+  [ son N adım                ]  birebir, çünkü sonraki kararın asıl konusu
+                                 yakın zamandaki ayrıntıdır
+  [ yinelenen görev           ]  en sonda, böylece hiç ortada kalmaz
+```
+
+İlk iki katman çağrıdan çağrıya pek değişmediği için önbellekteki ön eke de
+uygundur. Olgu bloğuna yeni bir kayıt eklendiğinde ise o noktadan sonrası
+yeniden hesaplanır; bu bedel kabul edilebilir, çünkü olgular seyrek değişir.
+
+N'yi seçmek ampirik bir sorudur. N = 3, 5 ve 10'u aynı görevlerde
+karşılaştırın; kritik kısıtların korunma oranını, toplam puanı, token ve
+önbellek maliyetini belirsizlikleriyle birlikte raporlayın. Kabul edilebilir
+kayıp marjını önceden belirleyin ve o marjın içinde kalan en ucuz N'yi seçin.
+Küçük bir pilotta eşit skor, eşdeğerlik kanıtı sayılmaz.
 
 ## Uzun bağlam gerçekten bozuluyor mu? {#sec-baglam-muhendisligi-curume}
 
-Yukarıdaki bütçe argümanı parayla ilgili. İkinci ve daha gürültülü bir iddia var
-— uzun bağlamların *doğruluğu* bozduğu — ve birincisinden ayrı tutulmayı hak ediyor,
-çünkü ikisi farklı mühendisliğe götürüyor.
+Kısıtı sabitlediniz; artık her çağrıda pencerede. Model onu kullanacak mı? Bu
+soru bütçe sorusundan farklıdır. Bütçe yer ve parayla ilgiliydi; bu soru
+doğrulukla ilgili. Yaygın bir iddia, uzun bağlamların doğruluğu bozduğu
+yönünde. İki soruyu ayrı tutmak gerekir, çünkü farklı mühendisliğe götürürler.
 
-@sec-rag bunu kolay bir iğne testinde sınadı ve bozulma bulmadı: 640 sorgu, on altı koşul, 16.775
-token'a kadar, **her bağlam boyutunda ve her konumda %100**. Bu bölüm için daha
-zor bir yerel sürüm çalıştırdık — bulunup toplanacak bir değil iki uydurma rakam
-— ve eğri yine esasen düzdü:
+### İlk kontrol: girdi modele gerçekten ulaştı mı?
+
+Bir kısıt ya da olgu cevaba yansımadığında akla ilk gelen açıklama konumdur:
+bilgi uzun bağlamın ortasında kaldı, model onu gözden kaçırdı. Bu açıklamayı
+sınamadan önce daha sıradan bir olasılığı dışlayın: bilgi modele hiç ulaşmamış
+olabilir. Sessiz kesme, yanlış bir bağlam uzunluğu ayarı ya da kodunuzdaki bir
+kısaltma adımı, modelin hiç görmediği bir bilgiyi “kullanılmamış” gibi
+gösterir. Sırayla dört şeye bakın:
+
+1. **Sayılar tutuyor mu?** Sunucunun raporladığı girdi token sayısını kendi
+   sayımınızla karşılaştırın (`ollama`'da yanıttaki `prompt_eval_count`
+   alanı). Sunucunun saydığı belirgin biçimde azsa prompt kırpılmış olabilir.
+   Bazı sağlayıcılar önbellekten okunan ön eki ayrıca raporlar ya da bu
+   sayının dışında tutar; kullandığınız sayacın tanımını belgelerinden
+   doğrulayın.
+2. **Pencere ayarı en uzun koşulu taşıyor mu?** Bağlam uzunluğu ayarını
+   (`num_ctx` gibi) en uzun prompt ile yanıt payının toplamının üstünde açıkça
+   belirleyin; varsayılana güvenmeyin.
+3. **Bilgi giden metinde mi?** Modele gönderilen son metni kaydedin ve
+   aradığınız ifadenin (kısıtın, iğnenin) orada durduğunu kodla doğrulayın.
+4. **Ancak sonra konum.** Aynı bilgiyi aynı uzunluktaki bağlamın başına,
+   ortasına ve sonuna koyup sonucu karşılaştırın. Ayrıca bilgiyi soruyla aynı
+   sözcükleri paylaşmayacak biçimde yeniden yazın; birebir eşleşme konum
+   etkisini gizleyebilir.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Kısıt kayboldu: modele hiç ulaşmadı mı, ulaştı ama kullanılmadı mı?</div>
+<svg viewBox="0 0 760 284" style="max-width:760px" role="img" aria-label="İki panel ve aralarında bir ok. Soldaki panel: sığmadı, kısıt modele hiç ulaşmadı. Belirtisi modele giden metinde kısıtın olmaması; sunucunun saydığı token sayısının yerel sayımdan az çıkması, pencere ayarının en uzun prompt'tan küçük olması ve giden metinde aranınca kısıtın bulunmaması ile anlaşılır. Çaresi bütçeyi kalemlere bölmek, kısıtı sabitlemek, pencere ayarını açıkça yazmak ve kesmeyi kaydetmek. Sağdaki panel: sığdı ama kullanılmadı. Kısıt giden metinde var ama öneri yine MK-201. Aynı kısıtı başta, ortada ve sonda deneyerek, soruyu yeniden yazarak ve dikkat dağıtıcı sayısını değiştirerek anlaşılır. Çaresi kısıtı sona yakın yinelemek, kanıtı azaltmak ve kararı kodla denetlemek. Alttaki not: önce soldaki olasılığı dışlayın.">
+  <defs>
+    <marker id="ch25-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
+
+  <rect x="14" y="10" width="350" height="216" rx="9" class="box-rose"/>
+  <text x="30" y="32" class="t-sm t-b t-rose">1 · SIĞMADI: MODELE HİÇ ULAŞMADI</text>
+  <text x="30" y="56" class="t-sm t-b">Belirti</text>
+  <text x="30" y="72" class="t-sm t-muted">modele giden metinde kısıt yok</text>
+  <text x="30" y="96" class="t-sm t-b">Nasıl anlaşılır</text>
+  <text x="30" y="112" class="t-sm t-muted">sunucunun saydığı token, yerel sayımdan az</text>
+  <text x="30" y="128" class="t-sm t-muted">pencere ayarı en uzun prompt'tan küçük</text>
+  <text x="30" y="144" class="t-sm t-muted">giden metinde “tekerlekli” aranınca yok</text>
+  <text x="30" y="168" class="t-sm t-b">Çare</text>
+  <text x="30" y="184" class="t-sm t-muted">bütçeyi kalemlere böl, kısıtı sabitle,</text>
+  <text x="30" y="200" class="t-sm t-muted">pencere ayarını açıkça yaz, kesmeyi kaydet</text>
+
+  <line x1="366" y1="118" x2="392" y2="118" class="ln" marker-end="url(#ch25-ok-a)"/>
+
+  <rect x="396" y="10" width="350" height="216" rx="9" class="box-warm"/>
+  <text x="412" y="32" class="t-sm t-b t-warm">2 · SIĞDI AMA KULLANILMADI</text>
+  <text x="412" y="56" class="t-sm t-b">Belirti</text>
+  <text x="412" y="72" class="t-sm t-muted">kısıt giden metinde var, öneri yine MK-201</text>
+  <text x="412" y="96" class="t-sm t-b">Nasıl anlaşılır</text>
+  <text x="412" y="112" class="t-sm t-muted">aynı kısıtı başta, ortada ve sonda dene</text>
+  <text x="412" y="128" class="t-sm t-muted">soruyu ortak sözcük olmadan yeniden yaz</text>
+  <text x="412" y="144" class="t-sm t-muted">dikkat dağıtıcı belge sayısını değiştir</text>
+  <text x="412" y="168" class="t-sm t-b">Çare</text>
+  <text x="412" y="184" class="t-sm t-muted">kısıtı sona yakın yinele, kanıtı azalt,</text>
+  <text x="412" y="200" class="t-sm t-muted">kararı kodla denetle (erisilebilir = evet)</text>
+
+  <rect x="14" y="238" width="732" height="38" rx="4" class="chip"/>
+  <text x="380" y="261" class="t-sm t-b t-mid">Önce soldaki olasılığı dışlayın; konumu ancak girdi modele tam ulaştıysa yorumlayın.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim. İki panel aynı belirtiyi (yanlış oda önerisi) iki ayrı nedene
+bağlıyor. Soldaki neden bir mühendislik hatasıdır ve kayıtlara bakarak
+dışlanabilir; sağdaki neden modelin uzun bağlamı nasıl kullandığıyla ilgilidir
+ve ancak kontrollü bir deneyle ölçülebilir. Sıra önemlidir: soldaki dışlanmadan
+sağdaki hakkında konuşulan her sonuç, modele hiç ulaşmamış bir girdiyi
+yorumluyor olabilir.
+:::
+::::
+
+### Bu bölümün ölçümü
+
+@sec-rag bu soruyu kolay bir iğne testinde sınadı ve bozulma bulmadı: 640
+sorgu, on altı koşul, 16.775 token'a kadar, **her bağlam boyutunda ve her
+konumda %100**. Bu bölüm için daha zor bir yerel sürüm çalıştırıldı. Gerçek
+Türkçe haberlerin arasına iki uydurma rakam yerleştirildi ve modelin ikisini
+bulup toplaması istendi. Dikkat dağıtıcı haber sayısı 0'dan 60'a çıkarıldı:
 
 ```text
 qwen3.5:9b, 60 tasks, two invented figures to find and sum
@@ -176,29 +853,42 @@ qwen3.5:9b, 60 tasks, two invented figures to find and sum
               60     96.7%   [88.6,  99.1]          11,048
 ```
 
-Altmış dikkat dağıtıcılı koşul, on ikilikten *yüksek* puan aldı. Kısacası bu
-modelin 60 görevinde, 142–11.048 prompt token aralığında monoton bir düşüş
-gözlenmedi. Prompt'u ham girdi token'ında 78 kat uzatmak, bu örneklemin
-saptayabileceği bir fark yaratmadı.
+Bu tabloyu okurken yukarıdaki ilk kontrolü uygulayın. Sunucunun raporladığı
+token sayısı, `num_ctx` ve iğnelerin kesilmeden kaldığını gösteren kontrol
+yayımlanmadı; `prompt tokens` sütununun hangi sayaçla üretildiği de kayıtlı
+değil. Bu yüzden tablo koşullu okunmalı. **Prompt'un tamamı modele
+ulaştıysa**, bu modelin 60 görevinde 142–11.048 prompt token aralığında monoton
+bir düşüş gözlenmedi. Altmış dikkat dağıtıcılı koşul, on ikilikten *yüksek*
+puan aldı. Prompt'u ham girdi token'ında 78 kat uzatmak, bu örneklemin
+saptayabileceği bir fark yaratmadı. Ulaşmadıysa en uzun koşullar artık uzun
+bağlam koşulu değildir ve tablo uzunluğun etkisi hakkında bir şey söylemez.
+
+Yanlış cevapları da tek bir nedene bağlamayın. 4, 12, 28 ve 60 dikkat
+dağıtıcılı koşullardaki 4, 7, 7 ve 2 yanlış cevap; iğnenin konumundan gelebileceği gibi
+dikkat dağıtıcı içerikten, toplama adımından, cevabın ayrıştırılmasından ya da
+kesilmeden de gelebilir. Görev düzeyindeki kayıtlar ve iğnelerin konumu
+yayımlanmadığı için bu nedenler birbirinden ayrılamıyor.
 
 ::: {.callout-note collapse="true"}
-## İstatistik ayrıntısı: ortadaki çukur anlamlı mı?
+## İleri ayrıntı: ortadaki çukur anlamlı mı?
 
 Aralıklar büyük ölçüde örtüşüyor, ama örtüşen aralıklar bir test değildir; o
-yüzden gerçek bir test yapalım. En büyük fark, 0'a karşı 12 dikkat dağıtıcı
-(60/60'a karşı 53/60), aynı 60 görev üzerinde; dolayısıyla doğru araç
-eşleştirilmiş (paired) testtir: yedi uyuşmazlığın hepsi aynı yöne gidiyor ve
-kesin (exact) McNemar testi iki yönlü $p = 2 \times 2^{-7} = 0{,}0156$
-veriyor. (İki koşulu bağımsız örneklemler sayan Fisher'ın kesin testi 0,013
-veriyor — burada sonuç yakın, ama veriyi yanlış modelliyor.) Karşılaştırma
-ailesi, 0 dikkat dağıtıcılı koşulun diğer dört koşulla (4, 12, 28 ve 60)
-karşılaştırılmasıdır; aile başına α = 0,05 için Bonferroni eşiği 0,0125'tir.
-Fark iki testte de bu eşiği geçemiyor, o yüzden bunu bir sonuç diye öne
+yüzden gerçek bir test yapalım. En büyük fark 0'a karşı 12 dikkat dağıtıcıda
+(60/60'a karşı 53/60) ve aynı 60 görev üzerinde. Dolayısıyla doğru araç
+eşleştirilmiş (paired) testtir. Yedi uyuşmazlığın hepsi aynı yöne gidiyor ve
+kesin (exact) McNemar testi iki yönlü $p = 2 \times 2^{-7} = 0{,}0156$ veriyor.
+İki koşulu bağımsız örneklemler sayan Fisher'ın kesin testi 0,013 veriyor;
+burada sonuç yakın, ama veriyi yanlış modelliyor. Karşılaştırma ailesi, 0
+dikkat dağıtıcılı koşulun diğer dört koşulla (4, 12, 28 ve 60)
+karşılaştırılmasıdır. Aile başına α = 0,05 için Bonferroni eşiği 0,0125'tir.
+Fark iki testte de bu eşiği geçemiyor; o yüzden bunu bir sonuç diye öne
 sürmüyoruz. Bu, ortadaki düşüşün olmadığını ya da yalnızca gürültü olduğunu
 da kanıtlamaz; yalnızca bu örneklemin onu ayırt edemediğini söyler. Manşetin
 dayandığı karşılaştırma, yani 0'a karşı 60 dikkat dağıtıcı, p = 0,50 veriyor.
 Görev düzeyindeki eşleştirilmiş sonuçlar yayımlanmadı; buradaki p değerleri
 yukarıdaki sayımlardan ve metinde belirtilen uyuşmazlıklardan hesaplandı.
+Kesilme kontrolü olmadığı için bu testler de “prompt'un tamamı ulaştıysa”
+koşuluyla okunmalıdır.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -207,9 +897,9 @@ yukarıdaki sayımlardan ve metinde belirtilen uyuşmazlıklardan hesaplandı.
 - Altmış dikkat dağıtıcının on ikiden yüksek puan aldığı monoton olmayan biçim
   gürültüyle tutarlıdır, ama gürültü olduğunu kanıtlamaz; içeriğin ya da
   konumun gerçek bir etkisi de monoton olmak zorunda değildir.
-- 60 görevle bir farkı saptama gücü sınırlıdır ve "fark saptanmadı" eşdeğerlik
-  demek değildir; eşdeğerlik iddiası için önceden belirlenmiş bir kabul marjı
-  ve ona uygun bir test gerekir.
+- 60 görevle bir farkı saptama gücü sınırlıdır ve “fark saptanmadı”
+  eşdeğerlik demek değildir. Eşdeğerlik iddiası için önceden belirlenmiş bir
+  kabul marjı ve ona uygun bir test gerekir.
 - 12 ve 28 dikkat dağıtıcıdaki ortadaki çukur, 60 görevin her iki yönde ayırt
   edebileceği sınırın tam üstündedir.
 :::
@@ -218,33 +908,35 @@ yukarıdaki sayımlardan ve metinde belirtilen uyuşmazlıklardan hesaplandı.
 
 Bu daha gürültülü iddianın adı *bağlam çürümesidir* (context rot): her şey
 hâlâ pencereye sığsa bile, girdi büyüdükçe modelin doğruluğu azalır. Bağlam
-çürümesinin folklor olduğu sonucuna varmak rahat olurdu. Değil. Terimi
-yaygınlaştıran rapor olan @hong2025contextrot, 18 öncü modeli bilerek basit
-tutulmuş görevlerde, ilan edilen pencerelerin içinde kalan uzunluklarda koşturdu
-ve deneylerinin hepsinde girdi büyüdükçe performansın bozulduğunu buldu. Bu
-iki deneyin etkiyi neden göstermediğine dair iki olası açıklama var.
+çürümesinin folklor olduğu sonucuna varmak rahat olurdu ama yanlış olurdu.
+Terimi yaygınlaştıran rapor olan @hong2025contextrot, 18 öncü modeli bilerek
+basit tutulmuş görevlerde, ilan edilen pencerelerin içinde kalan uzunluklarda
+koşturdu ve deneylerinin hepsinde girdi büyüdükçe performansın bozulduğunu
+buldu. Bu kitaptaki iki deneyin etkiyi neden göstermediğine dair iki olası
+açıklama var.
 
 Önce basit olanı: yerel görev 11.048 token'a kadar çıktı. Bu, yayımlanmış
 benchmark'ların manşetteki düşüşleri raporladığı 32K'nın yaklaşık üçte biri.
-İkinci açıklama daha ilginç, çünkü kurum içi değerlendirmelerin çoğu o uzunluğa
-*ulaştığında bile* etkiyi aynı nedenle kaçırabilir.
+İkinci açıklama daha ilginç, çünkü kurum içi değerlendirmelerin çoğu o
+uzunluğa *ulaştığında bile* etkiyi aynı nedenle kaçırabilir.
 
-**İki test de birebir eşleşmeye izin verdi.** İkisi de
-*needle-in-a-haystack* (NIAH, samanlıkta iğne) testiydi: tek bir olgu — *iğne*
-— uzun bir dolgu metninin — *samanlığın* — içine saklanır ve modelden onu
-bulması istenir. Soru `ZRG-14` içeriyordu; iğne de. Attention, sorguda zaten
-bulunan nadir bir ifadeyi bulmakta son derece iyidir. @modarressi2025nolima
-tam da bu koltuk değneğini kaldırmak için kuruldu — iğneleri soruyla asgari
-sözcüksel örtüşme paylaşıyor, dolayısıyla model ilişkiyi eşleştiremiyor,
-çıkarsamak zorunda kalıyor — ve sonuç çarpıcı: **128K bağlam iddia eden 13
-modelin 11'i, 32K token'da kısa bağlamdaki kendi baseline'larının (taban
-puanlarının) yarısının altına düşüyor**. Yarının üstünde kalan iki
+**İki test de birebir eşleşmeye izin verdi.** İkisi de *needle-in-a-haystack*
+(NIAH, samanlıkta iğne) testiydi: tek bir olgu, yani *iğne*, uzun bir dolgu
+metninin, yani *samanlığın*, içine saklanır ve modelden onu bulması istenir.
+Soru `ZRG-14` içeriyordu; iğne de. Attention, sorguda zaten bulunan nadir bir
+ifadeyi bulmakta çok iyidir. @modarressi2025nolima tam da bu koltuk değneğini
+kaldırmak için kuruldu ([NoLiMa deposu](https://github.com/adobe-research/NoLiMa)).
+İğneler soruyla asgari sözcüksel örtüşme paylaşıyor; dolayısıyla model ilişkiyi
+eşleştiremiyor, çıkarsamak zorunda kalıyor. Sonuç çarpıcı: **128K bağlam iddia
+eden 13 modelin 11'i, 32K token'da kısa bağlamdaki kendi baseline'larının
+(taban puanlarının) yarısının altına düşüyor**. Yarının üstünde kalan iki
 istisnadan biri olan GPT-4o bile **%99,3'ten %69,7'ye** iniyor.
 
-@hsieh2024ruler aynı yere farklı bir yönden varıyor ve tuzağı açıkça
-belirtiyor: modeller sade needle-in-a-haystack'te neredeyse kusursuz puanlar
-gösterirken, testi aramanın ötesine — çok adımlı izlemeye ve toplulaştırmaya
-(aggregation) — genişleten benchmark'ta **neredeyse hepsinde bağlam uzadıkça
+@hsieh2024ruler aynı yere farklı bir yönden varıyor
+([RULER deposu](https://github.com/NVIDIA/RULER)) ve tuzağı açıkça belirtiyor.
+Modeller sade needle-in-a-haystack'te neredeyse kusursuz puanlar gösteriyor.
+Testi aramanın ötesine, yani çok adımlı izlemeye ve toplulaştırmaya
+(aggregation) genişleten benchmark'ta ise **neredeyse hepsinde bağlam uzadıkça
 büyük düşüşler ortaya çıkıyor**. 32K veya fazlasını iddia eden 17 model içinde
 yalnızca yarısı 32K'da, RULER'ın kendi tanımladığı eşiğe göre tatmin edici
 performansı koruyor.
@@ -262,7 +954,7 @@ yararlıdır:
 : Üç görev, aynı pencere hakkında üç farklı cevap {tbl-colwidths="[46,54]"}
 
 [Bir modelin ilan edilen bağlam uzunluğu bir kapasitedir, bir yetkinlik
-değil]{.hl} — modelin
+değil.]{.hl} Modelin
 [**etkin bağlam uzunluğu**](#gloss-effective-context-length){#term-effective-context-length .term-ref}
 ise belirli bir görev ve başarı eşiği için ölçülen ampirik bir niceliktir ve
 ilan edilen pencereden kısa olabilir.
@@ -274,52 +966,70 @@ sınanmış girdi; modelin kabul ettiği uzunluk değil. Görevle ve eşikle de�
 ilan edilen pencereden kısa olabilir. [↩](#term-effective-context-length){.term-back}
 :::
 
-**Bunun mekanik nedeni ne olabilir.** Genellikle iki mekanizma öne sürülür ve
-bunlar kanıtlanmış değil, akla yatkın açıklamalardır. Attention ağırlıkları bağlamdaki her anahtar üzerinde
-alınan bir softmax'tır; dolayısıyla her yeni anahtar, olasılık kütlesinin
-dağılabileceği bir yer daha demektir — *seyrelme*. Bunun bir özdeşlik değil
-bir eğilim olduğuna dikkat edin: payda büyürken skorlar sabit durmaz ve daha
-uzun bir bağlamda ilgili token'ı daha yüksek puanlamayı öğrenen bir model
-payını koruyabilir ya da artırabilir. Birebir bir metin eşleşmesi muhtemelen
-daha iyi dayanır, çünkü anlamsal bir çağrışımın ürettiği birkaç orta skora
-karşılık tek bir büyük skor üretir — ama büyük bir skor da seyrelir: hedef
-logiti $a$ ve $N$ eşit dikkat dağıtıcı logiti $b$ iken hedefin ağırlığı
-$e^{a}/(e^{a} + N e^{b})$'dir ve $a - b$ farkı sonlu olduğu sürece $N$
-büyüdükçe yine düşer. Ayrıca ilan edilen pencerelerin birçoğu yalnızca kısmen *eğitilmiş*
-pencerelerdir. 8K'da ön eğitilmiş bir model, genellikle RoPE konumları
-yeniden ölçeklenerek (Position Interpolation, YaRN — @sec-konum) ve uzun
-girdiler üzerinde görece kısa bir ek eğitimle 128K'ya uzatılır. Bu işe yarar,
-ama model uzun mesafelerin kısa mesafelere göre çok daha az örneğini
-görmüştür ve kalite mesafeyle düşme eğilimindedir. *Kapasite, yetkinlik değil*
-ifadesinin altında yatan olası mekanizma budur.
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: bunun mekanik nedeni ne olabilir?
+
+Genellikle iki mekanizma öne sürülür. İkisi de kanıtlanmış değil, akla yatkın
+açıklamalardır ve bu bölümde ölçülmedi.
+
+**Seyrelme.** Attention ağırlıkları bağlamdaki her anahtar üzerinden alınan
+bir softmax'tır. Her yeni anahtar, olasılık kütlesinin dağılabileceği bir yer
+daha demektir. Basit bir durumda hedef token'ın logiti $a$, $N$ dikkat
+dağıtıcı token'ın her birinin logiti $b$ olsun. Hedefin aldığı ağırlık şudur:
+
+$$
+w = \frac{e^{a}}{e^{a} + N e^{b}}
+$$
+
+Burada $a - b$ hedefin dikkat dağıtıcılara göre ne kadar öne çıktığını, $N$
+ise dikkat dağıtıcı sayısını gösterir. $a - b = 3$ iken $N = 10$ için
+$w \approx 0{,}67$, $N = 100$ için $w \approx 0{,}17$, $N = 1.000$ için
+$w \approx 0{,}02$ olur. $a - b$ farkı sabit kaldıkça $N$ büyüdükçe ağırlık
+düşer. Sınır durumu bunun bir özdeşlik değil bir eğilim olduğunu gösterir:
+model daha uzun bağlamda ilgili token'ı daha yüksek puanlamayı öğrenirse, yani
+$a - b$ farkı $\ln N$ ile birlikte büyürse, ağırlık sabit kalabilir (ör.
+$a - b = 3 + \ln(N/10)$ iken üç $N$ için de $w \approx 0{,}67$). Birebir bir
+metin eşleşmesi muhtemelen daha iyi dayanır, çünkü anlamsal bir çağrışımın
+ürettiği birkaç orta skora karşılık tek bir büyük skor üretir. Ama büyük bir
+skor da $a - b$ sonlu kaldıkça seyrelir.
+
+**Kısmen eğitilmiş pencereler.** İlan edilen pencerelerin birçoğu yalnızca
+kısmen *eğitilmiş* pencerelerdir. 8K'da ön eğitilmiş bir model genellikle
+RoPE konumları yeniden ölçeklenerek (Position Interpolation, YaRN;
+@sec-konum) ve uzun girdiler üzerinde görece kısa bir ek eğitimle 128K'ya
+uzatılır. Bu işe yarar, ama model uzun mesafelerin kısa mesafelere göre çok
+daha az örneğini görmüştür ve kalite mesafeyle düşme eğilimindedir. *Kapasite,
+yetkinlik değil* ifadesinin altında yatan olası mekanizma budur.
+:::
 
 Yayımlanmış bir sonuç ters yönü gösteriyor ve akılda tutmaya değer.
 @shi2023large, aritmetik problem metinlerine eklenen alakasız cümlelerin
-doğruluğu ciddi biçimde düşürdüğünü buldu — üstelik suçlanacak bir uzunluk
+doğruluğu ciddi biçimde düşürdüğünü buldu; üstelik suçlanacak bir uzunluk
 artışı olmadan. Bizim dikkat dağıtıcılarımızın etkisi bu örneklemde
-saptanamadı, onlarınki büyüktü — fark görevde. Dikkat dağıtıcılar iş
+saptanamadı, onlarınki büyüktü. Fark görevde olabilir. Dikkat dağıtıcılar iş
 birebir bir ifadeyi *bulmak* olduğunda ucuzdur, *akıl yürütmek* olduğunda
-pahalıdır; çünkü akıl yürütürken neyin ilgili olduğuna karar vermek gerekir,
-birebir eşleşmede gerekmez.
+pahalıdır. Akıl yürütürken neyin ilgili olduğuna karar vermek gerekir, birebir
+eşleşmede gerekmez. Oda vakasındaki erişim kısıtı ikinci türdendir: model
+“tekerlekli sandalye” ifadesini bulmakla kalmamalı, `erisilebilir` alanıyla
+ilişkilendirip bir seçeneği elemelidir.
 
-Sizi rahatlatacak olan yaygın test — needle-in-a-haystack — tasarımında
-yerleşik sözcüksel örtüşme yüzünden kolaylaşan bir testtir. Boşuna bir test
+Sizi rahatlatacak olan yaygın test, yani needle-in-a-haystack, tasarımındaki
+sözcüksel örtüşme yüzünden kolaylaşan bir testtir. Boşuna bir test de
 değildir: nadir bir anahtarın bağlamdan bulunabildiğini doğrular. Ama yalnız
 ondan genel bir uzun bağlam yeterliliği çıkarılamaz. Bu alt bölümden uygulamaya
 dönük tek bir şey alacaksanız bu olsun: **literal iğne testinin yanında, uzun
 bağlamı kendi görevinizde, soruları kendi sözcüklerinizle yeniden ifade ederek
 (paraphrase) ve birden çok olguyu birleştirmeyi gerektiren görevlerle de
-değerlendirin**.
+değerlendirin**. Her koşulda önce girdinin modele ulaştığını doğrulayın.
 
 ::: {.column-margin}
 Bu, @sec-rag'nin dersinin gerçek paraya mal olduğu bir yerde yeniden karşımıza
-çıkması: tavana yakın bir sonuç ölçtüğü yeteneği — burada literal anahtar
-bulmayı — doğrular, ama daha zor anlamsal erişim ve sentez görevlerini ayırt
-etmez; onlar için ayrı değerlendirme gerekir. Yerel deney küçük — tek bir 9B model,
-60 görev, 11 bin token'a kadar — ve yayımlanmış sonuçla *kolay durum hakkında*
-uyuşuyor; bu deneyin kanıtlayabileceği en fazla şey de budur. Zor durumun
-kanıtı yayımlanmış benchmark'lardır ve bunlar bu deneyin dizüstü bilgisayarda
-ulaşamadığı bir ölçekte çalıştırıldı.
+çıkması: tavanda bir sonuç ölçtüğü yeteneği (burada literal anahtar bulmayı)
+doğrular, ama daha zor anlamsal erişim ve sentez görevlerini ayırt etmez. Yerel
+deney küçük: tek bir 9B model, 60 görev, 11 bin token'a kadar. Yayımlanmış
+sonuçla *kolay durum hakkında* uyuşuyor ve kanıtlayabileceği en fazla şey de
+budur. Zor durumun kanıtı yayımlanmış benchmark'lardır ve onlar bu deneyin
+dizüstü bilgisayarda ulaşamadığı bir ölçekte çalıştırıldı.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -338,13 +1048,12 @@ ulaşamadığı bir ölçekte çalıştırıldı.
 :::
 
 :::: {.anlp-fig}
-
 ```{=html}
-<div class="fig-title">İki biçim: hangisini göreceğiniz göreve bağlı</div>
-<svg viewBox="0 0 764 314" style="max-width:744px" role="img" aria-label="Sol: bu bölümün sıfırdan altmış dikkat dağıtıcı belgeye kadar düz doğruluk eğrisi. Sağ: NoLiMa'nın en iyi modellerinden GPT-4o için yayımlanmış düşüşü; kısa bağlamda yüzde 99,3'ten 32K'da yüzde 69,7'ye.">
-  <line x1="382" y1="16" x2="382" y2="246" class="ln-thin"/>
+<div class="fig-title">Uzun bağlam bozuluyor mu? Cevap görevin türüne göre değişiyor</div>
+<svg viewBox="0 0 760 314" style="max-width:760px" role="img" aria-label="Sol panel, bu bölümün ölçümü: sıfırdan altmış dikkat dağıtıcı belgeye kadar doğruluk yüzde 100, 93,3, 88,3, 88,3 ve 96,7; monoton bir düşüş yok. Prompt'un tamamının modele ulaştığını gösteren kontrol yayımlanmadı. Sağ panel, NoLiMa'nın yayımlanmış sonucu: en iyi modellerden GPT-4o kısa bağlamda yüzde 99,3'ten 32K'da yüzde 69,7'ye iniyor. Panellerde görev de model de değişiyor; nedensel bir karşılaştırma değil.">
+  <line x1="382" y1="16" x2="382" y2="252" class="ln-thin"/>
 
-  <text x="26" y="28" class="t-xs t-b t-muted">BİREBİR EŞLEŞME — qwen3.5:9b, BU BÖLÜM</text>
+  <text x="26" y="28" class="t-xs t-b t-muted">BİREBİR EŞLEŞME · qwen3.5:9b · BU BÖLÜMÜN ÖLÇÜMÜ</text>
   <line x1="60" y1="70" x2="340" y2="70" class="ln-thin"/>
   <line x1="60" y1="120" x2="340" y2="120" class="ln-thin"/>
   <line x1="60" y1="170" x2="340" y2="170" class="ln-thin"/>
@@ -363,10 +1072,11 @@ ulaşamadığı bir ölçekte çalıştırıldı.
   <text x="270" y="188" class="t-xs t-muted t-mid">28</text>
   <text x="340" y="188" class="t-xs t-muted t-mid">60</text>
   <text x="200" y="204" class="t-xs t-muted t-mid">dikkat dağıtıcı belge (ölçekli değil)</text>
-  <text x="26" y="224" class="t-xs t-b t-accent">DÜZ: SIFIRDA %100,0, ALTMIŞTA %96,7</text>
-  <text x="26" y="239" class="t-xs t-muted">60 görev, 11.048 prompt token'ına kadar</text>
+  <text x="26" y="224" class="t-xs t-b t-accent">MONOTON DÜŞÜŞ YOK: 0'DA %100,0 · 60'TA %96,7</text>
+  <text x="26" y="238" class="t-xs t-muted">60 görev; 142–11.048 prompt token</text>
+  <text x="26" y="252" class="t-xs t-rose">kesilme kontrolü yayımlanmadı: koşullu okuyun</text>
 
-  <text x="392" y="28" class="t-xs t-b t-muted">ANLAM EŞLEŞMESİ — GPT-4o, NoLiMa</text>
+  <text x="392" y="28" class="t-xs t-b t-muted">ANLAM EŞLEŞMESİ · GPT-4o · NoLiMa</text>
   <line x1="440" y1="70" x2="680" y2="70" class="ln-thin"/>
   <line x1="440" y1="120" x2="680" y2="120" class="ln-thin"/>
   <line x1="440" y1="170" x2="680" y2="170" class="ln-thin"/>
@@ -382,127 +1092,94 @@ ulaşamadığı bir ölçekte çalıştırıldı.
   <text x="640" y="188" class="t-xs t-muted t-mid">32K</text>
   <text x="560" y="204" class="t-xs t-muted t-mid">bağlam uzunluğu</text>
   <text x="392" y="224" class="t-xs t-b t-rose">EN İYİLERDEN BİRİNDE BİLE: 32K'DA %99,3 → %69,7</text>
-  <text x="392" y="239" class="t-xs t-muted">13 modelin 11'i yarının altına düştü; GPT-4o düşmedi</text>
+  <text x="392" y="238" class="t-xs t-muted">13 modelden 11'i yarının altında; GPT-4o istisnalardan biri</text>
+  <text x="392" y="252" class="t-xs t-muted">yayımlanmış bulgu, bu kitapta ölçülmedi</text>
 
-  <rect x="26" y="262" width="712" height="44" rx="4" class="chip"/>
-  <text x="382" y="280" class="t-xs t-b t-mid">PANELLER ARASINDA GÖREV DE MODEL DE DEĞİŞİYOR — NEDENSEL KIYAS DEĞİL</text>
-  <text x="382" y="295" class="t-xs t-muted t-mid">ikisi de ilan edilen bağlamın rahatça içinde; yalnızca sağdaki çıkarsama gerektiriyor</text>
+  <rect x="26" y="264" width="708" height="42" rx="4" class="chip"/>
+  <text x="380" y="281" class="t-xs t-b t-mid">PANELLER ARASINDA GÖREV DE MODEL DE DEĞİŞİYOR: NEDENSEL BİR KIYAS DEĞİL</text>
+  <text x="380" y="296" class="t-xs t-muted t-mid">ikisi de ilan edilen bağlamın rahatça içinde; yalnızca sağdaki çıkarsama gerektiriyor</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-İki panel farklı modellerden ve farklı görevlerden geliyor (soldaki model çok
-daha küçük), dolayısıyla eğriler doğrudan karşılaştırılamaz. Aktarılmak
-istenen şey *biçimdir*: sorudaki nadir bir ifadeyi cevapla paylaşmak, yani
-literal örtüşme, bazı testleri kolaylaştırabilir. Kendi modelinizde ve
-görevinizde hangi eğrinin oluşacağını bu iki panelden çıkarmayın; ölçün.
+Sol panel bu kitabın ölçümü, sağ panel alıntılanan bir bulgudur
+[@modarressi2025nolima]. İki panel farklı modellerden ve farklı görevlerden
+geliyor (soldaki model çok daha küçük); eğriler doğrudan karşılaştırılamaz.
+Soldaki koşularda prompt'un tamamının modele ulaştığını gösteren kontrol
+yayımlanmadı. Aktarılmak istenen şey *biçimdir*: sorudaki nadir bir ifadeyi
+cevapla paylaşmak, yani literal örtüşme, bazı testleri kolaylaştırabilir.
+Kendi modelinizde ve görevinizde hangi eğrinin oluşacağını bu iki panelden
+çıkarmayın; ölçün.
 :::
-
 ::::
 
-## Sıkıştırma: neyi tutmak, neyi özetlemek, neyi düşürmek {#sec-baglam-muhendisligi-sikistirma}
+## Tam zamanında erişim mi, önceden yükleme mi? {#sec-baglam-muhendisligi-jit}
 
-@sec-ajan-anatomisi transkriptin yalnızca büyüdüğünü ortaya koydu.
-[**Sıkıştırma**](#gloss-compaction){#term-compaction .term-ref} bu konuda
-yaptığınız şeydir; özünde, alışılmadık bir özelliği olan bir kayıplı veri
-sıkıştırma (lossy compression) problemidir: **neyi kaybedeceğinizi siz
-seçersiniz ve bunu çoğu zaman neye ihtiyaç duyulacağını tam bilmeden önce
-seçersiniz.** Bu yüzden özetlenebilir geçmişi, birebir korunması gereken
-kaynaklardan, sayılardan, tarihlerden ve talimatlardan ayırın.
+Her çağrıda bağlamda kalacak bilgiyi seçtiniz. Geri kalan bilgi için iki yol
+var: önden yüklemek ya da ihtiyaç anında getirmek. Oda asistanını kurarken
+içgüdü, ihtiyaç duyabileceği her şeyi yüklemektir: dört odanın haftalık
+takvimi, kütüphane yönetmeliğinin tamamı, kullanıcının geçmiş rezervasyonları.
+Bu, bir hata kaynağını ortadan kaldırıyor gibi görünür ve hazırlıklı olmak
+gibi gelir.
 
-::: {#gloss-compaction .column-margin .term-gloss}
-**Sıkıştırma** (compaction) — bağlamın büyümesi dursun diye bir ajanın
-transkriptinin parçalarını özetlemek ya da düşürmek. Kayıplıdır ve kayıp çoğu
-zaman neye ihtiyaç duyulacağı tam bilinmeden seçilir. [↩](#term-compaction){.term-back}
-:::
+Bu yolun iki bedeli var. Birincisi token: her çağrıda her şeyin girdi token'ı
+gönderilir. @sec-rag'nin kolay iğne testinde bir belge yerine seksen belge
+göndermek, iki koşulda da %100 olan doğruluk için 148 kat girdi token'ı
+demekti. Önceden yükleme (eager loading), bu ödünleşimi (trade-off) her
+istekte farkına varmadan kabul etmektir. İkincisi tazelik: önden yüklenen
+takvim konuşma sürerken eskir. Ajan yirmi dakika önceki takvime bakıp
+“`MK-204` boş” diyebilir, oysa oda o arada ayrılmış olabilir. Güncel takvim,
+karar anında `oda_ara` çağrılarak alınmalıdır.
 
-İşe yarar hamle, transkripti tek bir şey olarak görmeyi bırakmaktır. Token
-başına değeri çok farklı olan parçaları vardır:
+Tam zamanında erişim (just-in-time retrieval), ajana getirme *yeteneği* verip
+ihtiyaç duyduğunu getirmesine izin verir. Onu işleten iki şey var ve ikisi de
+@sec-arac-tasarimi'ün konusu:
 
-| transkriptin parçası | nasıl tutulur | neden |
+- **Ajanın neyin mevcut olduğunu bilmesi gerekir.** Açıklaması ne zaman
+  kullanılacağını söyleyen bir `oda_ara` aracı, talep üzerine getirmeyi mümkün
+  kılan şeydir. İki bölümün art arda gelmesinin nedeni budur.
+- **Tanımlayıcılar payload'ları (iletilen verinin kendisini) yener.**
+  Rezervasyon kaydının tamamı yerine `RZ-1042` kimliğini dolaştırın; ayrıntı
+  gerektiğinde `rezervasyon_sorgula` ile getirin. Bir işaretçi on token
+  civarında, bir belge birkaç bin token olabilir ve birçok işaretçinin
+  gösterdiği içerik hiç getirilmeyebilir.
+
+Bedeli **gecikmedir**: veriye ihtiyaç duyan adımlarda, önceden yüklemede
+ödemeyeceğiniz ek bir gidiş dönüş. Bu gerçek bir ödünleşimdir ve bariz bir
+orta yolu vardır: neredeyse her istekte gereken bir iki şeyi önceden yükleyin,
+kalan her şeyi talep üzerine getirin. Oda asistanında bu, kısa olan ve hemen
+her rezervasyonda gereken “grup odası en fazla 3 saat ayrılabilir” kuralıdır.
+Yönetmeliğin geri kalanı talep üzerine gelir; kuralları erişimle bulup karar
+vermeyi @sec-ajan-rag ele alıyor. Bunu bir alışkanlık değil bir karar hâline
+getiren şey isabet oranını ölçmektir. İsteklerin %15'inde kullanılan bir şeyi
+önceden yüklüyorsanız, kalan %85'inde o içeriği gereksiz yere gönderiyor
+olabilirsiniz.
+
+Açılıştaki ayrım oda asistanında şöyle somutlaşıyor:
+
+| bilgi | nerede durur | neden |
 |:--|:--|:--|
-| **Görev** — kullanıcının gerçekte sorduğu | her zaman birebir; sona yakın bir yerde de yinelenerek | kısadır, optimize edilen hedefin ta kendisidir ve geçmiş baskın hâle geldiğinde kaybolan şey odur |
-| Ajanın verdiği **kararlar** ve gerekçeleri | özetlenerek | *neyin* kararlaştırıldığı gerekir; onu üreten müzakere genellikle gerekmez |
-| Hâlâ canlı olan **araç sonuçları** | cevap için gereken doğrulanmış olgular ve kaynak kimlikleri kayıpsız; uzun çıktılar bir kaynak işaretçisiyle (dosya yolu, kayıt kimliği) geri getirilebilir biçimde | bunlar cevabın bağlı olduğu olgulardır. Bir sayıyı özetlemek onu kaybetmenin yoludur |
-| Zaten aşılmış ya da tüketilmiş **araç sonuçları** | metni düşürün; neyin neden elendiğini tek satırla tutun | reddettiğiniz on arama sonucunun metni artık maliyettir, ama neden elendiklerini bilmek aynı aramanın tekrarını önler ve denetimi mümkün kılar |
-| Zaten atlatılmış **hatalar** | stack trace'i (yığın izini) düşürün, öğrettiği tek satırı tutun | @sec-ajan-anatomisi'ün vurguladığı nokta: eskimiş bir hata bağlamda durdukça modeli yol açtığı karışıklığa doğru çekmeye devam eder — ama "tarih alanı ISO-8601 istiyor", bunun tekrarını önleyen cümledir ve sekiz token eder |
+| görev ve zorunlu kısıtlar (erişim, kişi sayısı) | her çağrıda bağlamda, sabit blokta | kısadır; kaybı sessiz ve pahalıdır |
+| “grup odası en fazla 3 saat” kuralı | bağlamda, kuralların içinde | kısadır ve hemen her istekte gerekir |
+| odaların doluluğu | karar anında `oda_ara` ile | değişkendir; önden yüklenirse eskir |
+| rezervasyon kaydı | kimlik (`RZ-1042`) bağlamda; ayrıntı `rezervasyon_sorgula` ile | kimlik kısadır, kayıt uzundur ve değişebilir |
+| yönetmeliğin tamamı | talep üzerine, erişimle | uzundur ve isteklerin çoğunda gerekmez |
+| eski arama çıktıları | bağlamdan çıkar; gerekirse işaretçiyle geri gelir | tüketilmiştir; neden elendiği tek satırda kalır |
 
-: Her token aynı değerde değildir {tbl-colwidths="[26,18,56]"}
-
-Bunu kurmadan önce bilmeniz gereken üç kusur biçimi var.
-
-**Sayıları özetlemek.** Bir özetleyici, *bütçe 4.318 liradır*'ı memnuniyetle
-*bütçe konuşuldu*'ya çevirir. Nihai cevabın içermesi gereken her değer,
-sıkıştırmadan umutla değil kuralla muaf tutulmalıdır. Daha güvenli bir
-uygulama, kritik sayı, tarih ve kimlikleri kaynak araç çıktısından kodla
-çıkarıp doğrular ve düzyazının yanında tipli bir `facts` kaydında tutar; her
-kayda kaynak kimliğini ve sürümünü ekler. Özetleyici bu kayıtları üretmez ya da
-değiştirmez — bir özetleyici de yanlış sayı yazabilir ya da sayıyı yanlış
-kaynağa bağlayabilir — yalnızca kararların düzyazı özetini yazar. Biçim ve
-özetleyiciye verilecek talimat şöyle basit olabilir:
-
-```text
-facts (araç çıktısından kodla çıkarılıp doğrulanır; özetleyici
-       bu listeyi üretmez ve değiştirmez, olduğu gibi kopyalanır):
-  [{"key": "butce", "value": "4.318 TL", "type": "para",
-    "source": "adım 7", "source_version": "kayıt v3"},
-   {"key": "teslim_tarihi", "value": "2026-03-14", "type": "tarih",
-    "source": "adım 12", "source_version": "kayıt v3"}]
-
-özetleyici talimatı:
-  Aşağıdaki geçmişi en fazla 150 token'la özetle.
-  Verilen kararları ve gerekçelerini tek cümleyle koru.
-  Reddedilen arama sonuçlarını ve çözülmüş hataları at;
-  bir hatadan çıkan dersi tek satırla bırak.
-  Sayı, tarih ve kimlik yazma: onlar facts listesinde.
-```
-
-**Görevi sıkıştırıp yok etmek.** Geçmiş büyüdükçe özgün istek uzun bir bağlamın
-ortasına doğru kayar. @liu2024lost bunun neye mal olduğunu ölçtü: bir erişim
-görevinde doğruluk, ilgili malzeme girdinin başında ya da sonunda olduğunda en
-yüksek ve ortada belirgin biçimde bozuluyor. @sec-rag'deki iğne testi bunu
-yeniden üretmedi — her konumda %100 — ve olası nedeni, başka bir şey de
-bulamamasınınkiyle aynı: birebir bir metin eşleşmesi muhtemelen nerede
-durduğundan daha az etkilenir. Hedefi bağlamın sonunda yinelemek ucuzdur —
-görev kısadır ve sona eklendiği için önbellekteki ön eki bozmaz — ve görevin
-ortada kaybolmasına karşı yararlı olabilir. Ortada kalan *kanıt* sorununu ise
-tek başına çözmez; onun çaresi, bu bölümün geri kalanının konusu olan seçmek ve
-azaltmaktır.
-
-**Tekrarlandıkça ek bilgi kaybettiren (non-idempotent) sıkıştırma.** Bir özetin
-özetini almak genellikle her turda biraz daha bilgi kaybettirir ve uzun süren
-ajanlar bunu tekrar tekrar yapar. Gerekirse yeni özeti *özgün kayıttan* üretin;
-ama bu, ham geçmişi saklamak demektir: ona erişimi yetkili ve süreli tutun,
-sınırsız saklamayın.
+: Oda asistanında bağlamda tutulacak ve ihtiyaç olunca alınacak bilgi (temsilî) {tbl-colwidths="[30,36,34]"}
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Görevi bağlamın sonunda yinelemenin doğruluğu artırıp artırmadığı bu
-  bölümde ölçülmedi; bunu ek token bedeliyle birlikte kendi görevlerinizde
-  sınayın.
-- Tekrarlanan sıkıştırmada olgu kaybını ve kaymayı ardışık özetler boyunca
-  ölçün.
+- 148 kat oranı erişim kaçırmasını, ek model ve araç çağrılarını, gecikmeyi ve
+  önbelleği içermez; bunlar hesaba katılmadan tam zamanında erişimin genel bir
+  üstünlüğü ileri sürülemez. Gerçek bedeli önbellek, ek getirme çağrısı ve
+  gecikmeyle birlikte ölçün.
+- İşaretçi için on, belge için birkaç bin token yalnızca bir örnektir; ikisini
+  de kendi tokenizer'ınızla sayın.
+- Tablodaki yerleşim bir başlangıç önerisidir. Hangi bilginin önden
+  yükleneceğini kendi isteklerinizdeki kullanım oranı belirler.
 :::
-
-### Somut olarak: kayan geçmiş penceresi (rolling history)
-
-Pratikte işleyen örüntü dört katmanlı bir penceredir:
-
-```text
-  [ sistem prompt'u + araçlar ]  sabit, her zaman mevcut
-  [ sıkıştırılmış geçmiş      ]  son N adımdan eskisi, bir kez özetlenmiş,
-                                 olgu listesi birebir tutularak
-  [ son N adım                ]  birebir, çünkü sonraki kararın asıl konusu
-                                 yakın zamandaki ayrıntıdır
-  [ yinelenen görev           ]  en sonda, böylece hiç ortada kalmaz
-```
-
-N'yi seçmek ampirik bir sorudur: N = 3, 5 ve 10'u aynı görevlerde
-karşılaştırın; kritik alan doğruluğunu, toplam puanı, token ve önbellek
-maliyetini belirsizlikleriyle birlikte raporlayın. Kabul edilebilir kayıp
-marjını önceden belirleyin ve o marjın içinde kalan en ucuz N'yi seçin —
-küçük bir pilotta eşit skor, eşdeğerlik kanıtı değildir.
 
 ## Yalıtım: uzmana temiz bir pencere verin {#sec-baglam-muhendisligi-yalitim}
 
@@ -517,57 +1194,64 @@ ebeveynin bağlamına girmez. Okumanın bedeli yine ödenir, ama alt ajanın
 penceresinde; alt ajan birkaç tur atıyorsa bedel de o turlarda tekrarlanır. [↩](#term-context-isolation){.term-back}
 :::
 
-Fikir basittir ve bu bölümdeki en güçlü araçlardan biri olabilir: çok şey
-okuması gereken bir alt görev — elli belge ara, bir log dosyasını tara, altı
-sorgu dene — **kendi bağlamında** çalışır ve yalnızca sonucunu döndürür.
-Ebeveyn elli belgeyi görmez (kendisi daha önce okumadıysa); kısa bir sonuç ve
-kaynak işaretçileri görür.
+Fikir basittir ve bu bölümdeki en güçlü araçlardan biri olabilir. Çok şey
+okuması gereken bir alt görev **kendi bağlamında** çalışır ve yalnızca
+sonucunu döndürür. Oda asistanında böyle bir iş, kütüphanenin bir dönemlik
+rezervasyon kayıtlarını tarayıp hangi saatlerin en sık boş kaldığını bulmak
+olabilir. Ebeveyn bu kayıtları görmez (kendisi daha önce okumadıysa); kısa bir
+sonuç ve kaynak işaretçileri görür.
 
 ```text
-  yalıtımsız                    yalıtımlı
-  ──────────                    ─────────
-  ebeveyn 50 belge okur         alt ajan 50 belgeyi taze bir pencerede okur
-  ebeveyn bağlamı: 40 bin       alt ajan 200 token döndürür
-  sonraki çağrılarda da 40 bin  ebeveyn bağlamı: +200
+  yalıtımsız                       yalıtımlı
+  ──────────                       ─────────
+  ebeveyn kayıtları okur           alt ajan kayıtları taze bir pencerede okur
+  ebeveyn bağlamı: 40 bin          alt ajan 200 token döndürür
+  sonraki çağrılarda da 40 bin     ebeveyn bağlamı: +200
 ```
 
 Kazanç 40 bin token değildir. Ebeveyn tarafında kabaca
 $(40{.}000 - 200) \times M$'dir; burada $M$, **ebeveynin döngüsünde kalan
 model çağrısı sayısıdır** (brüt bir rakam). Örneğin ebeveynin döngüsünde
-okumadan *sonra* 10 çağrı kaldıysa ve 40.000 token'lık belgeler bu çağrıların
+okumadan *sonra* 10 çağrı kaldıysa ve 40.000 token'lık kayıtlar bu çağrıların
 her birinde bağlamda kalacaksa, 200 token'lık bir özetle brüt gönderim farkı
-$(40{.}000 - 200) \times 10 = 398{.}000$ token olur. $M$'nin
-ne kadar büyük olduğu, @sec-ajan-anatomisi'ün varsaymak yerine ölçtüğü bir
-şeye bağlı. Adımlar bağımsız olduğunda model araç çağrılarını batch (toplu)
-hâlinde gönderiyor: o bölümün deneyinde beş arama 2,0 model çağrısına indi ve büyüme karesel
-olmaya yaklaşmadı bile. Adımlar gerçekten sıralı olduğunda — *n*. adım
-*n*−1'in sonucuna ihtiyaç duyduğunda — çarpan adım sayısıdır ve yalıtım
-kazancı en büyük değerine ulaşır. Yalıtım en çok, tam da batchlemenin yardım
+$(40{.}000 - 200) \times 10 = 398{.}000$ token olur. $M$'nin ne kadar büyük
+olduğu, @sec-ajan-anatomisi'ün varsaymak yerine ölçtüğü bir şeye bağlı.
+Adımlar bağımsız olduğunda model araç çağrılarını batch (toplu) hâlinde
+gönderiyor: o bölümün deneyinde beş arama 2,0 model çağrısına indi ve büyüme
+karesel olmaya yaklaşmadı bile. Adımlar gerçekten sıralı olduğunda, yani
+*n*. adım *n*−1'in sonucuna ihtiyaç duyduğunda, çarpan adım sayısıdır ve
+yalıtım kazancı en büyük değerine ulaşır. Yalıtım en çok, batch'lemenin yardım
 edemediği yerde kazandırır.
 
 Bedeli de aynı ölçüde gerçektir ve genellikle küçümsenir:
 
+- **Alt ajan ebeveynin sabitlediği kısıtları görmez.** Temiz pencere, temiz
+  demektir. Ebeveyn “uygun odaları bul” görevini devrederken erişim kısıtını
+  görev tanımına koymazsa alt ajan `MK-201`'i de döndürür. Zorunlu kısıtları
+  devredilen her görevin açık bir parçası yapın ve dönen sonucu ebeveynde
+  kısıta karşı yeniden denetleyin.
 - **Ebeveyn, alt ajanın gördüğünü göremez.** Döndürülen paragraf yanlış ya da
-  eksikse ebeveynin bunu fark etmesinin yolu yoktur — kanıtı kaybetmiştir. Kısa
-  bir sonuç *ve* tam malzemenin nerede olduğunu gösteren bir işaretçi (pointer;
-  içeriğin kendisi yerine onu bulmayı sağlayan yol ya da kimlik) döndürün:
-  kaynağın kimliği, sürümü ve ebeveynin yetkili biçimde yeniden okuyabileceği
-  yol. Ebeveyn kaynağa erişemiyorsa işaretçi işe yaramaz.
+  eksikse ebeveynin bunu fark etmesinin yolu yoktur, çünkü kanıtı
+  kaybetmiştir. Kısa bir sonuçla birlikte tam malzemenin nerede olduğunu
+  gösteren bir işaretçi (pointer; içeriğin kendisi yerine onu bulmayı sağlayan
+  yol ya da kimlik) döndürün: kaynağın kimliği, sürümü ve ebeveynin yetkili
+  biçimde yeniden okuyabileceği yol. Ebeveyn kaynağa erişemiyorsa işaretçi işe
+  yaramaz.
 - **Eşgüdüm bedava değildir.** Her yalıtılmış çağrı en az bir ek gidiş dönüş
-  demektir ve uzmana işini yapacak kadar bağlam verilmesi gerekir; bu da artık
+  demektir ve uzmana işini yapacak kadar bağlam verilmesi gerekir. Bu da artık
   bakımını yapmanız gereken ayrı bir prompt demektir.
-- **Hatalar sessizce birikir.** %90'ı doğru olan bir özeti ebeveyn olgu
-  olarak kullanırsa, ortaya hata mesajı üretmeyen bir kusur biçimi çıkar. Bu
-  konuya ayrılmış bölüm @sec-cok-ajanli.
+- **Hatalar sessizce birikir.** %90'ı doğru olan bir özeti ebeveyn olgu olarak
+  kullanırsa, ortaya hata mesajı üretmeyen bir kusur biçimi çıkar.
 
-Uygulanacak sezgisel kural: **alt görevin girdileri büyük ve çıktısı
-küçükse yalıtın.** Arama, tarama, süzme, doğrulama. Ebeveynin ayrıntıya ihtiyacı
-olacaksa yalıtmayın — gidiş dönüşün bedelini ödersiniz, sonra ayrıntıyı yine
-istersiniz. Kuralın nerede tersine dönebileceğini @sec-cok-ajanli bir maliyet
-modeliyle gösteriyor: 200 token'lık sonuçlar üreten altı adım, üç uzman ve bir
-koordinatörle ham prompt token'ında **1,20 kat** pahalıya geliyor, çünkü ajan başına sabit maliyet fazladan
-ödeniyor; 3.000 token'lık sonuçlar üreten yirmi dört adım ise üçte iki
-tasarruf sağlıyor.
+Uygulanacak sezgisel kural: **alt görevin girdileri büyük ve çıktısı küçükse
+yalıtın.** Arama, tarama, süzme, doğrulama. Ebeveynin ayrıntıya ihtiyacı
+olacaksa yalıtmayın; gidiş dönüşün bedelini ödersiniz, sonra ayrıntıyı yine
+istersiniz. Uzmanlar arasındaki iş bölümünü, devir notunun neyi taşıması
+gerektiğini ve kuralın nerede tersine dönebileceğini @sec-cok-ajanli ele
+alıyor. O bölümün maliyet modelinde, 200 token'lık sonuçlar üreten altı adım
+üç uzman ve bir koordinatörle ham prompt token'ında **1,20 kat** pahalıya
+geliyor, çünkü ajan başına sabit maliyet fazladan ödeniyor. 3.000 token'lık
+sonuçlar üreten yirmi dört adım ise üçte iki tasarruf sağlıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -582,135 +1266,117 @@ tasarruf sağlıyor.
   tur sayısını, token'ını ve cevabının kanıtla uyumunu da ayrıca ölçün.
 :::
 
-## Tam zamanında erişim mi, önceden yükleme mi? {#sec-baglam-muhendisligi-jit}
-
-Bir ajan kurarken içgüdü, ihtiyaç duyabileceğini yüklemektir: şema, belgeler,
-son destek talepleri (ticket), kullanıcının geçmişi. Bu, bir hata kaynağını ortadan kaldırıyor
-gibi görünür ve hazırlıklı olmak gibi gelir.
-
-Ama bu, her çağrıda her şeyin girdi token'larını göndermek demektir. Alternatif
-— ajana getirme *yeteneği* verip ihtiyaç duyduğunu getirmesine izin vermek —
-bilgi isteklerin yalnızca bir kısmında gerekiyorsa girdi token'ını azaltabilir.
-@sec-rag'nin kolay iğne testi bunun boyutunu gösteriyor: orada bir belge yerine
-seksen belge, iki koşulda da %100 olan doğruluk için 148 kat girdi token'ı
-demekti. Önceden yükleme (eager loading), bu ödünleşimi (trade-off) her
-istekte farkına varmadan kabul etmektir.
-
-Tam zamanında erişimi işleten iki şey var ve ikisi de @sec-arac-tasarimi'ün
-konusu:
-
-- **Ajanın neyin mevcut olduğunu bilmesi gerekir.** Açıklaması ne zaman
-  kullanılacağını söyleyen `find_orders` adlı bir araç, talep üzerine getirmeyi
-  mümkün kılan şeydir. İki bölümün art arda gelmesinin nedeni budur.
-- **Tanımlayıcılar payload'ları (iletilen verinin kendisini) yener.** Sipariş
-  kimliklerini (ID), dosya yollarını ve URL'leri dolaştırın; içerikleri
-  gerektiğinde getirin. Örneğin bir işaretçi on token civarında, bir belge
-  birkaç bin token olabilir ve birçok işaretçinin gösterdiği içerik hiç
-  getirilmeyebilir.
-
-Bedeli **gecikmedir**: veriye ihtiyaç duyan adımlarda, önceden yüklemede
-ödemeyeceğiniz ek bir gidiş dönüş. Bu gerçek bir ödünleşimdir ve bariz bir orta
-yolu vardır — neredeyse her istekte gereken bir iki şeyi önceden yükleyin,
-kalan her şeyi talep üzerine getirin. Bunu bir alışkanlık değil bir karar hâline
-getiren şey, isabet oranını ölçmektir: isteklerin %15'inde kullanılan bir şeyi
-önceden yüklüyorsanız, kalan %85'inde o içeriği gereksiz yere gönderiyor
-olabilirsiniz.
-
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
-
-- 148 kat oranı erişim kaçırmasını, ek model ve araç çağrılarını, gecikmeyi ve
-  önbelleği içermez; bunlar hesaba katılmadan tam zamanında erişimin genel bir
-  üstünlüğü ileri sürülemez. Gerçek bedeli önbellek, ek getirme çağrısı ve
-  gecikmeyle birlikte ölçün.
-- İşaretçi için on, belge için birkaç bin token yalnızca bir örnektir; ikisini
-  de kendi tokenizer'ınızla sayın.
-:::
-
 ## Dış bellek olarak dosya sistemi {#sec-baglam-muhendisligi-dosya}
 
 Geçici çözüm gibi görünen ama doğru mimariye daha yakın olan bir hamle var:
 **ajanın bir şeyler yazmasına ve geri okumasına izin verin.**
 
-Bir karalama dosyası, bir notlar dizini, şimdiye kadarki bulguları tutan
-yapılandırılmış bir JSON dosyası. Bağlam yalnızca bir *referans* tutar — `findings.md`, 340
-satır — ve ajan ihtiyaç duyduğunda ihtiyaç duyduğu kısmı okur.
+Bir karalama dosyası, bir notlar dizini ya da şimdiye kadarki bulguları tutan
+yapılandırılmış bir JSON dosyası. Bağlam yalnızca bir *referans* tutar
+(`oturum/notlar.json`, 40 satır) ve ajan ihtiyaç duyduğunda ihtiyaç duyduğu
+kısmı okur. Bu düzenin bir izin sınırı olmalı. Oda asistanı yalnız kendi oturum
+dizinine yazıp okuyabilir; kullanıcının başka dosyalarına ve sistemin geri
+kalanına erişemez. Dosyanın yapısı da sabittir:
+
+```text
+oturum/notlar.json   (yalnız bu oturumun dizini; okuma ve yazma izni)
+  {"kisitlar":  [{"metin": "tekerlekli sandalye erişimi gerekli", "kaynak": "mesaj 1"}],
+   "adaylar":   [{"oda": "MK-204", "kaynak": "oda_ara, adım 4"}],
+   "elenenler": [{"oda": "MK-201", "neden": "erisilebilir = hayır"}],
+   "saklama":   "oturum kapanınca silinir"}
+```
 
 Bunun daha uzun bir pencereye göre, kapasiteyle hiç ilgisi olmayan
 avantajları var:
 
 - **Sıkıştırmadan sağ çıkar.** Bir dosyaya yazılan her şey, transkript
-  özetlendikten sonra hâlâ oradadır; bu da onu tam da sıkıştırmanın yok
-  ettiği olguların doğal evi yapar.
-- **Adreslenebilirdir.** Ajan her şeyi yeniden okumak yerine bir bölümü yeniden
-  okuyabilir; doğrusal bir transkript bunu sunamaz.
+  özetlendikten sonra hâlâ oradadır. Bu da onu sıkıştırmanın yok ettiği
+  olguların doğal evi yapar.
+- **Adreslenebilirdir.** Ajan her şeyi yeniden okumak yerine tek bir alanı
+  (`kisitlar`) yeniden okuyabilir; doğrusal bir transkript bunu sunamaz.
 - **Siz de inceleyebilirsiniz.** Bir dosya, hata ayıklarken incelenebilecek
   kalıcı bir kayıttır; bir transkript ise bir samanlıktır. Uzun bir çalıştırma
   ters gittiğinde nedenini genellikle notlar dosyasında bulursunuz.
-- **Çalıştırma bittikten sonra da kalabilir** — ortamın ömrüne bağlı olarak. Bu bölüm burada sözü @sec-bellek'ya
-  bırakıyor; orada konu, bir çalıştırmanın *içinde* değil çalıştırmalar
-  *arasında* neyin kalması gerektiği.
+- **Çalıştırma bittikten sonra da kalabilir**, ortamın ömrüne bağlı olarak.
+  Bu bölüm sözü burada @sec-bellek'ya bırakıyor; orada konu, bir çalıştırmanın
+  *içinde* değil çalıştırmalar *arasında* neyin kalması gerektiği.
 
-İşlemesini sağlayan disiplin: **yapılandırılmış yazın, seçerek okuyun.** Serbest
-düzyazıya dönüşen bir notlar dosyası, aynı sorunu taşıyan ikinci bir
+İşlemesini sağlayan disiplin: **yapılandırılmış yazın, seçerek okuyun.**
+Serbest düzyazıya dönüşen bir notlar dosyası, aynı sorunu taşıyan ikinci bir
 transkripttir. Dosyayı başlıklara bölün ya da JSON olarak tutun; böylece
 sonraki bir adım dosyanın tamamını değil, tek bir alanı okuyabilsin.
 
-Dosya kendiliğinden güvenilir bir bellek de değildir: yanlış bir not, sonraki
+Dosya kendiliğinden güvenilir bir bellek de değildir. Yanlış bir not sonraki
 adımlarda yeni hataların kaynağı olur; aynı dosyaya eşzamanlı yazan iki adım
-birbirinin kaydını ezebilir. Dosyayı dış çalışma alanı olarak kullanırken yazma
-yetkisini, sürümü, her kaydın kaynak bağlantısını ve saklama süresini
-tanımlayın; kritik olguları dosyaya yazıldıktan sonra kaynağına karşı
-doğrulayın.
+birbirinin kaydını ezebilir. Dosyayı dış çalışma alanı olarak kullanırken
+yazma yetkisini, sürümü, her kaydın kaynak bağlantısını ve saklama süresini
+tanımlayın. Kritik olguları dosyaya yazıldıktan sonra kaynağına karşı
+doğrulayın. Erişim ihtiyacı gibi bir bilgi kişisel ve hassas olabilir. Onu
+oturumun ötesinde saklamak kullanıcının rızasını, sürelerini ve silme hakkını
+gündeme getirir; bu da @sec-bellek'nın konusudur.
 
 ## Metin erişimi yetmediğinde {#sec-baglam-muhendisligi-yapi}
 
 Yukarıdakilerin hepsine bir çekince ekleyelim, çünkü iyi kurulmuş bir bağlam
 hattı bile burada başarısız olur.
 
-@sec-rag'nin makinesi — parçala, embedding'e çevir, eriş — bilginin *yerel
+@sec-rag'nin makinesi (parçala, embedding'e çevir, eriş), bilginin *yerel
 anlamı olan metin* olduğunu varsayar: kendi başına, belgedeki anlamıyla kabaca
-aynı şeyi ifade eden bir pasaj. Üç yaygın durum bu varsayımı çiğner ve
+aynı şeyi ifade eden bir pasaj. Oda vakasından bir karşı örnek bu varsayımın
+nerede çöktüğünü gösterir. “Cuma 14.00'te boş, erişilebilir, en az iki kişilik
+oda hangisi?” sorusu bir arama değil, bir süzme işlemidir: kapasite en az 2,
+`erisilebilir` evet ve takvimde o saat boş. Oda açıklamalarını embedding'e
+(yoğun vektör temsiline) çevirip benzerlik aramak, “iki kişilik, sessiz,
+pencere kenarı” diye tanımlanmış `MK-201`'i en üste getirebilir. Benzerlik
+yüksektir ama oda koşulu karşılamaz. Yapısal bir sorgu bu hatayı yapamaz,
+çünkü koşulu bir filtre olarak uygular.
+
+Bu karşı örnek üç yaygın durumun ilkidir. Üçü de metin varsayımını çiğner ve
 parçalama ayarlarıyla oynamak onları tek başına çözmez:
 
-- **Tablolar ve şemalar.** Bir satır, sütun başlıkları olmadan anlamsızdır; bir
-  sütun adı da tablonun amacı bilinmeden anlamsızdır. @sec-rag parçalamanın
-  yapıya ne yaptığını ölçtü. Seçenekler: satır–sütun bağını koruyan yapısal
-  parçalama (başlığı her satırla birlikte tutmak), her satırı kendi kendine
-  yeten bir cümleye dönüştürmek ya da hiç erişim yapmayıp ajanın tabloyu
-  sorgulamasına izin vermek; hangisinin işe yaradığını görev üzerinde sınayın.
-- **Kod.** Bir işlevin anlamı çağıranlarına, tiplerine ve modülün geleneklerine
-  bağlıdır — hepsi deponun başka yerlerinde yaşar. Bazı sorularda işlev gövdesi
-  asıl kanıttır, ama çoğu zaman tek başına yetmez; soruya göre gövdeyi,
-  tipleri ve çağıranları birlikte getirin.
-- **İlişkisel olan her şey.** *Mart olayından sonra hangi müşteriler ayrıldı?*
-  sorusu bir arama değil, bir join (tablo birleştirme) işlemidir. Satırları
+- **Tablolar ve şemalar.** Bir satır, sütun başlıkları olmadan anlamsızdır;
+  bir sütun adı da tablonun amacı bilinmeden anlamsızdır. @sec-rag
+  parçalamanın yapıya ne yaptığını ölçtü. Seçenekler: satır ile sütun
+  arasındaki bağı koruyan yapısal parçalama (başlığı her satırla birlikte
+  tutmak), her satırı kendi kendine yeten bir cümleye dönüştürmek ya da hiç
+  erişim yapmayıp ajanın tabloyu sorgulamasına izin vermek. Hangisinin işe
+  yaradığını görev üzerinde sınayın.
+- **Kod.** Bir işlevin anlamı çağıranlarına, tiplerine ve modülün
+  geleneklerine bağlıdır; bunların hepsi deponun başka yerlerindedir. Bazı
+  sorularda işlev gövdesi asıl kanıttır, ama çoğu zaman tek başına yetmez;
+  soruya göre gövdeyi, tipleri ve çağıranları birlikte getirin.
+- **İlişkisel olan her şey.** *Geçen dönem rezervasyon yapıp gelmeyen
+  öğrenciler hangileri?* sorusu bir arama değil, rezervasyon ve giriş
+  kayıtları arasında bir join (tablo birleştirme) işlemidir. Satırları
   embedding'e çevirip doğru olanların erişileceğini ummak, bir sorgunun
   vereceğinden genellikle daha kötü bir cevabı almanın pahalı yoludur.
 
-Kural: **verinin yapısı olduğunda ajana yapıyı sorgulamanın bir yolunu verin.**
-Yukarıdaki sorgu biçimleri için — toplamalar, join'ler, bu işlevin çağıranlarını
-izlemek — gerçek bir şema üzerinde bir sorgu aracı, satırları embedding'e
-çevirmekten genellikle iyidir. Ama bu araç modelin yazdığı serbest SQL'i
-doğrudan veritabanına gönderen bir `run_sql` olmamalı: o, yetkisiz veri
-erişimine ve ağır sorgulara kapı açar (@sec-ajan-guvenligi bu riskin
-konusudur). Salt okunur, kullanıcının yetkisiyle sınırlı, parametreli bir
-sorgu arayüzü sunun; satır ve süre sınırı koyun. Kod tabanında da sözcüksel
-arama (`grep` ve `read` araç çifti) ile yapılandırılmış sembol ve çağrı grafiği
-erişimini görev üzerinde karşılaştırın. Bu, o sorgu biçimleri hakkında bir
-iddia; genel bir sıralama değil: *yeniden
-denemeleri nerede ele alıyoruz?* gibi bir sorunun grep ile aranacak birebir
-bir ifadesi yoktur ve embedding tabanlı aramanın iyi olduğu şey tam da budur.
-Gerçek sistemlerin çoğu ikisine de ihtiyaç duyar. Bu bir bağlam mühendisliği
-kararıdır, çünkü hangi bilginin bağlam penceresine gireceğini belirler; sizin
-verinizde çalışan bir ajanla yalnızca demoda çalışan bir ajan arasındaki fark
-da genellikle budur.
+Kural: **verinin yapısı olduğunda ajana yapıyı sorgulamanın bir yolunu
+verin.** Süzme, toplama, join ve bir işlevin çağıranlarını izlemek gibi sorgu
+biçimleri için gerçek bir şema üzerinde bir sorgu aracı, satırları embedding'e
+çevirmekten genellikle iyidir. `oda_ara` tam olarak böyle bir araçtır. Ama bu
+araç modelin yazdığı serbest SQL'i doğrudan veritabanına gönderen bir
+`run_sql` olmamalı. Böyle bir araç yetkisiz veri erişimine ve ağır sorgulara
+kapı açar (@sec-ajan-guvenligi bu riskin konusudur). Salt okunur, kullanıcının
+yetkisiyle sınırlı, parametreli bir sorgu arayüzü sunun; satır ve süre sınırı
+koyun. Kod tabanında da sözcüksel arama (`grep` ve `read` araç çifti) ile
+yapılandırılmış sembol ve çağrı grafiği erişimini görev üzerinde
+karşılaştırın.
+
+Bu, o sorgu biçimleri hakkında bir iddiadır; genel bir sıralama sayılmamalı.
+*Yeniden denemeleri nerede ele alıyoruz?* gibi bir sorunun grep ile aranacak
+birebir bir ifadesi yoktur ve embedding tabanlı aramanın iyi olduğu şey tam da
+budur. Gerçek sistemlerin çoğu ikisine de ihtiyaç duyar. Bu bir bağlam
+mühendisliği kararıdır, çünkü hangi bilginin bağlam penceresine gireceğini
+belirler. Sizin verinizde çalışan bir ajanla yalnızca demoda çalışan bir ajan
+arasındaki fark da genellikle budur.
 
 ## Sezgi kontrolleri {#sec-baglam-muhendisligi-sezgi}
 
-Her birini açmadan önce cevaplayın. İkisi ölçümlere dayanıyor — biri
-yayımlanmış, biri burada çalıştırılmış — diğer dördü bu bölümün savunduğu ve
-kendi sisteminizde nasıl kontrol edeceğinizi söylediği yargılara.
+Her kutuyu açmadan önce kararınızı bir iki cümleyle yazın. İkisi ölçümlere
+dayanıyor (biri yayımlanmış, biri burada çalıştırılmış); biri bu bölümün
+temsilî koduna, diğerleri bu bölümün savunduğu ve kendi sisteminizde nasıl
+kontrol edeceğinizi söylediği yargılara.
 
 ::: {.callout-note collapse="true"}
 ## 1. Modelinizin 200 bin token'lık penceresi var. Bağlamı düşünmeyi bırakabilir misiniz?
@@ -718,164 +1384,385 @@ kendi sisteminizde nasıl kontrol edeceğinizi söylediği yargılara.
 Hayır; birbirine karıştırılması kolay iki ayrı nedenle. 200 bin token'lık
 kapasite tek başına ne kaliteyi ne maliyeti garanti eder. **Maliyet** nedeni
 daha güçlüdür: tüm geçmişi her model çağrısında yeniden gönderen bir döngüde,
-düzenlemediğiniz bağlam her çağrıda yeniden faturalanır — @sec-rag'nin kolay
-iğne testinde seksen belge, iki koşulda da %100 olan doğruluk için bir belgenin
-148 katı girdi token'ı demekti. Önbellek, kırpma ve geçmiş yönetimi gerçek
-faturayı değiştirir: prompt önbellekleme ön ekin değişmeyen kısmını indirimli
-faturalar; asıl paranın *değişen* kısımda harcanmasının nedeni de budur.
-**Yetenek** nedeni koşulludur ama gerçektir: bir pencere bir kapasitedir, bir
-yetkinlik değil ve @hsieh2024ruler, 32K veya fazlasını iddia eden 17 modelin
-yalnızca yarısının 32K'da kendi eşiğine göre dayandığını buldu.
+düzenlemediğiniz bağlam her çağrıda yeniden faturalanır. @sec-rag'nin kolay
+iğne testinde seksen belge, iki koşulda da %100 olan doğruluk için bir
+belgenin 148 katı girdi token'ı demekti. Önbellek, kırpma ve geçmiş yönetimi
+gerçek faturayı değiştirir: prompt önbellekleme ön ekin değişmeyen kısmını
+indirimli faturalar; asıl paranın *değişen* kısımda harcanmasının nedeni de
+budur. **Yetenek** nedeni koşulludur ama gerçektir: bir pencere bir
+kapasitedir, bir yetkinlik değil. @hsieh2024ruler, 32K veya fazlasını iddia
+eden 17 modelin yalnızca yarısının 32K'da kendi eşiğine göre dayandığını
+buldu.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Needle-in-a-haystack çalıştırdınız ve %100 aldınız. Ne öğrendiniz?
+## 2. Son mesajları tutan bir kısaltma, bütçeyi ikiye katlayınca ilk mesajdaki kısıtı korur mu?
+
+Bu bölümün temsilî konuşmasında hayır. 100 birimde son altı mesaj, 150 birimde
+son on mesaj kalıyor; kısıt ancak geçmişin tamamı (188 birim) sığdığında
+bağlamda. Yani son mesajları tutan bir strateji, ilk mesajdaki kısıtı ancak
+hiçbir şey kısaltmadığında korur. Bütçeyi büyütmek sorunu ertelemekten öteye
+gitmez. Kısıtı ayrı ve sabit bir bloğa almak ise 12 birimlik bir bedelle her
+bütçede korur.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Needle-in-a-haystack çalıştırdınız ve %100 aldınız. Ne öğrendiniz?
 
 Modelin o uzunluklarda nadir bir anahtarı bulabildiğini; göreviniz hakkında
 ise çok az şey. NIAH, modelin soruda zaten bulunan nadir bir ifadeyi
-eşleştirmesine izin verir; ki bu muhtemelen attention için en kolay işlerden
-biridir — @sec-rag'nin çalıştırması her boyutta ve her konumda düz %100
-döndürdü, bu bölümün daha zor yerel sürümü ise bağlam uzunluğuna bağlı hiçbir
-eğilim göstermeden %88,3 ile %100 arasında kaldı.
-@modarressi2025nolima tam o koltuk değneğini kaldırdı ve **13 modelin 11'i 32K'da
-kısa bağlam baseline'ının yarısının altına düştü**; istisnalardan biri olan
-GPT-4o bile %99,3'ten %69,7'ye indi. Anlamsal ilişki ve birden çok kanıtı
-birlikte kullanma için ayrı test gerekir: literal testin yanına yeniden ifade
-edilmiş ve çok olgulu sorular ekleyin.
+eşleştirmesine izin verir ve bu muhtemelen attention için en kolay işlerden
+biridir. @sec-rag'nin çalıştırması her boyutta ve her konumda düz %100
+döndürdü. Bu bölümün daha zor yerel sürümü, prompt'un tamamının modele
+ulaştığı varsayımıyla, bağlam uzunluğuna bağlı bir eğilim göstermeden %88,3
+ile %100 arasında kaldı. @modarressi2025nolima tam o koltuk değneğini kaldırdı
+ve **13 modelin 11'i 32K'da kısa bağlam baseline'ının yarısının altına
+düştü**; istisnalardan biri olan GPT-4o bile %99,3'ten %69,7'ye indi. Anlamsal
+ilişki ve birden çok kanıtı birlikte kullanma için ayrı test gerekir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Bir ajan çok pahalıya mal olduğunda ilk yapılacak şey nedir?
+## 4. Bir ajan çok pahalıya mal olduğunda ilk yapılacak şey nedir?
 
-Kategori bazında ölçmek — sistem prompt'u, araç tanımları, erişilen belgeler,
-araç sonuçları, geçmiş — hem token'ı hem faturayı hem gecikmeyi. Ölçmek
-erdemli olduğu için değil, en büyük kategori
-çoğu zaman başta tahmin edilen kategori olmadığı için. Sabit maliyetler
-(sistem prompt'u, araç tanımları) döngüdeki her adımla çarpılır; bu yüzden
-token sayıları göründüğünden büyüktür. Ama önbelleğe alınan bir ön ek bu
-tekrarları indirimli faturalar. Kategorileri yalnızca token'a göre değil,
-ölçülen maliyete göre sıralayın.
+Kategori bazında ölçmek: sistem prompt'u, araç tanımları, erişilen belgeler,
+araç sonuçları, geçmiş. Hem token'ı hem faturayı hem gecikmeyi ölçün. Bunu
+ölçmek erdemli olduğu için değil, en büyük kategori çoğu zaman başta tahmin
+edilen kategori olmadığı için yapıyorsunuz. Sabit maliyetler (sistem prompt'u,
+araç tanımları) döngüdeki her adımla çarpılır; bu yüzden token sayıları
+göründüğünden büyüktür. Ama önbelleğe alınan bir ön ek bu tekrarları
+indirimli faturalar. Kategorileri yalnızca token'a göre değil, ölçülen
+maliyete göre sıralayın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Bir alt görev ne zaman kendi bağlamını almalı?
+## 5. Bir alt görev ne zaman kendi bağlamını almalı?
 
 Girdileri büyük ve çıktısı küçük olduğunda: arama, tarama, süzme, doğrulama.
 Brüt kazanç alt görevin okuduğu token'lar değil, o token'ların ebeveynin
-döngüsünde kalan model çağrılarıyla çarpımıdır; net kazanç, alt ajanın kendi
-çağrıları ve önbellek düşüldükten sonra kalandır. Bunu bir pilotla doğrulayın.
-Ebeveynin ayrıntıya ihtiyacı olacaksa
-yalıtmayın — bir gidiş dönüş ödersiniz ve sonra yine istersiniz. Ve özetin
-yanında, ebeveynin yetkili biçimde yeniden okuyabileceği bir işaretçi döndürün,
-çünkü ebeveyn aksi hâlde kanıtı kaybetmiştir ve yanlış bir sonucu fark
-edemez.
+döngüsünde kalan model çağrılarıyla çarpımıdır. Net kazanç, alt ajanın kendi
+çağrıları ve önbellek düşüldükten sonra kalandır; bunu bir pilotla doğrulayın.
+Ebeveynin ayrıntıya ihtiyacı olacaksa yalıtmayın. Yalıtırken zorunlu
+kısıtları devredilen görevin içine yazın ve özetin yanında, ebeveynin yetkili
+biçimde yeniden okuyabileceği bir işaretçi döndürün. Aksi hâlde ebeveyn
+kanıtı kaybeder ve yanlış bir sonucu fark edemez.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Neyi özetleyiciye bırakmamalısınız?
+## 6. Neyi özetleyiciye bırakmamalısınız?
 
-Nihai cevap için gereken sayıları, tanımlayıcıları, tarihleri ve kaynakları.
-Bir özetleyici *bütçe 4.318 liradır*'ı, bunu yaptığına dair hiçbir sinyal
-vermeden *bütçe konuşuldu*'ya çevirebilir. Bunları kaynaktan doğrulanmış,
-yapılandırılmış bir olgu kaydında tutun ve kuralla sıkıştırmadan muaf tutun.
-Korunması gereken bir şey daha: özgün görev. Onu bağlamın sonunda yinelemek,
-ortaya kaymasını önlemeye yardımcı olabilir.
+Zorunlu kısıtları ve nihai cevap için gereken sayıları, kimlikleri, tarihleri
+ve kaynakları. Bir özetleyici “`RZ-1042` numaralı rezervasyon cuma
+14.00–16.00 için oluşturuldu” cümlesini, bunu yaptığına dair hiçbir sinyal
+vermeden “rezervasyon yapıldı” cümlesine çevirebilir. Bunları kaynaktan
+doğrulanmış, yapılandırılmış bir olgu kaydında tutun ve kuralla sıkıştırmadan
+muaf tutun. Korunması gereken bir şey daha var: özgün görev. Onu bağlamın
+sonunda yinelemek, ortaya kaymasını önlemeye yardımcı olabilir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Ajanınız demo verinizde çalışıyor ve gerçek veritabanında bozuluyor. Neden?
+## 7. Ajanınız demo verinizde çalışıyor ve gerçek veritabanında bozuluyor. Neden?
 
 Genellikle gerçek verinin yapısı olduğu ve hattın ona metin muamelesi yaptığı
 için. Bir tablo satırı sütun başlıkları olmadan çok az şey ifade eder; bir
-işlev çoğu zaman çağıranları olmadan anlaşılmaz; *mart olayından sonra hangi
-müşteriler ayrıldı* bir arama değil bir join'dir. Parçalama ayarı bunları tek
-başına onarmaz; tablolarda satır–sütun bağını koruyan yapısal ayrıştırma bir
-seçenek olabilir. Satırları embedding'e çevirip ummak yerine ajana yapıyı
-sorgulamanın bir yolunu verin — gerçek bir şema üzerinde salt okunur, yetki
-kapsamlı bir sorgu aracı, bir depo üzerinde `grep` artı `read` — ve hangi
-yolun iyi çalıştığını gerçek sorularla ölçün.
+işlev çoğu zaman çağıranları olmadan anlaşılmaz; “erişilebilir ve cuma 14.00'te
+boş oda” bir arama değil bir süzmedir. Parçalama ayarı bunları tek başına
+onarmaz. Satırları embedding'e çevirip ummak yerine ajana yapıyı sorgulamanın
+bir yolunu verin: gerçek bir şema üzerinde salt okunur, yetki kapsamlı bir
+sorgu aracı ya da bir depo üzerinde `grep` artı `read`. Hangi yolun iyi
+çalıştığını gerçek sorularla ölçün.
 :::
 
 ## Mülakat soruları {#sec-baglam-muhendisligi-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, bir kısmı bu bölümün ölçümleri üzerine yazıldı; hiçbiri
-belirli bir şirkete atfedilmiyor ve cevaplardaki sayılar bu bölümün ya da
-alıntılanan çalışmaların kendi ölçümleri.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bir kısmının konusu, @sec-metin-veri'de
+tanıtılan iki açık mülakat kaynağıyla (Chip Huyen'in *Introduction to Machine
+Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
+karşılaştırılarak seçildi. Hiçbiri belirli bir şirkete atfedilmiyor;
+cevaplardaki sayılar bu bölümün ya da alıntılanan çalışmaların kendi
+ölçümleri, oda vakasındakiler ise temsilî.
+
+::: {.callout-note collapse="true"}
+## 1. Pencereler büyümeyi sürdürüyorsa bağlam mühendisliği neden hâlâ gerekli? Gündelik bir örnekle anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Kapasiteyi, maliyeti ve modelin bağlamı kullanma
+yeteneğini birbirinden ayırmak.
+
+**İdeal cevap.** Üç ayrı soru var: girdi sığıyor mu, neye mal oluyor ve model
+onu kullanıyor mu? Pencerenin büyümesi yalnız ilkini çözer. Gündelik örnek: üç
+sayfalık bir oda arama sohbeti 200 bin token'lık bir pencereye rahatça sığar.
+Ama ajan her çağrıda bu geçmişin tamamını yeniden gönderir ve maliyet adım
+sayısıyla çarpılır. Prompt önbellekleme değişmeyen ön eki indirimli faturalar,
+yeniden yazılmış ortayı ise faturalamaz. İlk mesajdaki erişim kısıtının uzun
+bir bağlamda kullanılacağı da garanti değildir: @hsieh2024ruler, 32K veya
+fazlasını iddia eden 17 modelin yalnız yarısının 32K'da kendi eşiğine göre
+dayandığını buldu. @sec-rag'nin kolay testinde seçmeyi atlamak, aynı %100
+doğruluk için 148 kat girdi token'ı demekti; bu bir fatura değil, bir girdi
+token oranıdır.
+
+**Sık yapılan hata.** “Pencere yetiyorsa sorun yok” demek. Ya da tersine,
+“uzun bağlam her zaman bozar” deyip kendi görevinde ölçmemek.
+
+**Takip sorusu.** Pencere büyüdüğünde hangi sorun kesin olarak kaybolur?
+*Yalnız sığma sorunu. Maliyet ve kullanım soruları kalır; sığma sorunu da
+yanıt payı unutulursa geri gelir.*
+
+**Gerçek hayatta.** Uzun destek ya da rezervasyon sohbetlerinde ekipler, yeni
+ve daha geniş pencereli bir modele geçince faturanın düşmediğini, eski
+mesajlardaki koşulların yine kaçırıldığını görür. Çözüm bağlamı kalemlere
+ayırıp ölçmektir.
 :::
 
-### Mekanizmayı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Biri size kusursuz bir needle-in-a-haystack sonucu gösteriyor. Ne dersiniz? · *Başlangıç · kavramsal*
 
-**S: Pencereler büyümeyi sürdürüyorsa bağlam mühendisliği neden önemli?**
+**Ölçülen yetkinlik.** Bir değerlendirmenin neyi ölçtüğünü ve neyi
+ölçmediğini görmek.
 
-İki argümanı ayırın, çünkü güçleri farklı; kapasiteyi, gerçek görev başarısını
-ve maliyeti ayrı ölçün. Maliyet argümanı daha güçlüdür: transkripti her model
-çağrısında yeniden gönderen bir döngüde düzenlenmemiş bir bağlam adım sayısıyla
-çarpılır — prompt önbellekleme değişmeyen bir ön eki indirimli faturalar ama
-bağlamın yeniden yazılmış ortasına indirim uygulamaz; sıkıştırmanın bedava
-olmamasının nedeni de budur. @sec-rag'nin kolay iğne testinde seçmeyi atlamak,
-iki koşulda da %100 olan doğruluk için 148 kat girdi token'ı demekti; bu, o
-koşunun girdi token'ı oranıdır, bir fatura değil. Yetenek koşulludur ama
-belgelenmiştir: iddia edilen bir pencere etkin bir pencere değildir ve
-@hsieh2024ruler, 17 modelin yarısının, hepsinin desteklediğini iddia ettiği
-32K'da kendi eşiğine göre dayanamadığını buldu.
+**İdeal cevap.** Bunun kolay sürüm olduğunu söylerim ve nedenini açıklarım:
+iğne soruyla nadir bir ifade paylaşıyor, dolayısıyla model onu çıkarsama
+yapmadan, yalnızca eşleştirerek de bulabilir. Test nadir anahtar bulmayı
+sınar, genel uzun bağlam yeterliliğini değil. Karşıt sonucu kaynağıyla
+anarım: @modarressi2025nolima sözcüksel örtüşmeyi kaldırdı ve 13 modelin 11'i
+32K'da kısa bağlam baseline'ının yarısının altına düştü. Sonra pratikte ne
+yapılacağını söylerim: yeniden ifade edilmiş sorularla ve çok olgulu
+toplulaştırma görevleriyle değerlendirmek, çünkü gerçek görevler bu
+biçimdedir. Bir de girdinin modele tam ulaştığının kayıtla gösterilip
+gösterilmediğini sorarım.
 
-**S: Biri size kusursuz bir needle-in-a-haystack sonucu gösteriyor. Ne
-dersiniz?**
+**Sık yapılan hata.** %100'ü “model uzun bağlamı sorunsuz kullanıyor” diye
+genellemek.
 
-Bunun kolay sürüm olduğunu söylersiniz ve nedenini açıklarsınız: iğne soruyla
-nadir bir ifade paylaşıyor, dolayısıyla model onu çıkarsama yapmadan, yalnızca
-eşleştirerek de bulabilir. Test nadir anahtar bulmayı sınar; genel uzun bağlam
-yeterliliğini değil. Yapabiliyorsanız karşıt sonucu kaynağıyla anın —
-@modarressi2025nolima sözcüksel örtüşmeyi kaldırdı ve 13 modelin 11'i 32K'da kısa
-bağlam baseline'ının yarısının altına düştü. Sonra pratikte ne yapılacağını
-söyleyin: yeniden ifade edilmiş sorularla ve çok olgulu toplulaştırma görevleriyle
-değerlendirin, çünkü gerçek görevler bu biçimdedir.
+**Takip sorusu.** Testi nasıl zorlaştırırsınız? *İğneyi soruyla ortak sözcük
+paylaşmayacak biçimde yeniden yazarım, iki olguyu birleştirmeyi gerektiren
+sorular eklerim ve iğneyi başta, ortada ve sonda dener, her koşulda giden
+metni kaydederim.*
 
-**S: Bir ajanın bağlamında gerçekte ne büyüyor ve neden göründüğünden pahalı?**
+**Gerçek hayatta.** Bir model seçimi sunumunda “128K'da kusursuz” grafiği
+gösterildiğinde, ekip aynı modeli kendi soru biçiminde ve kendi
+uzunluklarında sınamadan karar vermez.
+:::
 
-Sıkıştırma yapılmayan bir döngüde transkript büyür, hem de hiç küçülmeden: her
-karar ve her gözlem eklenir, hiçbir şey çıkarılmaz. Göründüğünden pahalıdır, çünkü her model çağrısı
-hepsini yeniden gönderir; dolayısıyla toplam maliyet, son uzunluk değil,
-büyüyen bir serinin toplamıdır — @sec-ajan-anatomisi'ün gösterdiği gibi,
-sıralı adım sayısına göre kabaca karesel. Araç tanımları gibi sabit
-maliyetlerin orantısız biçimde önemli olmasının nedeni budur: çalıştırma
-başına değil *çağrı* başına ödenirler.
+::: {.callout-note collapse="true"}
+## 3. Bir ajanın bağlamında gerçekte ne büyüyor ve neden göründüğünden pahalı? · *Orta · kavramsal*
 
-### Gerçekten bir ajan yayına alıp almadığınızı sınayanlar
+**Ölçülen yetkinlik.** Ajan döngüsünün maliyet yapısını anlamak.
 
-**S: Bir ajan bütçesinin üç katına mal oluyor. Düzeltmeyi anlatın.**
+**İdeal cevap.** Sıkıştırma yapılmayan bir döngüde transkript büyür ve hiç
+küçülmez: her karar ve her gözlem eklenir, hiçbir şey çıkarılmaz.
+Göründüğünden pahalıdır, çünkü her model çağrısı hepsini yeniden gönderir.
+Toplam maliyet son uzunluk değil, büyüyen bir serinin toplamıdır;
+@sec-ajan-anatomisi'ün gösterdiği gibi sıralı adım sayısına göre kabaca
+karesel. Araç tanımları gibi sabit maliyetlerin orantısız biçimde önemli
+olmasının nedeni budur: çalıştırma başına değil *çağrı* başına ödenirler.
+Önbellek bu tekrarların sabitini küçültür, karesel terimi kaldırmaz.
 
-Önce kategori bazında ölçerim ve nedenini söylerim: en büyük kategori çoğu zaman
-başta tahmin edilen kategori değildir. Sonra ölçülen maliyet sırasına göre
-keserim; ham token sayısını değil, önbellek isabetlerini ve token fiyatlarını
-hesaba katarım. Olağan adaylar şunlar: araç tanımlarını ve sistem prompt'unu
-budayın, çünkü her adımla çarpılıyorlar; araçların döndürdüğünü gerçekten
-kullanılan alanlara indirin; okuma ağırlıklı alt görevi kendi bağlamına
-yalıtın; sonra olguları birebir tutarak geçmişi sıkıştırın. Her aşamada doğruluğu
-bir aralıkla yeniden ölçün, çünkü bunların her biri sessizce puana mal olabilir.
+**Sık yapılan hata.** Maliyeti son transkript uzunluğuyla tahmin etmek.
 
-**S: Önceden yüklemeyle talep üzerine getirme arasında nasıl karar verirsiniz?**
+**Takip sorusu.** Her turda yaklaşık 500 token eklenen 10 adımlık bir döngüde
+toplam gönderilen geçmiş kabaca ne kadardır? *500 × (1 + 2 + … + 10) = 27.500
+token; son uzunluk ise 5.000 token. Sabit kısımlar buna ayrıca her çağrıda
+eklenir.*
 
-Yalnızca girdi token'ına bakarsanız cevap çoğu zaman "talep üzerine"dir ve
-basit girdi token'ı modelinin aritmetiği tek satırdır: önceden yükleme her
-istekte *T* token taşır; tam zamanında erişim ise her istekte getirme aracının
-tanımı *c* kadar, ihtiyaç duyan *h* oranındaki isteklerde de ayrıca *T* kadar,
-yani ortalama *c* + *hT*. Dolayısıyla *h* < 1 − *c*/*T* olduğunda getirme daha
-az girdi token'ı taşır. Yaklaşık yüz token'lık bir araç tanımına karşı iki bin
-token'lık bir belgede bu eşik 0,95'tir. Bu satırın dışarıda bıraktıkları gerçek
-maliyetlerdir: her getirme, o ana kadarki bağlamı yeniden gönderen ve kendi
-çıktısını üreten ek bir model çağrısıdır (bağlam önbellekteyse ucuzdur);
-getirme başarısız olabilir ya da yanlış şeyi getirebilir; veriye ihtiyaç duyan
-adımlarda bir gidiş dönüşlük gecikme eklenir. Bunları söyleyin, gerçek seçimi
-bunlarla birlikte ölçeceğinizi söyleyin ve iki yaklaşımın avantajlarının
-çoğunu nasıl birlikte alacağınızı anlatın: payload yerine tanımlayıcı
-dolaştırın ve içeriği ancak bir adım gerçekten ihtiyaç duyduğunda getirin.
+**Gerçek hayatta.** Bir ekip ajanın fatura grafiğinin konuşma uzunluğuyla
+doğrusal değil, daha hızlı büyüdüğünü görür ve kaynağı ancak çağrı başına
+token kaydıyla bulur.
+:::
 
-## 2026 alet çantası {#sec-baglam-muhendisligi-araclar}
+::: {.callout-note collapse="true"}
+## 4. Pencere 4.096 token ve bütçe hesabınız −504 çıktı. Ne yaparsınız? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Girdi ve yanıt paylarını ayırmak ve taşmayı bir karar
+olarak ele almak.
+
+**İdeal cevap.** Önce açığın nereden geldiğine bakarım: kurallar, araç
+tanımları, kanıt, geçmiş ve yanıt payı ayrı kalemler. Yanıt payını kısarak
+açığı kapatmam, çünkü cevap kesilir. Neyin kısalacağını kurala bağlarım:
+zorunlu kısıtlar ve görev sabit bir blokta kalır, geçmiş son mesajlara ve bir
+özete iner, uzun araç çıktıları işaretçiye döner. Kısaltmayı kayda geçiririm
+ve sağlayıcının raporladığı girdi token sayısını yerel tahminimle
+karşılaştırırım, çünkü sohbet şablonu ve araç şemaları ek token getirir. Son
+olarak zorunlu kısıtın bağlamda kaldığını bir testle doğrularım.
+
+**Sık yapılan hata.** Taşmayı sunucunun sessiz kesmesine bırakmak ya da en
+eski mesajları kuralsızca atmak.
+
+**Takip sorusu.** Kısaltmadan sonra testiniz neyi ölçer? *Kısıtın modele giden
+metinde durmasını ve kısıtı karşılamayan seçeneğin (`MK-201`) elenmesini.
+Metnin kısalığı tek başına başarı sayılmaz.*
+
+**Gerçek hayatta.** Yerel modelle çalışan ekiplerde uzun sohbetlerin
+sessizce kırpıldığı, bağlam uzunluğu ayarı açıkça yazılana kadar fark
+edilmeyebilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Bağlamı yarıya indirdiniz. Bu bir başarı mı? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Token tasarrufunu görev kalitesiyle birlikte
+değerlendirmek.
+
+**İdeal cevap.** Tek başına değil. Kritik kısıtların korunma oranını, toplam
+çağrı maliyetini ve çözüm oranını birlikte ölçerim. Yarıya inen bağlam
+erişim kısıtını düşürdüyse, sistem daha ucuz ama yanlış çalışıyordur. Fatura
+da token'la aynı oranda düşmeyebilir: sıkıştırma bağlamın ortasını yeniden
+yazarsa önbellek isabeti azalır; talep üzerine getirme ek çağrılar getirir.
+Kabul edilebilir kaybı baştan belirler, farkları belirsizlikleriyle raporlar
+ve ortalama doğruluğun gizleyebileceği kritik hata dilimine ayrıca bakarım.
+
+**Sık yapılan hata.** Token azalmasını doğrudan başarı ölçütü yapmak.
+
+**Takip sorusu.** Ortalama doğruluk değişmedi ama erişim kısıtı olan
+konuşmalarda hata arttı. Ne yaparsınız? *O dilimi ayrı raporlarım ve kısıt
+korunmasını bir kabul koşulu yaparım; ortalama, kritik bir dilimi
+gizleyebilir.*
+
+**Gerçek hayatta.** Maliyet düşürme projelerinde kabul kriteri genellikle
+“token %X azaldı” olarak yazılır; iyi bir ekip yanına “kritik kısıt korunma
+oranı değişmedi” koşulunu ekler.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Uzun bir bağlamın ortasındaki bilgi cevaba yansımadı. Modeli suçlar mısınız? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Bir uzun bağlam hatasını sistematik biçimde
+ayrıştırmak.
+
+**İdeal cevap.** Henüz değil. Önce nihai girdiyi, kesme politikasını ve token
+sayısını doğrularım: modele giden son metni kaydeder, bilginin orada olduğunu
+kodla kontrol eder, sunucunun raporladığı girdi token sayısını yerel sayımla
+karşılaştırır ve bağlam uzunluğu ayarının en uzun koşulu taşıdığına bakarım.
+Bilgi giden metinde yoksa sorun modelde değil, bağlam hattındadır. Varsa konumu
+kontrollü değiştiririm: aynı bilgiyi aynı uzunlukta başa, ortaya ve sona
+koyar, ayrıca soruyu ortak sözcük olmadan yeniden yazarım. Ancak bu deneyden
+sonra bir konum etkisinden söz ederim (@liu2024lost bu etkiyi bir erişim
+görevinde ölçtü).
+
+**Sık yapılan hata.** “Ortada kaybolma” etiketini kayıtlara bakmadan
+yapıştırmak.
+
+**Takip sorusu.** Sunucunun saydığı token sayısı yerel sayımın yarısıysa ne
+düşünürsünüz? *Prompt büyük olasılıkla kırpıldı. Önbellekten okunan ön ekin bu
+sayıya dâhil olup olmadığını sağlayıcının belgelerinden kontrol eder, sonra
+bağlam uzunluğu ayarını ve kesme politikasını düzeltirim.*
+
+**Gerçek hayatta.** Yerel model sunucularında varsayılan bağlam uzunluğu ayarı
+uzun prompt'ları sessizce kırpabilir; bir ekip “model ortadaki bilgiyi
+kaçırıyor” sonucuna varmadan önce bunu kayıtlarla dışlar.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Bir ajan bütçesinin üç katına mal oluyor. Düzeltmeyi anlatın. · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Ölçüme dayalı bir maliyet düşürme sırası kurmak.
+
+**İdeal cevap.** Önce kategori bazında ölçerim ve nedenini söylerim: en büyük
+kategori çoğu zaman başta tahmin edilen kategori değildir. Sonra ölçülen
+maliyet sırasına göre keserim; ham token sayısını değil, önbellek
+isabetlerini ve token fiyatlarını hesaba katarım. Olağan adaylar: araç
+tanımlarını ve sistem prompt'unu budamak, çünkü her adımla çarpılıyorlar;
+araçların döndürdüğünü gerçekten kullanılan alanlara indirmek; okuma ağırlıklı
+alt görevi kendi bağlamına yalıtmak; sonra olguları ve kısıtları birebir
+tutarak geçmişi sıkıştırmak. Her aşamada doğruluğu bir aralıkla yeniden
+ölçerim, çünkü bunların her biri sessizce puana mal olabilir.
+
+**Sık yapılan hata.** Ölçmeden en görünür kalemi (genellikle sistem
+prompt'unu) budamak.
+
+**Takip sorusu.** Nadiren kullanılan bir aracı kaldırmak ister misiniz? *Önce
+ona ihtiyaç duyan görev dilimini ve o görevlerin başka bir erişim yolunu
+belirlerim; nadir ama kritik bir görevi sessizce bozmak istemem.*
+
+**Gerçek hayatta.** Fatura incelemelerinde en büyük kalem çoğu zaman
+araçların döndürdüğü uzun çıktılar ya da birikmiş geçmiş olarak çıkar, sistem
+prompt'u değil.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Alt ajana devrettiğiniz oda araması erişilebilir olmayan bir oda döndürdü. Ebeveynin bağlamında kısıt duruyordu. Ne oldu? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Bağlam yalıtımının bedelini görmek.
+
+**İdeal cevap.** Alt ajan temiz bir pencereyle başladı ve ebeveynin sabit
+bloğunu görmedi. Devir mesajı “Merkez'de yarın 14.00–16.00 için iki kişilik
+oda bul” diyorsa, erişim kısıtı devredilmemiştir. Düzeltme iki katmanlı:
+zorunlu kısıtları devredilen her görevin açık bir parçası yapmak ve dönen
+sonucu ebeveynde kısıta karşı yeniden denetlemek (`erisilebilir` evet mi?). Alt
+ajanın sonucu bir işaretçiyle birlikte dönmeli ki ebeveyn hangi kayda
+dayandığını görebilsin.
+
+**Sık yapılan hata.** Alt ajanın ebeveynin bağlamını “paylaştığını” varsaymak.
+
+**Takip sorusu.** Bunu nasıl test edersiniz? *Kısıtlı bir istek için devir
+mesajını kaydeder, kısıtın orada olduğunu ve dönen her odanın kısıtı
+karşıladığını kontrol eden bir test yazarım.*
+
+**Gerçek hayatta.** Çok ajanlı sistemlerde hataların önemli bir kısmı devir
+notlarında kaybolan koşullardan çıkar; @sec-cok-ajanli bu devirlerin
+tasarımını ele alıyor.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Uzun sohbetler yürüten bir asistan için bağlam yöneticisi tasarlayın. · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Bağlamda tutulacak ve ihtiyaç olunca alınacak bilgiyi
+bir mimariye dönüştürmek.
+
+**İdeal cevap.** Pencereyi katmanlara bölerim: sabit kurallar ve araçlar;
+zorunlu kısıtlar ve doğrulanmış olgular için kaynaklı, sabit bir blok;
+sıkıştırılmış eski geçmiş; birebir son N adım; sonda yinelenen görev. Kısıtları
+ve olguları kodla ya da onaylatılarak çıkarırım; özetleyici onlara dokunmaz.
+Değişken veriyi (oda doluluğu) karar anında araçla, uzun belgeleri talep
+üzerine getiririm; bağlamda yalnız kimlikleri tutarım. Okuma ağırlıklı işleri
+kısıtları da ileterek yalıtırım. Her çağrıda kategori bazında token,
+önbellek okuma ve yazma sayaçlarını, kısaltma kararlarını ve modele giden
+metni kaydederim. Kabul testleri: kısıt korunma oranı, uygun olmayan
+seçeneğin elenmesi, görev başarısı ve maliyet.
+
+**Sık yapılan hata.** Tek bir “özetle” adımıyla her şeyi çözmeye çalışmak.
+
+**Takip sorusu.** Kullanıcı kısıtı konuşmanın ortasında değiştirirse ne
+olur? *Olgu kaydında eski kısıtı geçersiz sayıp yenisini kaynağı ve zamanıyla
+yazarım; çelişkiyi sessizce birleştirmem, gerekirse kullanıcıya sorarım.*
+
+**Gerçek hayatta.** Uzun süren asistanlarda bu katmanlar genellikle bir
+“durum nesnesi” olarak tutulur ve her çağrıda prompt bu nesneden yeniden
+kurulur.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Önceden yüklemeyle talep üzerine getirme arasında nasıl karar verirsiniz? Kararınızı hangi karşı örnek değiştirir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Basit bir maliyet modelini kurup sınırlarını görmek.
+
+**İdeal cevap.** Yalnızca girdi token'ına bakarsam cevap çoğu zaman “talep
+üzerine” çıkar ve basit modelin aritmetiği tek satırdır. Önceden yükleme her
+istekte *T* token taşır. Tam zamanında erişim ise her istekte getirme aracının
+tanımı kadar (*c*) ve ihtiyaç duyan *h* oranındaki isteklerde ayrıca *T*
+kadar, yani ortalama *c* + *hT* taşır. Dolayısıyla *h* < 1 − *c*/*T*
+olduğunda getirme daha az girdi token'ı taşır. Yaklaşık yüz token'lık bir araç
+tanımına karşı iki bin token'lık bir belgede bu eşik 0,95'tir. Bu satırın
+dışarıda bıraktıkları gerçek maliyetlerdir: her getirme, o ana kadarki
+bağlamı yeniden gönderen ek bir model çağrısıdır (bağlam önbellekteyse
+ucuzdur); getirme başarısız olabilir ya da yanlış şeyi getirebilir; veriye
+ihtiyaç duyan adımlarda bir gidiş dönüşlük gecikme eklenir. Tazelik de
+hesaba girer: oda doluluğu gibi değişken veri önden yüklenirse eskir.
+
+**Sık yapılan hata.** Tek bir eşiği her bilgi türüne uygulamak.
+
+**Takip sorusu.** Hangi karşı örnek kararınızı değiştirir? *Birkaç örnek
+verebilirim. İsteklerin %98'inde gereken kısa bir kural (3 saat sınırı)
+getirmeyle değil önden yüklemeyle taşınmalı. Getirme aracı sık hata
+veriyorsa ya da gecikmesi kullanıcı deneyimini bozuyorsa, token kazancı
+kaliteyi ve süreyi karşılamaz. Tersine, bilgi değişkense (doluluk) h düşük
+olmasa bile tazelik için karar anında getirmek gerekir.*
+
+**Gerçek hayatta.** İki yaklaşımın avantajlarının çoğunu birlikte almak
+için payload yerine tanımlayıcı dolaştırılır ve içerik ancak bir adım
+gerçekten ihtiyaç duyduğunda getirilir.
+:::
+
+## Bu uygulama için araç seçimi {#sec-baglam-muhendisligi-araclar}
 
 Bu bölümdeki yerel deney aşağıdaki sürümlerle tek bir dizüstü bilgisayarda
 çalıştı; bağlam 11 bin token'a kadar çıktı. Dayandığı uzun bağlam sonuçları
@@ -887,220 +1774,290 @@ kurulumunun ötesinde kaynak gerektirir.
 | `ollama` (sunucu) | 0.24.0 | 11 bin token'a kadar bağlamlarda `qwen3.5:9b` sunmak |
 | `numpy` | 2.5.2 | görev üretimi, puanlama ve güven aralıkları |
 
-: Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
+: Ölçümün çalıştığı yığın {tbl-colwidths="[26,14,60]"}
 
-Bilmeye değer, yukarıda kullanılmadı:
+Bölümün kısaltma kodu yalnız Python'un standart kütüphanesini kullanıyor.
+Daha geniş ekosistemde seçim bir ürün listesinden değil, ihtiyacınızdan
+başlamalı:
 
-| kütüphane | güncel sürüm | ne zaman kullanılır |
+| ihtiyaç | seçenek | ne zaman seçilir |
 |:--|:--|:--|
-| `langgraph` | 1.2.18 | durumu açık bir nesne olarak tutmak; bu da sıkıştırmayı bir tesadüf değil, bilinçli bir tasarım kararı hâline getirir |
-| `openai-agents` | 0.24.0 | birinci sınıf bir yapı olarak alt ajan yalıtımı |
+| token saymak | modelin kendi tokenizer'ı; OpenAI modelleri için `tiktoken` | her zaman; yerel sayımı sağlayıcının raporladığı sayıyla uzlaştırın |
+| durumu açık bir nesne olarak tutmak | `langgraph` (1.2.18) | sabit blokları, olgu kaydını ve sıkıştırmayı kodda açık kurallara bağlamak istediğinizde |
+| alt ajan yalıtımı | `openai-agents` (0.24.0) | yalıtımı hazır bir yapı olarak istediğinizde; kısıtların alt ajana iletildiğini yine siz sınayın |
+| uzun bağlam değerlendirmesi | RULER, NoLiMa | modelinizin etkin bağlam uzunluğunu kendi görev biçiminizde ölçmek istediğinizde |
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 29 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+: Araç seçimi; bu deneyde kullanılmadı. Sürümler 29 Ekim 2026'da PyPI'de kontrol edildi, sürüm sayfaları 20 Aralık 2026'da yayında; daha yeni sürümler çıkmış olabilir {tbl-colwidths="[24,30,46]"}
 
-İhtiyaç duyacağınız diğer üç araç `tiktoken`, `RULER` ve `NoLiMa`. Bunlar
-sürümleriyle değil bağlantılarıyla @sec-baglam-muhendisligi-derinlesme'te yer
-alıyor.
+Bağlantılar @sec-baglam-muhendisligi-derinlesme'te.
 
 ## Lab: bir ajanın token kullanımını kaliteyi izleyerek kısın {#sec-baglam-muhendisligi-lab}
 
-Bu adımların sırası önemli — ölçün, sonra kesin, sonra yeniden ölçün. Başka bir
+Bu adımların sırası önemli: ölçün, sonra kesin, sonra yeniden ölçün. Başka bir
 sırayla yapmak, hangi adımdan geldiğini bilemeyeceğiniz tasarruflar üretir.
 Önce ölçülen maliyete en büyük katkıyı yapan ve güvenle azaltılabilen
-kategoriyi küçültün. Bu her zaman en çok token'ı olan kategori değildir: bir
-token'ın maliyetini önbellek isabet oranı ve token fiyatları belirler. 2–5. adımlar olağan adayları sıralıyor; kendi
-ölçümünüz farklı bir sıra gösteriyorsa ölçümünüze uyun. Her değişikliğin
-token, fatura, gecikme ve görev başarısı üzerindeki etkisini aynı testte ölçün
-ve kabul edilebilir kaybı baştan belirleyin: küçük bir değerlendirmede fark
-görülmemesi, kayıp olmadığı anlamına gelmez.
+kategoriyi küçültün. Bu her zaman en çok token'ı olan kategori değildir; bir
+token'ın maliyetini önbellek isabet oranı ve token fiyatları belirler. 2–5.
+adımlar olağan adayları sıralıyor; kendi ölçümünüz farklı bir sıra
+gösteriyorsa ölçümünüze uyun. Her değişikliğin token, fatura, gecikme ve görev
+başarısı üzerindeki etkisini aynı testte ölçün ve kabul edilebilir kaybı
+baştan belirleyin. Küçük bir değerlendirmede fark görülmemesi, kayıp olmadığı
+anlamına gelmez.
 
-### Adım 1 — kategori bazında bütçeyi kurun
+### Adım 1 · Kategori bazında bütçeyi kurun
 
 Gerçek bir çalıştırmaya ölçüm ekleyin. Her model çağrısında sağlayıcının
 raporladığı girdi ve çıktı token'larını, önbellekten okunan ve önbelleğe
-yazılan token'ları saklayın. Sonra bunları şu kategoriler için yaptığınız
-yerel tahminlerle uzlaştırın: sistem prompt'u, araç tanımları, erişilen
-belgeler, araç sonuçları, konuşma geçmişi. Yerel tokenizer sayımı faturadaki
-sayımla aynı olmayabilir; sohbet şablonu ve araç şeması ayrı sayılabilir. Her
-sayının yanına maliyetini de yazın; toplam fiyatı sağlayıcının gerçek
-tarifesiyle, önbellekten okunan ve okunmayan girdi token'larını ayrı
-fiyatlayarak hesaplayın. Tabloyu yazdırın. Tekniklere atlamayın; bu
-adımın amacı, hangi kategorinin en büyük olduğu konusunda yanıldığınızı
-görmenizdir.
+yazılan token'ları ve modele giden son metni saklayın. Sonra bunları şu
+kategoriler için yaptığınız yerel tahminlerle uzlaştırın: sistem prompt'u,
+araç tanımları, erişilen belgeler, araç sonuçları, konuşma geçmişi, zorunlu
+kısıtlar ve yanıt payı. Yerel tokenizer sayımı faturadaki sayımla aynı
+olmayabilir; sohbet şablonu ve araç şeması ayrı sayılabilir. Her sayının
+yanına maliyetini de yazın; toplam fiyatı sağlayıcının gerçek tarifesiyle,
+önbellekten okunan ve okunmayan girdi token'larını ayrı fiyatlayarak
+hesaplayın. Tabloyu yazdırın. Tekniklere atlamayın; bu adımın amacı, hangi
+kategorinin en büyük olduğu konusunda yanıldığınızı görmenizdir.
 
-### Adım 2 — faturada ağır basıyorsa sabit maliyetleri düzeltin
+### Adım 2 · Faturada ağır basıyorsa sabit maliyetleri düzeltin
 
-Sistem prompt'u ve araç tanımları *her* çağrıda yeniden gönderilir, dolayısıyla
-token'ları adım sayısıyla çarpılır. Fatura ise ayrı bir konu: önbelleğe
-alınan bir ön ek, ilk çağrı fiyatının bir kesriyle faturalanır (bkz.
-@sec-baglam-muhendisligi-cache). Bu yüzden onları ilk sıraya koymadan önce
-önbellek isabet oranına ve token fiyatlarına bakın. Ölçülen maliyette gerçekten
-ağır basıyorlarsa bu genellikle en ucuz büyük tasarruftur: kullanılmayan
-araçları budayın ve birikmiş talimatları silin. Ama nadir kullanılan bir araç,
-nadir ama kritik bir görevde gerekebilir: kaldırmadan önce ona ihtiyaç duyan
-görev dilimini ve o görevlerin başka bir erişim yolunu belirleyin, değişikliği
-de ayrı ölçün.
+Sistem prompt'u ve araç tanımları *her* çağrıda yeniden gönderilir,
+dolayısıyla token'ları adım sayısıyla çarpılır. Fatura ise ayrı bir konu:
+önbelleğe alınan bir ön ek, ilk çağrı fiyatının bir kesriyle faturalanır
+(bkz. @sec-baglam-muhendisligi-cache). Bu yüzden onları ilk sıraya koymadan
+önce önbellek isabet oranına ve token fiyatlarına bakın. Ölçülen maliyette
+gerçekten ağır basıyorlarsa bu genellikle en ucuz büyük tasarruftur:
+kullanılmayan araçları budayın ve birikmiş talimatları silin. Ama nadir
+kullanılan bir araç, nadir ama kritik bir görevde gerekebilir. Kaldırmadan
+önce ona ihtiyaç duyan görev dilimini ve o görevlerin başka bir erişim yolunu
+belirleyin, değişikliği de ayrı ölçün.
 
-### Adım 3 — araçların döndürdüğünü kısın
+### Adım 3 · Araçların döndürdüğünü kısın
 
-@sec-arac-tasarimi'e göre bütün kayıtlar yerine görevin ihtiyaç duyduğu alanları
-döndürün. Yeniden ölçün. *Biçimi* de kontrol edin: ajanın çoğu zaman yalnızca
-iki satırını okuduğu 40 satırlık bir sonuç sayfalanmaya adaydır. Ama kalan
-satırlar başka bir görevde gerekebilir ve sessizce kesilmiş bir sonuç yanlış
-cevaba yol açar: büyük sonuçları toplam satır sayısı, sonraki sayfanın
-işaretçisi ve kaynak kimliğiyle sayfalayın; görev doğruluğunu ve fazladan
-çağrı yükünü yeniden ölçün.
+@sec-arac-tasarimi'e göre bütün kayıtlar yerine görevin ihtiyaç duyduğu
+alanları döndürün ve yeniden ölçün. *Biçimi* de kontrol edin: ajanın çoğu
+zaman yalnızca iki satırını okuduğu 40 satırlık bir sonuç sayfalanmaya
+adaydır. Ama kalan satırlar başka bir görevde gerekebilir ve sessizce
+kesilmiş bir sonuç yanlış cevaba yol açar. Büyük sonuçları toplam satır
+sayısı, sonraki sayfanın işaretçisi ve kaynak kimliğiyle sayfalayın; görev
+doğruluğunu ve fazladan çağrı yükünü yeniden ölçün. Kararı etkileyen
+alanları (`erisilebilir` gibi) kısaltmada korumayı unutmayın.
 
-### Adım 4 — okuma ağırlıklı bir alt görevi yalıtın
+### Adım 4 · Okuma ağırlıklı bir alt görevi yalıtın
 
 Girdisi büyük, çıktısı küçük olan adımı seçin. Kendi bağlamında çalıştırın ve
-yalnızca sonucu döndürün. Bunu bir pilot olarak yapın ve ebeveyn ile alt
-yürütmenin toplam token'ını, faturasını, gecikmesini ve kanıt kaybını birlikte
-karşılaştırın; net kazanç, ebeveynde kalan çağrı sayısına ve alt görevin kendi
-bedeline bağlıdır.
+yalnızca sonucu döndürün; zorunlu kısıtları devir mesajına yazın. Bunu bir
+pilot olarak yapın ve ebeveyn ile alt yürütmenin toplam token'ını, faturasını,
+gecikmesini ve kanıt kaybını birlikte karşılaştırın. Net kazanç, ebeveynde
+kalan çağrı sayısına ve alt görevin kendi bedeline bağlıdır.
 
-### Adım 5 — olguları birebir tutarak geçmişi sıkıştırın
+### Adım 5 · Kısıtları ve olguları birebir tutarak geçmişi sıkıştırın
 
-Son N adımdan eskisini özetleyin. Kritik olguları özetten önce, kaynakla
-doğrulanmış ve kaynak kimliği taşıyan yapılandırılmış bir kayıt olarak çıkarın
-ve özetleyicinin o kayda dokunmasına izin vermeyin. N = 3, 5 ve 10 için
-doğruluğu ve maliyeti aynı görevlerde karşılaştırın.
+Son N adımdan eskisini özetleyin. Zorunlu kısıtları ve kritik olguları
+özetten önce, kaynakla doğrulanmış ve kaynak kimliği taşıyan yapılandırılmış
+bir kayıt olarak çıkarın ve özetleyicinin o kayda dokunmasına izin vermeyin.
+N = 3, 5 ve 10 için doğruluğu ve maliyeti aynı görevlerde karşılaştırın.
+Kısaltmadan sonraki kaybı ayrıca ölçün: her konuşmada kısıt modele giden
+metinde duruyor mu ve kısıtı karşılamayan seçenek eleniyor mu?
 
-### Adım 6 — yalnızca token'ları değil doğruluğu da yeniden ölçün
+### Adım 6 · Yalnızca token'ları değil doğruluğu da yeniden ölçün
 
 Yukarıdaki her adım sessizce doğruluğa mal olabilir. Değerlendirmenizi
 çalıştırın. Boyutunu @sec-llm-degerlendirme'deki gibi, kabul edilemeyecek en
-küçük düşüşe göre planlayın: 30 maddelik bir küme büyük bir kırılmayı
+küçük düşüşe göre planlayın. 30 maddelik bir küme büyük bir kırılmayı
 gösterebilir, ama önemsediğiniz küçük gerilemeleri saptamak için genellikle
-güçsüzdür. Küçük bir pilotla büyük kırılmaları bulun, birbirine yakın
+güçsüzdür. Küçük bir pilotla büyük kırılmaları bulun; birbirine yakın
 seçenekler için daha geniş, eşleştirilmiş bir küme kullanın. Token ve kalite
-farklarını belirsizlikleriyle birlikte raporlayın. Dört puana mal olan %60'lık bir token azalması buna değebilir de
-değmeyebilir de, ama iki sayı olmadan o konuşmayı yapamazsınız.
+farklarını belirsizlikleriyle birlikte raporlayın. Dört puana mal olan %60'lık
+bir token azalması buna değebilir de değmeyebilir de, ama iki sayı olmadan o
+konuşmayı yapamazsınız.
 
 ### Neyi teslim edeceksiniz
 
 Öncesi ve sonrasıyla kategori tablosunu, önbellek ve fatura sütunlarıyla
 birlikte; adım başına token azalmasını ve fatura farkını (ikisi aynı şey
 değildir); toplam gecikmeyi; her aşamada aralıklı, eşleştirilmiş görev
-başarısını ve kritik hata dilimlerini — ortalama doğruluk kritik kayıpları
-gizleyebilir —; seçtiğiniz değişikliğin baştan belirlediğiniz kabul marjına
-uyup uymadığını; ve yalnızca birini tutabilseydiniz hangi adımı tutacağınıza
-dair bir cümleyi.
+başarısını ve kritik hata dilimlerini (ortalama doğruluk kritik kayıpları
+gizleyebilir); kısıt korunma oranını; seçtiğiniz değişikliğin baştan
+belirlediğiniz kabul marjına uyup uymadığını; ve yalnızca birini
+tutabilseydiniz hangi adımı tutacağınıza dair bir cümleyi.
 
 ## Alıştırmalar {#sec-baglam-muhendisligi-alistirmalar}
 
 1. **Bütçe tablosu.** Gerçek bir ajan çalıştırmasına ölçüm ekleyin ve her
    kategori için kullanılan token sayısını çıkarın. Bakmadan önce hangi
-   kategorinin en büyük olacağını yazın. Çoğu insan yanılıyor.
-2. **Adımlarla çarpın.** Sistem prompt'unuzu ve araç tanımlarınızı alın ve token
+   kategorinin en büyük olacağını yazın.
+   **Teslim:** tahmin ve ölçüm sütunları olan kategori tablosu.
+   **Başarı ölçütü:** tahmin ölçümden önce yazılmış; yerel sayım ile
+   sağlayıcının raporladığı sayı arasındaki fark ayrı bir satırda
+   açıklanmış.
+2. **Adımlarla çarpın.** Sistem prompt'unuzun ve araç tanımlarınızın token
    sayılarını çalıştırma başına ortalama model çağrısı sayısıyla çarpın. O
-   sayı ham gönderim miktarıdır, budamanın değeri değil: faturadaki gerçek
-   tasarrufu önbellek isabeti ve fiyatla ayrıca hesaplayın, budamanın
-   doğruluğa etkisini de ayrı ölçün.
-3. **NIAH testinizi yeniden ifade edin.** Uzun bağlam değerlendirmeniz varsa
-   soruları, cevaplarla ayırt edici hiçbir kelime paylaşmayacak şekilde yeniden
-   yazın. Yeniden çalıştırın. İki eğriyi de raporlayın.
-4. **Bir adımı yalıtın.** En okuma ağırlıklı alt görevinizi bulun, ayrı bir
-   bağlamda çalıştırın ve ebeveynin token sayısını öncesi ve sonrasıyla ölçün.
-5. **Sıkıştırmayı bilerek bozun.** Cevabın ihtiyaç duyduğu bir sayı içeren bir
-   transkripti sıkıştırın ve sayının sağ çıkıp çıkmadığını kontrol edin. Sonra
-   yapılandırılmış olgu listesini ekleyin ve yeniden kontrol edin.
-6. **İsabet oranı denetimi.** Önceden yüklediğiniz her şey için gerçekte ne
+   sayı ham gönderim miktarıdır, budamanın değeri değil.
+   **Teslim:** ham gönderim, önbellekli fatura tahmini ve budamanın doğruluğa
+   etkisi.
+   **Başarı ölçütü:** token farkı ile fatura farkı ayrı raporlanmış;
+   doğruluk değişimi bir aralıkla verilmiş.
+3. **Sekiz turluk görüşme ve tek test.** Oda vakasında sekiz turluk bir
+   görüşme yazın; ilk mesaj erişim kısıtını taşısın. Görüşmeyi bir
+   özetleyiciyle ya da elle özetleyin. Sonra erişilebilirlik koşulunu ölçen
+   tek bir test yazın (bölümdeki `test_kisit_korunur` kalıbı başlangıç
+   olabilir).
+   **Teslim:** özet, test kodu ve testin üç strateji (son mesajlar, özet,
+   sabit kısıt) için sonucu.
+   **Başarı ölçütü:** koşul modele giden metinde açık biçimde kalıyor ve
+   uygun olmayan seçenek (`MK-201`) eleniyor. Salt metin kısalığı puan
+   değildir. Kullanıcı ertesi gün yeniden yazdığında bu kısıtın hatırlanıp
+   hatırlanmayacağı @sec-bellek'nın konusudur.
+4. **NIAH testinizi yeniden ifade edin.** Uzun bağlam değerlendirmeniz varsa
+   soruları, cevaplarla ayırt edici hiçbir kelime paylaşmayacak şekilde
+   yeniden yazın ve iğneyi başta, ortada ve sonda deneyin.
+   **Teslim:** literal ve yeniden ifade edilmiş iki eğri, konuma göre ayrı.
+   **Başarı ölçütü:** her koşulda sunucunun raporladığı token sayısı, bağlam
+   uzunluğu ayarı ve iğnenin giden metinde bulunduğu kayıtlı.
+5. **Bir adımı yalıtın.** En okuma ağırlıklı alt görevinizi bulun, ayrı bir
+   bağlamda çalıştırın.
+   **Teslim:** ebeveynin token sayısı öncesi ve sonrasıyla, alt yürütmenin
+   kendi bedeliyle birlikte.
+   **Başarı ölçütü:** net (brüt değil) fark raporlanmış; zorunlu kısıtların
+   devir mesajında bulunduğunu doğrulayan bir kontrol var.
+6. **Sıkıştırmayı bilerek bozun.** Cevabın ihtiyaç duyduğu bir kimlik ya da
+   sayı içeren bir transkripti (ör. `RZ-1042`) sıkıştırın ve sağ çıkıp
+   çıkmadığını kontrol edin. Sonra yapılandırılmış olgu listesini ekleyin ve
+   yeniden kontrol edin.
+   **Teslim:** iki koşulun karşılaştırması.
+   **Başarı ölçütü:** olgu listesiyle kimlik her denemede birebir korunuyor;
+   listesiz koşulda kaç denemede kaybolduğu sayılmış.
+7. **İsabet oranı denetimi.** Önceden yüklediğiniz her şey için gerçekte ne
    sıklıkla kullanıldığını ölçün; talep üzerine getirmeyi denediğinizde
-   getirme hatalarını ve ek gecikmeyi de. Sabit bir eşik (örneğin "yarının
-   altı") yerine kullanım oranını, mülakat sorularındaki girdi token'ı
-   aritmetiğine, ek gidiş dönüşün gecikmesine ve getirme hatalarının kaliteye
-   etkisine karşı tartarak karar verin.
-7. **Notlar dosyası.** Bir ajana bulguları yazmak zorunda olduğu bir karalama
-   alanı ve bölümleri geri okumak için bir araç verin. Sıkıştırma gerektirecek
-   kadar uzun bir görevde, notlar dosyası olmayan aynı ajana karşı token
-   kullanımını ve doğruluğu karşılaştırın.
+   getirme hatalarını ve ek gecikmeyi de.
+   **Teslim:** her önden yüklenen kalem için kullanım oranı, token payı ve
+   karar (tut / talep üzerine getir).
+   **Başarı ölçütü:** karar sabit bir eşiğe değil; kullanım oranına, mülakat
+   sorularındaki girdi token'ı aritmetiğine, gecikmeye, getirme hatalarına
+   ve tazeliğe dayanıyor.
+8. **Notlar dosyası.** Bir ajana yalnız kendi oturum dizininde bulguları
+   yazmak zorunda olduğu bir karalama alanı ve bölümleri geri okumak için bir
+   araç verin.
+   **Teslim:** sıkıştırma gerektirecek kadar uzun bir görevde, notlar dosyası
+   olan ve olmayan ajanın token kullanımı ve doğruluğu.
+   **Başarı ölçütü:** dosyanın şeması, yazma izni ve saklama süresi yazılı;
+   kritik olgular dosyaya yazıldıktan sonra kaynağına karşı doğrulanmış.
 
 ## Daha derine {#sec-baglam-muhendisligi-derinlesme}
 
-Okumadan önce: bir çalıştırmaya ölçüm ekleyin ve kategori bazında token ve
+Okumadan önce bir çalıştırmaya ölçüm ekleyin ve kategori bazında token ve
 maliyet tablosunu üretin. Yukarıdaki alt bölümlerden hangisine gerçekten
 ihtiyacınız olduğunu o tablo gösterir.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) — Anthropic | bu bölümün konusunu uygulayıcı gözüyle ele alan bir yazı; sıkıştırma ve alt ajan yalıtımı tasarımı dâhil |
-| [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents) — Anthropic | çevredeki mimari ve ek düzenekleri ne zaman *eklememek* gerektiği |
-| [`RULER`](https://github.com/NVIDIA/RULER) | iddia edilen bağlam uzunluğunu etkin olandan ayıran benchmark; kendi modelinizde çalıştırılabilir |
-| [`NoLiMa`](https://github.com/adobe-research/NoLiMa) | sözcüksel örtüşme olmadan kurulmuş iğne kümesi — sade NIAH yerine örnek alınacak değerlendirme |
-| [`tiktoken`](https://github.com/openai/tiktoken) | token saymak, buradaki her şeyin birinci adımı. Yalnızca OpenAI'ın model ailelerinin tokenizer'larını içerir; başka modeller için modelin kendi tokenizer'ını ya da API'nin raporladığı token sayılarını kullanın |
-| [`langgraph`](https://github.com/langchain-ai/langgraph) | biriken bir liste yerine açık bir nesne olarak durum; bu da sıkıştırmayı bir tasarım kararı yapar |
+**Kısa rota.** Uzun bağlam iddialarını kendiniz sınamak istiyorsanız iki
+depoyla başlayın:
 
-: Makalelerin ötesi {tbl-colwidths="[42,58]"}
+- **[RULER](https://github.com/NVIDIA/RULER)** · NVIDIA · kod deposu · orta.
+  Görev ailelerinden (iğne bulma, çok adımlı izleme, toplulaştırma) birer
+  tane seçip aynı uzunlukta çalıştırın; böylece uzunluk etkisini görev
+  biçiminin etkisinden ayırırsınız.
+- **[NoLiMa](https://github.com/adobe-research/NoLiMa)** · Adobe Research · kod
+  deposu · orta. Deponun örneklerinden soru ile iğne arasında sözcük
+  eşleşmesi zayıf olan birini seçin ve kendi verinizde benzerini kurun.
+
+**İlk önce bunlar**
+
+- **[Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)**
+  · Anthropic · blog · başlangıç. Bu bölümün konusunu uygulayıcı gözüyle ele
+  alıyor; sıkıştırma, not tutma ve alt ajan yalıtımı kısımlarına bakın.
+- **[Context Rot](https://www.trychroma.com/research/context-rot)** · Chroma
+  (Hong ve ark.) · teknik rapor · başlangıç-orta [@hong2025contextrot].
+  Girdi büyüdükçe basit görevlerde bile performansın nasıl değiştiğini
+  ölçüyor; deney tasarımı kısmı kendi testinizi kurarken örnek olur.
+- **[Building effective agents](https://www.anthropic.com/research/building-effective-agents)**
+  · Anthropic · blog · başlangıç. Çevredeki mimari ve ek düzenekleri ne
+  zaman *eklememek* gerektiği.
+
+**Uygulama yapmak isteyenler için**
+
+- **[tiktoken](https://github.com/openai/tiktoken)** · OpenAI · kod deposu ·
+  başlangıç. Token saymak, buradaki her şeyin ilk adımı. Yalnızca OpenAI
+  model ailelerinin tokenizer'larını içerir; başka modeller için modelin
+  kendi tokenizer'ını ya da API'nin raporladığı token sayılarını kullanın.
+- **[LangGraph](https://github.com/langchain-ai/langgraph)** · LangChain ·
+  kod deposu · orta. Durumu biriken bir liste yerine açık bir nesne olarak
+  tutmak; bu da sıkıştırmayı ve sabit blokları bir tasarım kararı yapar.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[RULER: What's the Real Context Size of Your Long-Context Language Models?](https://arxiv.org/abs/2404.06654)**
+  · Hsieh ve ark. · makale · orta [@hsieh2024ruler]. İddia edilen bağlam
+  uzunluğunu etkin olandan ayıran benchmark; görev tanımları ve eşik seçimi
+  kısmına bakın.
+- **[NoLiMa: Long-Context Evaluation Beyond Literal Matching](https://arxiv.org/abs/2502.05167)**
+  · Modarressi ve ark. · makale · ileri [@modarressi2025nolima]. İğne
+  testinin sözcüksel örtüşme yüzünden nasıl kolaylaştığını gösteriyor.
+- **[Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172)**
+  · Liu ve ark. · makale · orta [@liu2024lost]. Konum etkisinin ölçüldüğü
+  temel çalışma; erişim deneyinin tasarımına bakın.
+
+İkinci katman olarak, metinde dayanılan diğer çalışmalar:
 
 | konu | kaynak |
 |:--|:--|
-| iddia edilen bağlam uzunluğuna karşı etkin olan | @hsieh2024ruler |
-| iğne testinin gizledikleri | @modarressi2025nolima |
-| uzun bağlamlarda konum etkileri | @liu2024lost |
 | başlı başına zarar kaynağı olarak ilgisiz bağlam | @shi2023large |
 | sabit bir pencereyi işletim sisteminin belleği gibi yönetmek, bağlamı içeri ve dışarı sayfalamak | @packer2023memgpt |
 | daha uzun bir prompt'un alternatifi olarak erişim | @lewis2020rag |
-| bağlam çürümesi adını yaygınlaştıran ve onu ölçen rapor | @hong2025contextrot |
 
-: Birincil kaynaklar {tbl-colwidths="[46,54]"}
+: Diğer birincil kaynaklar {tbl-colwidths="[60,40]"}
 
 Bu kaynaklar dış bulguları açıklar; bu bölümün kendi yerel deneyinin kayıtları
 ise yayımlanmadı: 60 görevin kimlikleri, dikkat dağıtıcı belgeler, tam
 prompt'lar, `num_ctx` ve sunucunun raporladığı token sayıları, her koşuldaki
-yanıtlar ve eşleştirilmiş karşılaştırma kodu. @sec-baglam-muhendisligi-curume'deki
-eğri ve p değerleri bunlar olmadan bağımsız olarak doğrulanamaz.
+yanıtlar ve eşleştirilmiş karşılaştırma kodu.
+@sec-baglam-muhendisligi-curume'teki eğri ve p değerleri bunlar olmadan
+bağımsız olarak doğrulanamaz.
 
 ## Akılda kalması gerekenler {#sec-baglam-muhendisligi-ozet}
 
-- **Pencere bir kap değil bir bütçedir.** İkisine de bakın: girdinin sığıp
-  sığmadığına ve her parçanın maliyetini hak edip etmediğine. Tüm geçmişi her
-  model çağrısında yeniden gönderen bir döngüde düzenlenmemiş bir bağlam adım
-  sayısıyla çarpılır; önbellek ve bağlam yönetimi gerçek bedeli değiştirir.
-- **Kesmeden önce ölçün.** Kategori bazında token'lar — sistem prompt'u, araç
+- **Bağlamda tutulacak bilgiyi ihtiyaç olunca alınacak bilgiden ayırın.**
+  Görev, zorunlu kısıtlar ve doğrulanmış olgular her çağrıda bağlamda durur.
+  Değişken veri (oda doluluğu), uzun belgeler ve eski araç çıktıları ihtiyaç
+  anında, tercihen bir kimlik üzerinden getirilir.
+- **Pencere bir kap değil, bir bütçedir.** Girdi ve cevap aynı pencereyi
+  paylaşır; yanıt payını baştan ayırın. Hesap negatif çıktığında neyin
+  kısalacağına siz karar verin; sessiz kesme ilk mesajdaki kısıtı ilk atabilir.
+- **Zorunlu kısıtları özetten çıkarıp sabitleyin ve test edin.** Bu bölümün
+  temsilî konuşmasında son mesajları tutan strateji kısıtı ancak hiç
+  kısaltmadığında korudu; sabit blok 12 birimlik bedelle her bütçede korudu.
+  Başarı ölçütü metnin kısalığı değil, kısıtın kalması ve uygun olmayan
+  seçeneğin elenmesidir.
+- **Kesmeden önce ölçün.** Kategori bazında token'lar: sistem prompt'u, araç
   tanımları, erişilen belgeler, araç sonuçları, geçmiş. En büyük kategori çoğu
   zaman başta tahmin edilen kategori değildir. Sabit maliyetler çalıştırma
-  başına değil *çağrı* başına ödenir; ama önbelleğe alınan ön ek indirimli
-  faturalanır, bu yüzden kategorileri ölçülen maliyete göre sıralayın.
-- **İddia edilen bir bağlam uzunluğu bir kapasitedir, bir yetkinlik değil.** 32K
-  veya fazlasını iddia eden 17 model içinde yalnızca yarısı 32K'da, RULER'ın
-  kendi başarı eşiğine göre dayandı [@hsieh2024ruler]. Etkin uzunluk görevle ve
-  eşikle değişir; kendi görevinizde ölçün.
-- **Needle-in-a-haystack kolay testtir.** Bu kitaptaki koşularda yüksek sonuç
-  verdi: @sec-rag'nin erişim koşusu her konumda ve boyutta %100 aldı; bu
-  bölümün 60 görevlik sürümü ise monoton bir düşüş olmadan %88,3 ile %100
-  arasında kaldı — ikisi de soruyla nadir bir ifade paylaşan bir iğneyle. Bu,
-  başka bir modelin geçeceğinin garantisi değildir; geçtiğinde de yalnızca
-  nadir anahtar bulmayı gösterir. O örtüşmeyi kaldırın, **13 modelin 11'i
-  32K'da kısa bağlam baseline'ının yarısının altına düşüyor**; istisnalardan
-  biri olan GPT-4o bile %99,3'ten %69,7'ye iniyor [@modarressi2025nolima].
-  Yeniden ifade edilmiş ve çok olgulu sorularla da değerlendirin.
-- **Yalıtım, *biçim doğruysa* güçlü bir kaldıraç olabilir.** Kendi bağlamındaki
-  okuma ağırlıklı bir alt görev, okuduğu her şey yerine kısa bir sonuç ve
-  kaynak işaretçileri döndürür. Brüt kazanç, okunan token'ların ebeveynde kalan
-  çağrılarla çarpımıdır; net kazanç, alt görevin kendi çağrıları, önbellek ve
-  kanıt ihtiyacı hesaba katıldıktan sonra kalandır. @sec-cok-ajanli bir
-  maliyet modeliyle bunun nerede tersine dönebileceğini gösteriyor: 200
-  token'lık sonuçlar üreten altı adım, üç uzman ve bir koordinatörle ham prompt
-  token'ında **1,20 kat** pahalıya
-  geliyor — çünkü ajan başına sabit maliyet fazladan ödeniyor; 3.000 token'lık
-  sonuçlar üreten yirmi dört adım ise üçte iki tasarruf sağlıyor. Büyük girdi,
-  küçük çıktı, çok sayıda kalan adım — üçü birden yoksa tasarruf beklemeyin.
-- **Sıkıştırma kayıplıdır ve kaybı çoğu zaman önceden siz seçersiniz.** Görevi
-  ve cevap için gereken doğrulanmış olguları kaynak kimlikleriyle kayıpsız
-  tutun, uzun araç çıktılarını bir işaretçinin arkasına koyun, kararları
-  özetleyin, tüketilmiş sonuçları düşürüp neden elendiklerini tek satırla
-  tutun, çözülmüş hataların stack trace'lerini düşürün — aynı hatanın
-  tekrarını önleyeceği yerde tek satırlık bir ders bırakarak. Kritik değerleri
-  özetleyiciye bırakmayın; kaynaktan doğrulanmış bir olgu kaydında tutun.
-- **Payload yerine tanımlayıcıyı tercih edin.** Bir işaretçi çoğu zaman bir
-  belgeden çok daha kısadır — ikisini de kendi tokenizer'ınızla sayın — ve
-  birçok işaretçinin gösterdiği içerik hiç getirilmeyebilir. Neyi önceden
-  yükleyeceğinizi kullanım oranına, gecikmeye ve getirme hatalarına bakarak
-  seçin.
-- **Verinin yapısı olduğunda yapıyı sorgulayın.** Tablolar üzerindeki
-  toplamalar, join'ler ve birebir kayıt aramaları için yetkili ve sınırlanmış
-  bir şema sorgusu, satırları parçalayıp embedding'e çevirmekten genellikle
-  iyidir; kod ya da düzyazı üzerinde anlamsal arama ise ayrı bir görevdir.
-  Çoğu sistem ikisini yan yana kullanır; aracı gerçek görev doğruluğuna göre
-  seçin.
+  başına değil *çağrı* başına ödenir; önbelleğe alınan ön ek indirimli
+  faturalandığı için kategorileri ölçülen maliyete göre sıralayın.
+- **Uzun bağlamdaki bir hatada ilk kontrol, girdinin modele ulaşıp
+  ulaşmadığıdır.** Sunucunun saydığı token'ı, bağlam uzunluğu ayarını ve giden
+  metni kontrol edin; konumu ancak sonra, aynı bilgiyi başta, ortada ve sonda
+  deneyerek yorumlayın.
+- **İddia edilen bir bağlam uzunluğu bir kapasitedir, bir yetkinlik değil.**
+  32K veya fazlasını iddia eden 17 model içinde yalnızca yarısı 32K'da,
+  RULER'ın kendi başarı eşiğine göre dayandı [@hsieh2024ruler]. Etkin uzunluk
+  görevle ve eşikle değişir; kendi görevinizde ölçün.
+- **Needle-in-a-haystack kolay testtir.** @sec-rag'nin erişim koşusu her
+  konumda ve boyutta %100 aldı; bu bölümün 60 görevlik sürümü, prompt'un
+  tamamı modele ulaştıysa, monoton bir düşüş olmadan %88,3 ile %100 arasında
+  kaldı. O örtüşmeyi kaldırın: **13 modelin 11'i 32K'da kısa bağlam
+  baseline'ının yarısının altına düşüyor** [@modarressi2025nolima].
+- **Yalıtım, biçim doğruysa güçlü bir kaldıraçtır.** Büyük girdi, küçük
+  çıktı, çok sayıda kalan adım: üçü birden yoksa tasarruf beklemeyin. Alt
+  ajan ebeveynin sabit bloğunu görmez; kısıtları devirde açıkça iletin.
+- **Verinin yapısı olduğunda yapıyı sorgulayın.** Süzme, toplama ve join için
+  yetkili ve sınırlanmış bir şema sorgusu, satırları embedding'e çevirmekten
+  genellikle iyidir; kod ya da düzyazı üzerinde anlamsal arama ise ayrı bir
+  görevdir.
+
+Bu bölüm tek bir çalıştırmanın içinde kaldı: kısıt, konuşma sürdüğü sürece
+pencerede tutulacak bir bilgiydi. Öğrenci ertesi gün yeniden yazdığında ne
+olacak? “Tekerlekli sandalye erişimi gerekli” bilgisi hatırlanmalı mı, kimin
+izniyle ve ne kadar süre? “Genelde Merkez'e giderim” gibi bir tercih bir gün
+değişirse eski kayıt ne olur? Oturum sınırını aşan bu bilgiler @sec-bellek'nın
+konusu.
+
+*Bu bölümün İngilizce sürümü: [Chapter 25 — Context Engineering](../../en/chapters/25-context-engineering.html).*
