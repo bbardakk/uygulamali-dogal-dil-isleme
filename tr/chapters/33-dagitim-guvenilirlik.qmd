@@ -1,260 +1,186 @@
 # Dağıtım Topolojileri ve Güvenilirlik {#sec-dagitim}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 33. bölüm](../../en/chapters/33-deployment-reliability.html).
-Bölümde yaklaşık bir dakikalık hesaplama gerektiren tek bir küçük ölçüm var: üç
-görev ve üç örnekleme koşulunda, aynı araç çağrısının sekizer kez bağımsız
-olarak yeniden üretilmesi (72 model çağrısı). Bu, gerçek bir iş akışı yeniden
-denemesinde yan etkilerin tekrarlanma oranını değil, aynı adım yeniden
-üretildiğinde argümanların ne kadar değişebildiğini gösteren bir örnektir. Geri kalan her şey,
-belirlenimci olmayan bir çağırana uygulanmış sıradan dağıtık sistem pratiği;
-bunlar yeniden türetilmek yerine kaynak gösterilerek aktarılıyor. Yazılım:
-`ollama` 0.24.0, `llama3.2:3b` servis ediyor; Python 3.14.5, Apple Silicon.
-:::
+Bölüm 1'deki müşteri mesajı artık üretimde işleniyor: “Siparişim teslim
+edilmiş görünüyor ama paket bende yok.” Destek ajanı `TR-42` siparişini buldu.
+Kargo kaydının “teslim edildi” dediğini gördü ve kayıtla müşterinin beyanı
+arasındaki çelişkiyi müşteriye açıkladı. Bir iade talebi açmayı önerdi; müşteri
+arayüzdeki düğmeyle onayladı. Çalışma zamanı şu çağrıyı gönderdi:
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
-
-- dağıtım biçimini süre, veri yeri, denetim ve işletme kısıtlarına göre
-  seçebilirsiniz;
-- konuşma durumunun yerini ve bunun ölçeklemeye etkisini belirleyebilirsiniz;
-- uzun işleri ilerleme bildirimi ve iptal desteğiyle yürütebilirsiniz;
-- dayanıklı yürütmeyi (durable execution: tamamlanan adımları kaydedip kesintiden
-  sonra kaldığı yerden sürdürme) benimsemeden önce onun araç kodunuzdan neler
-  beklediğini söyleyebilirsiniz;
-- yan etkili bir adımı idempotency (aynı istek tekrarlandığında ek etki
-  doğmaması) anahtarıyla güvenle yeniden denenebilir kılabilirsiniz;
-- her araç için telafi eylemini yazabilir ve hiç telafisi olmayanı
-  belirleyebilirsiniz;
-- bir oturumu adım, token ve wall-clock süresi (gerçekte geçen süre) cinsinden
-  sınırlayabilirsiniz;
-- yeni bir ajan sürümünü kanarya ölçümü ve önceden kararlaştırılmış bir geri
-  alma (rollback) kuralıyla yayına alabilirsiniz.
-
-## Ajan gerçekte nerede koşuyor {#sec-dagitim-nerede}
-
-İlk karar sıkıcı bir karar ve takımlar onu çoğu zaman alışkanlıkla veriyor. Üç
-biçim var; doğru seçimin yolu, hangi kısıtın bağlayıcı olduğunu açıkça söylemek.
-Yönetilen çalışma zamanına örnek olarak bulut sağlayıcılarının ajan barındırma
-hizmetleri verilebilir: yazım anında Amazon Bedrock AgentCore Runtime ya da
-Google Cloud'un Agent Runtime'ı (eski adıyla Vertex AI Agent Engine).
-Tablodaki kazanımlar ve kısıtlar tipiktir, ürüne ve sürüme göre değişir:
-yönetilen çalışma zamanları oturum, iz ve yeniden denemeyi farklı düzeylerde
-sunar; sunucusuz işlevlerin süre sınırı platformdan platforma farklıdır.
-Seçtiğiniz ürünün güncel belgesinden doğrulayın.
-
-| | ne elde edersiniz | neyden vazgeçersiniz | ne zaman seçilir |
-|:--|:--|:--|:--|
-| **Yönetilen ajan çalışma zamanı** | oturum durumu, yeniden denemeler, ölçeklenme ve izler (trace) — hiçbirini kendiniz yazmadan | döngü üzerindeki denetim, kendi ağınızda koşma imkânı ve taşınabilirlik | yayına alma hızı denetimden daha önemliyse ve hiçbir data residency (verinin tutulduğu ve işlendiği ülke ya da bölge) kuralı engellemiyorsa |
-| **Kendi konteynerleriniz** | döngünün, ağın ve veri yolunun tam denetimi | oturum depolamasını, iptali, yeniden deneme semantiğini ve gözlemlenebilirliği kendiniz kurmak | data residency ya da mevcut bir platform gerekli kılıyorsa — daha ciddi hissettirdiği için değil |
-| **Sunucusuz işlevler** | sıfıra ölçeklenme ve boşta maliyet olmaması | uzun koşular, çünkü yürütme süresi platforma göre sınırlıdır (bir kuyrukla birlikte kullanılabilir) | trafik ani sıçramalar yapıyorsa ve her görev saniyeler içinde bitiyorsa |
-
-: Üç biçim ve birini seçmesi gereken kısıt
-{tbl-colwidths="[20,28,28,24]"}
-
-[Takımları en çok şaşırtan üçüncüsü.]{.hl} Bir ajan döngüsü bir istek işleyicisi
-değildir: dakikalar sürebilir ve yürütmeyi birkaç saniyeyle sınırlayan bir
-platform onu, araçlar zaten çalıştıktan sonra, yarı yolda öldürür. Görev
-süresini istemci, geçit ve platform zaman aşımlarıyla karşılaştırın; kısa ya da
-sınırlandırılmış bir iş akışı bağlantı ömrü içinde bitebilir. Sınır içinde
-güvenle bitmiyorsa işi kalıcı bir kayıtla asenkron yürütün — kimlik, durum ve
-iptal ucuyla, tipik olarak bir kuyruğun arkasında. Bu, @sec-dagitim-uzun'ün konusu ve dağıtımda değil, üründe yapılan bir
-değişikliktir.
-
-## Konuşma nerede yaşıyor {#sec-dagitim-durum}
-
-Ajan, mesajlar üzerinde dönen bir döngü olduğuna göre mesajların bir yerde durması
-gerekir. Sağladıkları olanaklar giderek artacak biçimde sıralanmış üç yer var:
-
-**Süreç içinde.** Basit ve hızlı; ama bir oturumun tek bir örneğe (instance)
-ait olması demek. Bir yeniden başlatma, dağıtım ya da scale-in (çalışan örnek
-sayısının azaltılması) konuşmaları kaybettirebilir. Çok örnekli bir dağıtımda
-yük dengeleme de bir kullanıcıyı tek bir örneğe sabitlemek, yani tüm isteklerini
-aynı örneğe yönlendirmek (sticky session, oturum yapışkanlığı) zorunda kalıyor
-— sonunda değişikliği zorlayan kısıt çoğu zaman bu.
-
-**Bir oturum deposunda.** Döngü her konuşma turunun (turn) başında geçmişi okuyor
-ve sonunda geri yazıyor. Herhangi bir örnek herhangi bir tura hizmet edebiliyor,
-yeniden başlatmalar atlatılabiliyor ve deponun gecikmesi artık her tura ekleniyor.
-Çoğu duruma uyan varsayılan seçenek bu.
-
-**İstemcide.** Çağıran her turda tüm geçmişi gönderiyor. Sunucu gerçekten
-durumsuz ve zahmetsizce ölçeklenebilir hâle geliyor. Bedeli, geçmişi taşıyan
-isteğin ağ üzerinden her turda büyümesi ve istemcinin geçmişi
-düzenleyebilmesi; @sec-ajan-guvenligi'nın bu konuda söyleyecekleri var. Geçmiş
-üç yerden de aynı token dizisiyle modele gönderiliyorsa girdi token faturası
-aynıdır (yandaki not). Durumun yerini veri güveni ve gecikmeyle birlikte
-değerlendirin.
-
-::: {.column-margin}
-Bir geçmişi taşımanın token maliyetini hafife almak kolay ve bu, geçmişin
-*nerede* durduğuna bağlı değil. Yirmi turluk bir konuşma son istekte on dokuz
-turu yeniden gönderiyor; her tur yaklaşık aynı sayıda yeni token ekliyorsa ve
-tüm geçmiş her seferinde gönderiliyorsa son prompt (istem) doğrusal, $T$ turluk
-oturumun toplam prompt token'ı ise kabaca $O(T^2)$ büyüyor. Değişken mesaj
-uzunlukları, bağlam sınırı, özetleme ve önbellek bu davranışı değiştirir. Geçmişi ister istemci göndersin ister
-sunucu tarafındaki bir oturum deposu, aynı token dizisi modele ulaştıkça
-aritmetik aynı, çünkü parasını ödediğiniz şey modele ulaşan şey. İstemcide
-tutulan durumun öncelikle değiştirdiği şey, maliyet değil, geçmişi kimin
-düzenleyebileceği — ve @sec-servis'in ölçümleri, bu bir fatura
-sorunu olmadan çok önce prefill'in gecikmeye hâkim olduğunu gösteriyor. Prompt
-önbellekleme tam da burada yardımcı oluyor; yeter ki geçmişe yalnızca sondan
-ekleme yapılsın ve başta değişken hiçbir şey durmasın.
-:::
-
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
-
-- Süreç içi durum ve oturum yapışkanlığı, tek örnekli ya da geçici
-  konuşmalarda gerekmeyebilir.
-- Oturum deposu tek başına dayanıklılık sağlamaz: eşzamanlı güncellemeyi,
-  saklama süresini ve veri korumayı ayrıca tasarlamanız gerekir.
-- Girdi token faturasının üç yerde de aynı olması özetleme, kırpma, önbellek
-  ve sağlayıcının fiyatlandırmasıyla değişir.
-:::
-
-## Bir isteğin ömrünü aşan ajanlar {#sec-dagitim-uzun}
-
-Bir görev dakikalar sürmeye başladığında bunun için bir HTTP bağlantısını açık
-tutmak giderek riskli hâle geliyor: istemciler zaman aşımına uğrayabiliyor, yük
-dengeleyiciler boştaki bağlantıları kesebiliyor ve bir dağıtım o an sürmekte
-olan her şeyi öldürebiliyor. Akış (streaming) ve uygun zaman aşımı ayarlarıyla
-dakikalık bir iş bağlantıda sürdürülebilir; o zaman süreyi ve yeniden bağlanma
-davranışını tanımlayın ve kopma riskini ölçün. Uzun ve yeniden başlatılabilir
-işler için kalıcı bir iş kaydı ve durum ucu çoğu zaman daha sağlamdır.
-
-İşe yarayan biçim, uzun süren işler yürüten her sistemin eninde sonunda vardığı
-biçim. İsteği kabul edin, bir iş kaydı oluşturun, bir kimlik döndürün. Bir işçi
-(worker) işi alsın. İstemci ilerlemeyi yoklasın (polling) ya da ilerlemeye abone
-olsun. Atlanması kolay, sonradan eklenmesi acı verici üç şey:
-
-- **Bir anlamı olan ilerleme.** "Bilinmeyen sayıdaki adımdan 4'üncüsü" ilerleme
-  değildir. Adımı, az önce çağrılan aracı ve şimdiye kadar harcanan token'ları
-  bildirin — bunların izlere dönüştüğü yer @sec-gozlemlenebilirlik'tür.
-- **Gerçekten işi durduran iptal.** Döngünün hiç bakmadığı bir iptal bayrağı
-  süstür. İptal isteğini kalıcı duruma yazın ve döngü onu adımlar ile araç
-  çağrısı sınırlarında okusun. Araç çağrısının ortasında gelen bir iptal,
-  aracın zaten başlattığı yan etkiyi geri alamaz ve iptal edilen çağrı uzak
-  sistemde tamamlanmış olabilir; iptal edilemeyen bir uzak çağrının sonucunu
-  uzlaştırın. Idempotency başka bir şeydir: iptali sağlamaz, yalnızca yeniden
-  denemenin çift etki yaratmasını önler.
-- **Bir dead-letter queue** (tekrar denemelere rağmen işlenemeyen mesajların
-  incelemeye ayrıldığı kuyruk). Tekrar tekrar başarısız olan işler sonsuza dek
-  yeniden denenmek yerine bir insanın göreceği bir yere düşmeli — bu,
-  @sec-dagitim-yeniden-deneme'teki problemin başka bir biçimi.
-
-## Dayanıklı yürütme ve tekrar oynatmanın kodunuzdan istedikleri {#sec-dagitim-dayanikli}
-
-Bir işçi on iki adımlık bir ajan koşusunun yarısında çökerse ne olur? Naif cevap
-— baştan başla — zaten bir şey göndermiş olanlar dâhil her araç çağrısını yeniden
-yürütür.
-
-**Dayanıklı yürütme** motorları buna, tamamlanan her adımı kaydedip çökme
-sonrasında geçmişi tekrar oynatarak (replay) cevap veriyor; tekrar oynatmada
-kaydedilmiş adım sonuçları kullanıldığı için tamamlanma kaydı yazılmış iş
-yeniden yürütülmüyor. Temporal ve Restate bilinen örnekler; fikrin kendisi ajanlardan
-çok daha eskiye dayanıyor.
-
-Bunun size gerçekte ne kazandırdığını tek bir çekince belirliyor. Bir adım ancak sonucu
-kaydedildiğinde tamamlanmış sayılır; dolayısıyla işçi öldüğü anda *koşmakta* olan
-adım yeniden koşar. Araç etkisini gerçekleştirdiyse ve işçi, motor sonucu
-kaydetmeden önce çöktüyse etki iki kez olur. Temporal'ın belgeleri bunu açıkça
-söylüyor: bir etkinlik (activity) bir kez tamamlanmış olarak kaydedilir, ama
-birden fazla kez yürütülebilir. Dayanıklı yürütme, kaydı yazılmış adımların
-yeniden koşmasını ortadan kaldırır; dış etki ile tamamlanma kaydı arasındaki
-pencereyi kaldırmaz, dolayısıyla yan etkili araçlar bu pencereye göre
-tasarlanmalı ve idempotent olmalıdır (@sec-dagitim-idempotans).
-
-Böyle bir motoru benimserken önemli olan motorun kendisi değil, kodunuza
-dayattığı sözleşme:
-
-[Temporal gibi tekrar oynatmalı motorlarda tekrar oynatma, iş akışı işlevinizin
-baştan yeniden koşması ve tamamlanmış her adımın yürütülmek yerine kaydedilmiş
-sonucunu döndürmesi demektir.]{.hl} Tekrar oynatmalı bir motorda bunun
-doğru çalışması için işlevin *belirlenimci* olması gerekiyor: aynı geçmiş, aynı
-karar dizisi. Saati okumak, rastgele bir kimlik üretmek ya da iş akışı kodundan
-doğrudan bir API çağırmak bunu bozar, çünkü tekrar oynatma bu durumda ilk
-koşudan farklı bir yol izler.
-
-Bu, ajanlarla pek iyi bağdaşmıyor ve bunu açıkça söylemek gerekiyor. **Bir LLM
-çağrısı, dışsal ve belirlenimci olmayabilecek bir işlem gibi ele alınmalıdır** —
-sıcaklık 0'da bile, çünkü batchleme (istekleri yığın hâlinde birlikte işleme),
-donanım ve sessizce yapılan bir model güncellemesi çıktıyı değiştirebilir. Çözüm
-zekice değil, yapısal: model çağrısı, iş akışı kodunun içinde verilen bir karar
-değil, sonucu kaydedilip tekrar oynatılan bir *adımdır* — Temporal'ın
-sözlüğünde bir etkinlik. İş akışı yalnızca düzenler; belirlenimsizlik, onun
-kaydettiği adımların içinde kalır.
-
-Temporal'ın Python SDK'sına yakın bir sözde kodla bu ayrım şöyle görünüyor:
-
-```python
-@workflow.defn
-class ArizaBildirimi:
-    @workflow.run
-    async def run(self, gorev: str) -> str:
-        # LLM çağrısı bir etkinlik: sonucu kaydedilir, tekrar oynatmada yeniden koşmaz
-        karar = await workflow.execute_activity(
-            llm_call, gorev, start_to_close_timeout=timedelta(minutes=2))
-        # time.time(), uuid.uuid4() ya da doğrudan bir HTTP çağrısı burada yasak:
-        # tekrar oynatmada farklı değer döndürüp iş akışını farklı bir yola sokarlar.
-        # Saat gerekiyorsa workflow.now() kullanılır; motor onu geçmişten okur.
-        # Etkinlik yeniden denenebilir; anahtar iş akışı kimliğinden ve mantıksal
-        # eylemden türetilir, böylece her denemede aynı kalır.
-        anahtar = f"{workflow.info().workflow_id}/ariza-bildirimi"
-        return await workflow.execute_activity(
-            send_email, args=[karar, anahtar],
-            start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RetryPolicy(maximum_attempts=3))
+```text
+iade_talebi_ac(kod="TR-42",
+               neden="teslim görünüyor, paket müşteride yok",
+               istek_kimligi="k-7f3a91c2")
 ```
 
-`llm_call` ve `send_email`, iş akışının dışında `@activity.defn` ile tanımlanmış
-sıradan işlevlerdir.
+Otuz saniye geçti, yanıt gelmedi. Bağlantı koptu ve ajanın elinde yalnızca bir
+`ZAMAN_ASIMI` kaldı. Müşteri ekranda “Tekrar dene” düğmesini görüyor.
 
-Bu, araç tasarımına (@sec-arac-tasarimi) gerçek bir kısıt getiriyor. Dayanıklı
-bir motoru sonradan benimsemek, LLM ve araç çağrılarını kaydedilen adımlara
-ayırmayı gerektirebilir; gereken değişikliğin miktarını mevcut döngünün adım
-sınırları belirler — bazen sarmalamak yeter, bazen döngüyü yeniden yazmak
-gerekir.
+Okumaya devam etmeden önce iki soruya birer cümleyle cevap yazın. **Talep
+kaydı açıldı mı? “Tekrar dene” ikinci bir `IT-…` talebi açmasın diye sistem ilk
+denemeden neyi hatırlamalı?**
 
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
+Akla gelen ilk cevap şu olur: zaman aşımı oldu, demek ki işlem başarısız; aynı
+çağrıyı yeniden gönderelim. Oysa zaman aşımı yalnızca ajanın yanıt almadığını
+söyler. İstek iade servisine hiç ulaşmamış olabilir. Servis talebi açıp
+`IT-3107` numarasını vermiş, yanıt yolda kaybolmuş olabilir. Ya da servis hâlâ
+çalışıyor olabilir. Ajan bu üç durumu dışarıdan ayırt edemez. İkinci durumda
+körlemesine gönderilen yeni bir çağrı aynı itiraz için ikinci bir talep açar.
+Müşteri iki bildirim alır, destek ekibi aynı itirazı iki kez inceler.
 
-- "Baştan yeniden koşma" sözleşmesi Temporal gibi tekrar oynatmalı motorlar
-  içindir; başka dayanıklı motorlar farklı adım ve kayıt semantiği
-  kullanabilir, seçtiğinizin sözleşmesini belgesinden doğrulayın.
-- Yukarıdaki kod üretime hazır değildir: `send_email`, iş akışı kimliğinden ve
-  mantıksal eylem kimliğinden üretilen sabit bir idempotency anahtarını
-  alıcıya iletmeli; alıcının anahtarı destekleyip desteklemediğini ve
-  etkinliğin yeniden deneme politikasını ayrıca belirleyin.
+Beklenen davranış şöyle. Çalışma zamanı, kullanıcının onayladığı **niyet**
+için `istek_kimligi`'ni bir kez üretir ve ilk denemeden önce kalıcı bir kayda
+yazar. Zaman aşımından sonra önce `talep_sorgula(istek_kimligi)` ile sorar.
+Talep açılmışsa aynı `talep_no`'yu müşteriye bildirir. Açılmamışsa aynı
+anahtarla yeniden dener. Servis o anahtarı daha önce gördüyse yeni kayıt
+açmaz, ilk sonucu döndürür. Sistemin ilk denemeden hatırlaması gereken şey,
+gelmeyen yanıt olamaz; hatırlanması gereken, niyetin kimliğidir.
+
+Bu kuralın adı **idempotency**: aynı istek tekrarlandığında ek etki
+doğmaması. @sec-arac-tasarimi `istek_kimligi`'ni aracın arayüzünde tanımladı ve
+anahtarı modelin değil, çalışma zamanının üretmesi gerektiğini gösterdi. Bu
+bölüm aynı anahtarın dağıtımdaki hayatına bakıyor: yeniden denemeler, çöken
+işçiler, yeniden başlatmalar, dakikalarca süren işler ve yeni sürümler boyunca.
+Bölümün ölçüm sorusu da buna bağlı: ajanın *adımını* yeniden koşturduğunuzda
+model aynı araç çağrısını üretir mi?
+
+Senaryo, Bölüm 31–38'in ortak üretim akışıdır. Temsilîdir; gerçek bir şirkete
+ya da API'ye ait değildir. `siparis_bul(kod)` ve `gonderi_kontrol(kod)` okur,
+`iade_talebi_ac(kod, neden, istek_kimligi)` yazar ve bir `talep_no` döndürür,
+`insana_aktar(ozet)` vakayı bir insana devreder. Bu bölüm akışa bir okuma aracı
+ekliyor: `talep_sorgula(istek_kimligi)`. Para iadesi bu akışta bir ajan aracı
+değildir. `para_iadesi_oner(kod, tutar)` yalnızca bir öneri üretir; kararı,
+tavanı ve gerekirse insan onayıyla para iadesi servisi verir. Dolayısıyla bu
+bölümdeki yeniden denemelerin en kötü sonucu fazladan bir *talep* olur; ödeme
+kararı ajanın elinde hiç yoktur.
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir zaman aşımının üç olası sonucunu ayırmak ve yan etkili bir çağrıdan sonra
+  önce durumu sorgulayan, gerekirse aynı anahtarla yeniden deneyen bir akış
+  yazmak;
+- idempotency anahtarını kullanıcının niyetine bağlamak; deneme başına üretilen
+  ya da modelin argümanlarından türetilen bir anahtarın neden çift kayıt
+  açtığını iki ölçüm ve çalıştırılabilir bir örnekle göstermek;
+- konuşma durumunu işlem durumundan ayırıp ikisinin nerede saklanacağına karar
+  vermek; uzun işleri ilerleme bildirimi, iptal ve bir dead-letter queue ile
+  yürütmek;
+- dayanıklı yürütmenin (durable execution: tamamlanan adımları kaydedip
+  kesintiden sonra kaldığı yerden sürdürme) iş akışı kodundan istediği
+  belirlenimciliği ve etki ile kayıt arasında kalan pencereyi açıklamak;
+- her yan etkili araç için telafi eylemini ve sınırını yazmak; bir oturumu
+  adım, token ve süre tavanlarıyla sınırlamak;
+- barındırma biçimini bağlayıcı kısıta göre seçmek ve yeni bir sürümü kanarya
+  ölçümü ile önceden yazılmış bir geri alma (rollback) kuralıyla yayına almak.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz: *bir işlem iki kez yürütülürse ne
+olur?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılış, zaman aşımının üç sonucu ve iki deney kaydının yalnızca tabloları
+   ile “model çıktısı, uygulama kararı, dış etki” ayrımı (@sec-dagitim-yeniden-deneme).
+2. Anahtarın nereden geldiği, şekil, Python örneği ve “Kaç talep kaydı
+   açıldı?” aracı (@sec-dagitim-idempotans).
+3. Dayanıklı yürütmenin tek çekincesi (@sec-dagitim-dayanikli), telafi
+   tablosu (@sec-dagitim-telafi) ve üç tavan (@sec-dagitim-tavanlar).
+
+İlk okumada atlayabilecekleriniz: “İleri ayrıntı” ve “Bu kısmın sınırları”
+kutuları, barındırma seçenekleri (@sec-dagitim-nerede), sürüm ve kanarya
+hesabı (@sec-dagitim-surum) ve lab. Kısa yolun sonunda açılıştaki iki soruyu
+`istek_kimligi` ve `talep_sorgula` ile cevaplayabilmeli, bir anahtarın neden
+modelin argümanlarından türetilemeyeceğini bir ölçümle gösterebilmeli ve
+telafisi olmayan bir aracı sayabilmelisiniz.
 :::
 
-## Bir adımı yeniden denemek, bir isteği yeniden denemek değildir {#sec-dagitim-yeniden-deneme}
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-@sec-gecit bir *sağlayıcıya* karşı yeniden denemeleri ele aldı: oradaki arıza,
-yeniden denemelerin yükü katlaması (amplification); çaresi de backoff, jitter,
-devre kesiciler ve bir yeniden deneme bütçesi. Bu alt bölüm ise bir *ajan
-adımını* yeniden denemekle ilgili; buradaki arıza farklı ve daha kötü.
+- **Deney kaydı A (özgün ölçüm, endüstriyel görev metni).** Bölümün İngilizce
+  baskısı için yapılmış küçük bir ölçüm: üç görev, üç örnekleme koşulu ve her
+  birinde sekiz bağımsız çağrı, toplam 72 model çağrısı, yaklaşık bir dakikalık
+  hesaplama. `ollama` sunucusu 0.24.0, `llama3.2:3b` modelini servis ediyordu;
+  Python 3.14.5, Apple Silicon. Araç `send_email` idi ve görevlerden biri bir
+  pompa arızasının bildirilmesiydi. Bu revizyonda ölçüm yeniden koşulmadı;
+  tablolar, sayılar ve görev metinleri olduğu gibi aktarıldı. Ölçüm, gerçek bir
+  iş akışı yeniden denemesinde yan etkilerin tekrarlanma oranını göstermez.
+  Aynı adım yeniden üretildiğinde argümanların ne kadar değişebildiğini
+  gösterir. Ham kayıtlar ve prompt şablonları yayımlanmadı.
+- **Deney kaydı B (yeni ölçüm, e-ticaret görev metni).** Aynı tasarım bu
+  revizyonda ortak akışın `iade_talebi_ac` aracıyla yeniden kuruldu ve 20
+  Aralık 2026'da koşuldu: üç görev, üç koşul, sekizer çağrı; 72 çağrı, 17
+  saniye. `ollama` sunucusu 0.40.21, `llama3.2:3b` (3,2 milyar parametre,
+  Q4_K_M nicemleme), Apple M5 Max. İstemci Python 3.13.13 ve standart
+  kütüphanedir (`urllib`, `/api/chat` uç noktası). Model makinede zaten kuruluydu;
+  hiçbir model ağırlığı indirilmedi. Ölçüm sırasında aynı sunucuda başka
+  süreçlerin yüklediği başka modeller de çalışıyordu. Tek koşudur. Sistem
+  mesajı, araç tanımı ve görev metinleri deney kaydında birebir verildi.
+- **A ile B'nin ilişkisi.** İki deney farklı sunucu sürümünde, farklı araç ve
+  görev metinleriyle koşuldu. Sayıları birbirine aktarılmaz; yalnızca
+  örüntüleri karşılaştırılır. A'nın sayıları yeni e-ticaret örneğine
+  taşınmadı.
+- **Temsilî örnekler.** İade akışı, `talep_sorgula` aracı, Python örneği
+  (Python 3.13.13, yalnızca standart kütüphane, `random.Random(33)`), “Kaç
+  talep kaydı açıldı?” aracı, şekil ve kanarya hesabındaki hacim (ayda kabaca
+  40.000 konuşma; ortak akışın *varsayımı*) öğretim amaçlıdır, ölçüm değildir.
+- **Aktarılanlar.** Dağıtık sistem pratiği (idempotency, outbox, saga, SLO)
+  yeniden türetilmedi; kaynak gösterilerek aktarıldı. AWS, Google Cloud, Stripe
+  ve Temporal belgeleri ile PyPI sürümleri 20 Aralık 2026'da kontrol edildi.
+:::
 
-Salt metin üreten bir sağlayıcı çağrısı yeniden denenip iki kez başarılı olursa
-ek ücret ödersiniz ve iki farklı cevap alabilirsiniz. Bir ajan adımının — ya da
-bir araç etkisine bağlı bir model çağrısının — yeniden denemesi iki kez başarılı
-olursa e-posta iki kez gider. Bu yüzden deneme sınırı ile idempotency ayrı ele
-alınmalı.
+## Yanıt kaybolunca neyi yeniden deniyoruz? {#sec-dagitim-yeniden-deneme}
 
-İşin altındaki ilginç soru, genellikle ölçülmeyip varsayılan bir soru: **adımı
-yeniden denediğinizde aynı araç çağrısını mı alıyorsunuz?** Ölçüm şöyle: bir
-modelden, üç görevin her biri için ve üç örnekleme koşulunun her birinde, tek bir
-`send_email` çağrısını sekiz kez bağımsız olarak üretmesi istendi. Tablo,
-aynı görev için sekiz ayrı üretimde araç çağrısı payload'unun değişip
-değişmediğini gösteriyor. Aşağıda "yeniden deneme" bu yeniden üretimler
-anlamında kullanılıyor. Üç görev modele giderek daha
-çok karar bırakıyor: `clear` alıcıyı adıyla veriyor, `vague` gevşek ifade
-edilmiş, `choice` ise (aşağıda alıntılanıyor) alıcıyı modele bırakıyor. `seed`
-sütununda `0` sabit bir seed (rastgele sayı üretecinin başlangıç değeri), `None`
-ise seed verilmediği anlamına geliyor. `identical`, araç çağrısı payload'unun
-(aracın adı ve bütün argümanları) sekiz yeniden denemenin tamamında bayt bayt aynı
-olup olmadığını gösteriyor; `distinct to` ve `distinct subj` ise yalnızca alıcı
-ve konu argümanlarının kaç farklı değer aldığını sayıyor.
+Açılıştaki `ZAMAN_ASIMI`'nın arkasında üç ayrı durum olabilir:
+
+| durum | iade servisinde | ajanın gördüğü | körlemesine yeni bir çağrı |
+|:--|:--|:--|:--|
+| İstek servise ulaşmadı | kayıt yok | `ZAMAN_ASIMI` | tek talep açar; zararsız |
+| Servis yazdı, yanıt kayboldu | `IT-3107` açık | `ZAMAN_ASIMI` | ikinci talebi (`IT-3108`) açar |
+| Servis hâlâ işliyor | `IT-3107` yazılmak üzere | `ZAMAN_ASIMI` | iki işlem yarışır; anahtar yoksa iki talep |
+
+: Aynı zaman aşımı, üç farklı durum (temsilî ortak akış) {tbl-colwidths="[25,21,18,36]"}
+
+Ajanın sütunu üç satırda da aynı; fark yalnızca servisin tarafında. Güvenli
+davranış bu yüzden en kötü satıra göre tasarlanır ve sonuç *bilinmiyor* kabul
+edilir. Müşteriye “talebiniz açıldı” da “açılamadı” da denmez.
+
+Bu sorun, geçit bölümündeki yeniden deneme sorunundan (@sec-gecit-devretme)
+farklı. Orada yeniden denenen şey bir *sağlayıcı* çağrısıydı, yani metin
+üreten bir model isteği. Oradaki arıza, yeniden denemelerin yükü katlamasıydı
+(amplification); çaresi de jitter'lı backoff, devre kesiciler ve bir yeniden
+deneme bütçesi. Metin üreten bir çağrı iki kez başarılı olursa fazladan
+ödersiniz ve iki ayrı cevap alabilirsiniz. Yan etkili bir araç çağrısı iki kez
+başarılı olursa dünyada iki kayıt oluşur. Deneme sayısını sınırlamak ile çift
+etkiyi önlemek bu yüzden ayrı işlerdir: birincisi geçitte, ikincisi bu bölümde
+çözülür.
+
+Yeniden denemenin iki biçimi var ve ikisi farklı riskler taşır:
+
+- **Aynı isteği yeniden göndermek.** Çalışma zamanı elindeki argümanları ve
+  aynı `istek_kimligi`'ni yeniden gönderir. Model yeniden çağrılmaz. Anahtar
+  doğru yerden geliyorsa servis tekrarı tanır.
+- **Adımı yeniden koşturmak.** İşçi çöktüğünde ya da koşu baştan
+  başlatıldığında model aynı bağlamla yeniden çağrılır ve araç çağrısını
+  *yeniden üretir*. İkinci çağrının argümanları birincisiyle aynı olmayabilir.
+
+İkinci biçimin altında, genellikle ölçülmeyip varsayılan bir soru yatıyor:
+**adımı yeniden koşturduğunuzda aynı araç çağrısını mı alırsınız?** Bu soruyu
+iki küçük deneyle sınadık. Birincisi bölümün özgün ölçümü, ikincisi bu
+revizyonda ortak akışla yapıldı. İkisinde de hiçbir çağrı yürütülmedi. Model
+yalnızca araç çağrısını *önerdi*; hiçbir e-posta gönderilmedi, hiçbir talep
+açılmadı.
+
+### Deney kaydı A · özgün ölçüm: endüstriyel görev metni
+
+Bir modelden, üç görevin her biri için ve üç örnekleme koşulunun her birinde,
+tek bir `send_email` çağrısını sekiz kez bağımsız olarak üretmesi istendi.
+Tablo, aynı görev için sekiz ayrı üretimde araç çağrısı payload'unun değişip
+değişmediğini gösteriyor. Üç görev modele giderek daha çok karar bırakıyor:
+`clear` alıcıyı adıyla veriyor, `vague` gevşek ifade edilmiş, `choice` ise
+(aşağıda alıntılanıyor) alıcıyı modele bırakıyor. `seed` sütununda `0` sabit
+bir seed (rastgele sayı üretecinin başlangıç değeri), `None` ise seed
+verilmediği anlamına geliyor. `identical`, araç çağrısı payload'unun (aracın
+adı ve bütün argümanları) sekiz üretimin tamamında bayt bayt aynı olup
+olmadığını gösteriyor. `distinct to` ve `distinct subj` ise yalnızca alıcı ve
+konu argümanlarının kaç farklı değer aldığını sayıyor.
 
 ```text
     task  temp   seed  identical  distinct to  distinct subj
@@ -270,8 +196,8 @@ ve konu argümanlarının kaç farklı değer aldığını sayıyor.
 ```
 
 Son satıra bakın. Görev şuydu: *"pompa arızalandı, bilmesi gerekene haber
-ver"*. 0,7 sıcaklıkta sekiz yeniden deneme boyunca model **beş farklı alıcı**
-seçti:
+ver"* (İngilizce baskıdaki özgün metin: *"the pump failed, notify whoever needs
+to know"*). 0,7 sıcaklıktaki sekiz üretimde model **beş farklı alıcı** önerdi:
 
 ```text
   3x  maintenance@factory.com
@@ -281,264 +207,1080 @@ seçti:
   1x  engineering@company.com
 ```
 
-[Yeniden deneme eylemi tekrarlamadı. Farklı bir eylem gerçekleştirdi.]{.hl}
-Adreslerin hepsi uydurma; idempotency koruması olmayan bir yeniden deneme
-döngüsü bunların birkaçına e-posta göndermiş olurdu.
+Bu sonucu üç ayrı düzeyde okuyun:
 
-**Beş sayısını bir kestirim değil, bir alt sınır olarak okuyun.** Sekiz
-çekilişle, modelin kaç farklı adres uydurabileceğine bir üst sınır koyamazsınız.
-Ekologlar tür sayarken aynı sorunla karşılaşır; onların Chao1 kestiricisi, hiç görülmemiş değerlerin sayısını
-tam bir kez ($f_1$) ve tam iki kez ($f_2$) görülen değerlerden kestirir. Bu
-dağılımla — bir adres üç kez, biri iki kez, üçü birer kez; yani $f_1 = 3$,
-$f_2 = 1$ — klasik biçim $5 + f_1^2/(2f_2)$ **9,5** veriyor, küçük örneklem için
-yanlılığı düzeltilmiş biçim $5 + \frac{n-1}{n}\cdot\frac{f_1(f_1-1)}{2(f_2+1)}$ ise
-$n = 8$ çekilişle yaklaşık 6,3; iki sayı da yalnızca keşif amaçlıdır. Kesin
-söylenebilen, olası farklı alıcı sayısının en az beş olduğu; sekiz çekilişte
-yalnızca bir kez görülen üç değer de henüz örneklemediğiniz bir kuyruğun
+- **Model çıktısı.** [Aynı görevle yeniden çağrılan model farklı alıcılar
+  önerdi]{.hl}: sekiz üretimde beş farklı adres. Adreslerin hepsi uydurma.
+- **Uygulama kararı.** Bu deneyde hiçbir öneri yürütülmedi. Önerileri yürüten
+  ve anahtarı argümanlardan türeten bir uygulama ise beş ayrı gönderim kararı
+  verirdi, çünkü beş argüman kümesinden beş farklı anahtar çıkar.
+- **Dış etki.** Ölçülmedi. Hiçbir e-posta gönderilmedi; beş sayısı gerçek bir
+  çift işlem oranı değildir. Gerçek etki, adreslerin var olup olmamasına,
+  alıcının tekilleştirme yapıp yapmamasına ve uygulamanın kaç üretimi gerçekten
+  yürüttüğüne bağlıdır.
+
+**Beş sayısı bir alt sınırdır.** Sekiz çekilişle, modelin kaç farklı adres
+uydurabileceğine bir üst sınır koyamazsınız. Sıcaklık 0'daki sekiz özdeş çıktı
+da “her zaman aynı” demeye yetmez. Bu iki okumanın istatistiği aşağıdaki
+kutuda.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: sekiz çekiliş ne kadarını söyler?
+
+Ekologlar tür sayarken aynı sorunla karşılaşır. Onların Chao1 kestiricisi
+[@chao1984nonparametric], hiç görülmemiş değerlerin sayısını tam bir kez
+($f_1$) ve tam iki kez ($f_2$) görülen değerlerden kestirir. Bu dağılımda bir
+adres üç kez, biri iki kez, üçü birer kez görüldü; yani $f_1 = 3$ ve
+$f_2 = 1$. Klasik biçim
+
+$$\hat S = S_{\text{göz}} + \frac{f_1^2}{2 f_2} = 5 + \frac{9}{2} = 9{,}5$$
+
+verir. Burada $S_{\text{göz}} = 5$ gözlenen farklı değer sayısıdır. Küçük
+örneklem için yanlılığı düzeltilmiş biçim
+$S_{\text{göz}} + \frac{n-1}{n}\cdot\frac{f_1(f_1-1)}{2(f_2+1)}$ ise $n = 8$
+çekilişle yaklaşık 6,3 verir. İki sayı da yalnızca keşif amaçlıdır. Kesin
+söylenebilen, olası farklı alıcı sayısının en az beş olduğudur. Sekiz
+çekilişte yalnızca bir kez görülen üç değer, henüz örneklenmemiş bir kuyruğun
 olabileceğine işaret ediyor.
 
-Öbür yönde, sıcaklık 0'daki sekiz özdeş çıktı, tekrar oranı
-için yaklaşık **[%68, %100]** aralığında bir %95 Wilson güven aralığı veriyor
-(tanımı için @sec-etiket-denetimi); yani "sekiz kez bayt bayt aynı" sonucu, gerçek tekrar oranının üçte ikiye yakın
-olmasıyla da bağdaşıyor. Bu iki düzeltmenin hiçbiri tasarım sonucunu
-değiştirmiyor; ikisi de neyin iddia edilebileceğini değiştiriyor: bu ölçüm,
-kusurun var olduğunu ve kolayca yeniden üretildiğini gösteriyor; sizin uç
-noktanızda (endpoint) ne sıklıkla ortaya çıktığını değil.
+Öbür yönde, sıcaklık 0'daki sekiz özdeş çıktı, tekrar oranı için yaklaşık
+**[%68, %100]** aralığında bir %95 Wilson güven aralığı veriyor (tanımı için
+@sec-etiket-denetimi). Yani “sekiz kez bayt bayt aynı” sonucu, gerçek tekrar
+oranının üçte ikiye yakın olmasıyla da bağdaşıyor.
 
-Bu ölçümün söylemediği üç şey var ve üçü de önemli.
+Bu iki düzeltmenin hiçbiri tasarım sonucunu değiştirmiyor; ikisi de neyin
+iddia edilebileceğini değiştiriyor. Bu ölçüm kusurun var olduğunu ve kolayca
+yeniden üretildiğini gösteriyor. Sizin uç noktanızda (endpoint) ne sıklıkla
+ortaya çıktığını göstermiyor.
+:::
 
-**Sıcaklık 0 çare değil, farklı bir risktir.** Sıcaklık 0'da sekiz yeniden
-denemenin tamamı her görevde bayt bayt aynıydı; buna `choice` da dâhil — model
-orada her seferinde aynı `maintenance@company.com` adresini uydurdu. Yeniden
-üretilebilir, ama yine de yanlış. Belirlenimcilik yeniden denemeyi
-*tekrarlanabilir* kılar; altta yatan kararı doğru kılmaz.
+### Deney kaydı B · yeni ölçüm: e-ticaret görev metni
 
-**Tabloda olmayan bir koşul, 0,7 sıcaklıkta sabit bir seed, burada ölçülmedi.**
-@sec-promptlama başka bir görevde, daha büyük ölçekte bu koşulun otuz belgenin
-hepsinde, on tekrar boyunca özdeş çıktı ürettiğini buldu. Akla yatkın bir
-okuma, eksenin sıcaklıktan çok örnekleyicinin sabitlenip sabitlenmediği
-olduğu. İkisi de farklı
-dağılımlar üretir ve ikisi de bir yan etkiyi tekilleştirme garantisi değildir.
-Sıcaklık 0, isteyebileceğiniz çeşitliliği elinizden alıyor; bir seed benzer
-tekrarlanabilirliği daha ucuza verebilir — seed parametresini destekleyen ve
-isteği aynı batch koşullarında işleyen bir sunucuda. Birçok barındırılan API seed
-sunmuyor ya da sunduğu seed yalnızca en iyi çaba düzeyinde bir belirlenimcilik
-veriyor; bunun nedeni bir sonraki paragrafta.
+Aynı tasarımı bu revizyonda ortak akışa taşıdık. Araç bu kez
+`iade_talebi_ac(kod, neden)`. `istek_kimligi` modele hiç gösterilmedi, çünkü
+onu çalışma zamanı üretir. Araç açıklaması: “Bir sipariş için ürün iade talebi
+açar ve talep numarası döndürür.” Sistem mesajı: “Sen bir e-ticaret sitesinin
+müşteri destek ajanısın. Müşteri onay verdiyse iade talebi açmak için aracı
+çağır.” Üç görev, modele giderek daha çok serbest metin bırakıyor:
 
-**Üstelik bu belirlenimcilik, tek akışlı yerel bir sunucunun bir özelliği; bir
-garanti değil.** Kayan noktalı sayılarda toplama sırası sonucu değiştirir:
-$(a+b)+c$ ile $a+(b+c)$ son basamakta farklı çıkabilir. Matris çarpımı (matmul),
-normalleştirme ve attention (dikkat mekanizması) hesapları, çok sayıda değeri tek
-bir toplama indiren *indirgeme* (reduction) adımları içerir ve bunları yapan GPU
-çekirdekleri (kernel) toplamaları batch boyutuna göre farklı sırayla yapar.
-Belirleyici koşul **batch değişmezliği** (batch invariance), yani sonucun batch boyutundan
-bağımsız olmasıdır ve çoğu çıkarım sunucusu bu anlamda batch değişmezi değildir.
-Dolayısıyla aynı prompt, tek başına işlendiğinde ve on yedi istekli bir batch içinde işlendiğinde sıcaklık 0'da bile
-farklı çıktı üretebiliyor [@he2025nondeterminism]. Barındırılan API'ler isteğinizi
-başka kullanıcıların istekleriyle aynı batch'e koyuyor. Sıcaklık 0'ı varyansı
-azaltan bir önlem olarak görün; asla bir idempotency mekanizması olarak değil.
+- `acik`: “TR-42 siparişim için iade talebi açın. Neden: paket teslim edildi
+  görünüyor ama bana ulaşmadı. Onaylıyorum.”
+- `gevsek`: “Siparişim teslim edilmiş görünüyor ama paket bende yok. Kod TR-42.
+  İade talebi açın, onaylıyorum.”
+- `serbest`: “Siparişim teslim edilmiş görünüyor ama paket bende yok, TR-42.
+  Gerekeni yapın, onaylıyorum.”
+
+Görev metinlerindeki “onaylıyorum” yalnızca modelin aracı çağırması için
+eklendi. Gerçek akışta onay, modelin okuduğu metinden gelmez; arayüzdeki bir
+olaydan gelir (@sec-arac-tasarimi). Tablonun sütunları şöyle: `çağrı`,
+yapılandırılmış araç çağrısı dönen yanıt sayısı (sekiz üzerinden); `özdeş`,
+sekiz yanıtta araç adı ve argüman değerlerinin aynı olup olmadığı; `kod` ve
+`neden`, bu argümanların kaç farklı değer aldığı; `hash`, argümanların SHA-256
+özetinden (alanlar sıralanarak) kaç farklı değer çıktığı.
+
+```text
+   görev  temp  seed  çağrı  özdeş  kod  neden  hash
+    acik   0.0     0      8   True    1      1     1
+    acik   0.0  None      8   True    1      1     1
+    acik   0.7  None      7  False    1      4     4
+  gevsek   0.0     0      8   True    1      1     1
+  gevsek   0.0  None      8   True    1      1     1
+  gevsek   0.7  None      8  False    1      5     5
+ serbest   0.0     0      8   True    1      1     1
+ serbest   0.0  None      8   True    1      1     1
+ serbest   0.7  None      8  False    1      4     4
+```
+
+0,7 sıcaklıkta `gevsek` görevinin sekiz üretimindeki `neden` değerleri:
+
+```text
+  3x  paket yok
+  2x  Paket yok
+  1x  Paket teslim edilemedi
+  1x  Paket teslim edilmiş görünüyor ama paket bende yok.
+  1x  Paket bende yok
+```
+
+Aynı üç düzeyde okuyalım:
+
+- **Model çıktısı.** Sipariş kodu, araç çağrısı dönen 71 yanıtın hepsinde
+  `TR-42`'ydi. Serbest metin alanı `neden` ise 0,7 sıcaklıkta görev başına
+  dört ya da beş farklı değer aldı. “paket yok” ile “Paket yok” arasındaki tek
+  fark büyük harf. “Paket teslim edilemedi” ise anlamı değiştiriyor: kargo
+  kaydı paketin *teslim edildiğini* söylüyor, model teslimatın hiç olmadığını
+  yazdı. @sec-neden-nlp'deki kayıt ile beyan ayrımı burada bir araç
+  argümanının içinde bozuluyor. `acik` görevinin bir yanıtında model aracı
+  yapılandırılmış bir çağrıyla değil, metnin içine JSON yazarak “çağırdı”.
+  `acik` ve `serbest` görevlerinde, 0,7 sıcaklıkta, Türkçe karakterleri
+  bozulmuş üç `neden` değeri de çıktı (örneğin “ulaşmadı” yerine bir Çince
+  karakter içeren “ula刱madı”).
+- **Uygulama kararı.** Anahtar argümanların özetinden türetilseydi `gevsek`
+  görevinde beş, öbür ikisinde dörder farklı anahtar çıkardı ve servis her
+  birini yeni bir niyet sayardı. Anahtar niyetten türetildiğinde (bir sonraki
+  kısım) bu sayı bire iner. Metnin içine yazılmış çağrı da yürütülmemeli:
+  yapılandırılmış çağrı yoksa yazma da yoktur.
+- **Dış etki.** Ölçülmedi; hiçbir talep açılmadı.
+
+Sıcaklık 0'da argüman değerleri her görevde sekiz yanıtın hepsinde aynıydı.
+Bayt düzeyinde ise küçük bir sürpriz vardı: sunucunun döndürdüğü JSON'da
+alanların sırası sıcaklık 0'daki 48 yanıtın altısında farklıydı (`neden` önce,
+`kod` sonra). Bu farkın modelden mi, sunucunun çağrıyı ayrıştırıp yeniden
+yazmasından mı geldiğini bu ölçüm ayırt edemiyor. Sonuç yine de değişmiyor: ham
+yanıt baytlarından alınan bir özet bu altı yanıtta da değişirdi. Bir parmak izi
+(fingerprint) hesaplayacaksanız alanları önce sıralı, tek biçimli bir JSON'a
+çevirin.
+
+İki deneyin sayıları birbirine aktarılmaz, ama örüntü aynı. 0,7 sıcaklıkta
+modelin serbest bıraktığı alan oynuyor: A'da alıcı ve konu, B'de iade nedeni.
+Kimliği taşıyan alan (B'de sipariş kodu) sabit kalıyor. Sıcaklık 0'da değerler
+sekiz yanıtta da aynı. Bu ölçümün söylemediği üç şey var ve üçü de önemli.
+
+**Sıcaklık 0 çare değil, farklı bir risktir.** A'da sıcaklık 0'daki sekiz
+üretimin tamamı her görevde bayt bayt aynıydı. Buna `choice` da dâhil: model
+orada her seferinde aynı `maintenance@company.com` adresini uydurdu. B'de
+`serbest` görevi her seferinde aynı kısa nedeni yazdı: “Paket yok”. Tutarlı,
+ama kayıt ile beyan arasındaki çelişkiyi taşımıyor. Belirlenimcilik yeniden
+denemeyi *tekrarlanabilir* kılar; altta yatan kararı doğru kılmaz.
+
+**Tabloda olmayan bir koşul, 0,7 sıcaklıkta sabit bir seed, burada
+ölçülmedi.** @sec-promptlama başka bir görevde, daha büyük ölçekte, bu koşulun
+otuz belgenin hepsinde on tekrar boyunca özdeş çıktı ürettiğini buldu. Akla
+yatkın bir okuma, asıl eksenin sıcaklıktan çok örnekleyicinin sabitlenip
+sabitlenmediği olduğu. İkisi de farklı dağılımlar üretir ve ikisi de bir yan
+etkiyi tekilleştirme garantisi vermez. Sıcaklık 0 isteyebileceğiniz
+çeşitliliği elinizden alır. Bir seed benzer tekrarlanabilirliği daha ucuza
+verebilir, ama yalnızca seed parametresini destekleyen ve isteği aynı batch
+koşullarında işleyen bir sunucuda. Birçok barındırılan API seed sunmuyor ya da
+sunduğu seed yalnızca en iyi çaba düzeyinde bir belirlenimcilik veriyor.
+Nedeni bir sonraki paragrafta.
+
+**Üstelik bu belirlenimcilik tek akışlı yerel bir sunucunun bir özelliğidir;
+bir garanti değildir.** Kayan noktalı sayılarda toplama sırası sonucu
+değiştirir: $(a+b)+c$ ile $a+(b+c)$ son basamakta farklı çıkabilir. Matris
+çarpımı (matmul), normalleştirme ve attention (dikkat mekanizması) hesapları,
+çok sayıda değeri tek bir toplama indiren *indirgeme* (reduction) adımları
+içerir. Bunları yapan GPU çekirdekleri (kernel) toplamaları batch boyutuna
+göre farklı sırayla yapabilir. Belirleyici koşul **batch değişmezliğidir**
+(batch invariance): sonucun batch boyutundan bağımsız olması. Çoğu çıkarım
+sunucusu bu anlamda batch değişmezi değildir. Dolayısıyla aynı prompt, tek
+başına işlendiğinde ve on yedi istekli bir batch içinde işlendiğinde sıcaklık
+0'da bile farklı çıktı üretebiliyor [@he2025nondeterminism]. Barındırılan
+API'ler isteğinizi başka kullanıcıların istekleriyle aynı batch'e koyar.
+[Sıcaklık 0'ı varyansı azaltan bir önlem olarak görün; asla bir idempotency
+mekanizması olarak görmeyin.]{.hl}
 
 ::: {.column-margin}
-Tablodaki örüntü tek tek sayılardan daha değerli ve "sorun sıcaklıkta" demekten
-daha incelikli. 0,7'de *hiçbir* görev bayt bayt aynı değildi — alıcıyı adıyla
-veren ama e-posta gövdesi yine de değişen `clear` dâhil. Görevdeki belirsizliğin
-değiştirdiği şey, *hangi alanın* oynadığı: `clear` alıcıyı ve konuyu korudu,
-`vague` altı farklı konu satırı üretti, `choice` beş farklı alıcı üretti. Sıcaklık
-her şeyi biraz sarsar; bu sarsıntının yan etkisi olan bir alana denk gelip
-gelmeyeceğine görev karar verir. Idempotency anahtarını modelin değişebilen
-payload'unun *herhangi* bir parçasından — yalnızca alıcıdan değil — türetmenin
-güvensiz olmasının nedeni de bu: hangi alanın oynayacağını görev belirler. Ama
-payload'un bir özetini (parmak izini) anahtarın yanında ayrıca saklamak
-gereklidir: aynı anahtarla farklı argümanlar geldiğinde çatışmayı yakalayan
-odur.
+A'nın tablosundaki örüntü tek tek sayılardan daha değerli. 0,7'de *hiçbir*
+görev bayt bayt aynı değildi; alıcıyı adıyla veren ama e-posta gövdesi yine de
+değişen `clear` bile. Görevdeki belirsizliğin değiştirdiği şey, *hangi alanın*
+oynadığı: `clear` alıcıyı ve konuyu korudu, `vague` altı farklı konu satırı,
+`choice` beş farklı alıcı üretti. B'de de oynayan alan serbest metindi
+(`neden`), sipariş kodu değil. Sıcaklık her şeyi biraz sarsar; bu sarsıntının
+yan etkisi olan bir alana denk gelip gelmeyeceğine görev karar verir. Anahtarı
+payload'un *herhangi* bir parçasından türetmek bu yüzden güvensizdir. Ama
+payload'un bir özetini anahtarın yanında ayrıca saklamak gereklidir: aynı
+anahtarla farklı argümanlar geldiğinde çatışmayı yakalayan odur.
 :::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Ölçüm, aynı adımın bağımsız yeniden üretimidir; gerçek bir yeniden
+- İki ölçüm de aynı adımın bağımsız yeniden üretimidir. Gerçek bir yeniden
   denemenin güvenliğini sınamak için işçiyi etki ile kalıcı kayıt arasındaki
-  noktada durduran ayrı bir test gerekir.
+  noktada durduran ayrı bir test gerekir (lab, 1. adım).
 - Chao1'in verdiği 6,3 ve 9,5, bir güven aralığı ya da gerçek uç noktadaki
-  çeşitliliğin bir tahmini değildir: sekiz çekiliş iki biçim arasında seçim
-  yapmaya hiç yetmez ve bu kadar küçük, modele bağımlı bir örneklemde
-  Chao1'in varsayımları karşılanmayabilir.
+  çeşitliliğin tahmini değildir. Sekiz çekiliş iki biçim arasında seçim yapmaya
+  yetmez ve bu kadar küçük, modele bağlı bir örneklemde Chao1'in varsayımları
+  karşılanmayabilir.
 - %95 Wilson aralığı ([%68, %100]), sekiz denemenin bağımsız ve aynı
-  dağılımdan örneklendiğini varsayar; sabit seed'li ya da aynı sunucu durumundaki
-  koşularda bu varsayımın ayrıca gerekçelendirilmesi gerekir.
+  dağılımdan örneklendiğini varsayar. Sabit seed'li ya da aynı sunucu
+  durumundaki koşularda bu varsayımın ayrıca gerekçelendirilmesi gerekir.
+- B tek bir koşudur, tek bir model ve üç görevle yapıldı. Görev başına dört ya
+  da beş farklı `neden`, başka bir modelin ya da başka bir prompt'un
+  davranışını öngörmez.
 - @sec-promptlama sabit seed bulgusunu başka bir görevde elde etti; sonuç
   buraya doğrudan aktarılamaz. Eksenin sıcaklık mı seed mi olduğunu kendi
   görevinizde, ikisini ayrı koşullarda sınayarak doğrulayın.
 :::
 
-## Idempotency (tekrar güvenliği) anahtarları ve anahtarın nereden geldiği {#sec-dagitim-idempotans}
+## Bir işlem iki kez yürütülürse ne olur? {#sec-dagitim-idempotans}
 
-Yinelenen bir yan etki için standart çare bir **idempotency anahtarıdır**: aynı
-mantıksal işlemin yeniden gönderildiğini alıcının tanımasını sağlayan bir
-kimlik. Çağıran bir anahtar sağlar, alıcı onu kaydeder ve daha önce gördüğü bir
-anahtarı taşıyan ikinci bir istek, işlemi yeniden yapmak yerine ilk sonucu
-döndürür; kayıt ve etki koşulları sağlanırsa ikinci çağrı yeni bir yan etki
-oluşturmaz.
+Önceki kısım iki tehlike gösterdi: yanıtı kaybolan bir isteği körlemesine
+yeniden göndermek ve adımı yeniden koşturup yeni argümanlar üretmek. İkisinin
+standart çaresi aynı: bir
+[idempotency](#gloss-idempotency){#term-idempotency .term-ref} anahtarı. Bu
+anahtar, aynı mantıksal işlemin yeniden gönderildiğini alıcının tanımasını
+sağlayan bir kimliktir. Çağıran anahtarı sağlar, alıcı onu sonuçla birlikte
+kaydeder. Daha önce görülmüş bir anahtarı taşıyan ikinci istek işlemi yeniden
+yapmaz; ilk sonucu döndürür.
 
-Yukarıdaki ölçüm, genellikle üstünkörü geçilen tasarım sorusunu yanıtlıyor:
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency** — etkisini tekrarlamadan yinelenebilen bir çağrı; yeniden
+denenen bir ajan adımını güvenli kılan şey. Burada anahtarı `istek_kimligi`:
+kullanıcının onayladığı niyet başına bir kez üretilir.
+[↩](#term-idempotency){.term-back}
+:::
 
-[Anahtar modelin çıktısından türetilemez.]{.hl} Araç argümanlarının hash
-değerini (özet değeri) almak doğal görünüyor ve tam da ihtiyaç duyduğunuzda
-başarısız oluyor: `choice` yeniden denemeleri beş farklı argüman kümesi,
-dolayısıyla beş farklı hash, dolayısıyla beş e-posta üretti. Belirlenimci olmayan bir değerden hesaplanmış bir
-anahtar, anahtar değildir.
+Ortak akışta iade servisinin sözleşmesi dört kuraldan oluşuyor:
+
+1. **İlk kez görülen anahtar.** Talep yazılır. Anahtar, içeriğin parmak izi ve
+   `talep_no` talep satırıyla aynı işlemde (transaction) kaydedilir.
+2. **Aynı anahtar, aynı içerik.** Yeni kayıt açılmaz; ilk `talep_no` döner.
+3. **Aynı anahtar, farklı içerik.** `ANAHTAR_UYUSMAZLIGI` hatası döner. Eski
+   cevabı sessizce döndürmek, *farklı* bir isteğe yanlış cevap vermek olurdu.
+4. **`talep_sorgula(istek_kimligi)`.** Üç durumdan birini döndürür: `yok`,
+   `isleniyor` ya da `acildi` ve `talep_no`.
+
+Şekil, açılıştaki kopuşu bu sözleşmeyle izliyor.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Yanıt kaybolunca aynı anahtar neden ikinci talep açmaz, yeni bir niyet neden açar?</div>
+<svg viewBox="0 0 720 384" style="max-width:720px" role="img"
+     aria-label="Şematik zaman çizelgesi. Solda ajan çalışma zamanı, ortada ağ, sağda iade talebi servisi, en sağda açık talep sayısı. Birinci satır: müşteri onayladı, k-7f3a91c2 anahtarı ilk denemeden önce kaydedildi; açık talep 0. İkinci satır: deneme 1, iade_talebi_ac TR-42 ve k-7f3a91c2 ile gönderildi; servis anahtarı ilk kez gördü ve IT-3107 talebini yazdı; yanıt yolda kayboldu, ajan ZAMAN_ASIMI gördü ve sonucu bilmiyor; açık talep 1. Üçüncü satır: ajan önce talep_sorgula k-7f3a91c2 ile sordu; servis anahtarın kayıtlı olduğunu, talebin açıldığını ve numarasının IT-3107 olduğunu söyledi; yazma yok; açık talep 1. Dördüncü satır: sorgu da yanıtsız kalsaydı ajan aynı anahtarla ikinci kez iade_talebi_ac gönderirdi; servis anahtarı tanır, yeni kayıt açmaz ve ilk sonuç IT-3107'yi döndürür; açık talep 1. Beşinci satır: yeni niyet, aynı siparişte başka bir ürün; yeni onay ve yeni anahtar k-0b55e170; servis IT-3108'i yazar; açık talep 2.">
+  <defs>
+    <marker id="ch33-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+    <marker id="ch33-ok-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head-accent"/>
+    </marker>
+  </defs>
+
+  <text x="14" y="14" class="t-xs t-b t-muted">AJAN ÇALIŞMA ZAMANI</text>
+  <text x="351" y="14" class="t-xs t-b t-muted t-mid">AĞ</text>
+  <text x="420" y="14" class="t-xs t-b t-muted">İADE TALEBİ SERVİSİ</text>
+  <text x="671" y="14" class="t-xs t-b t-muted t-mid">AÇIK TALEP</text>
+
+  <rect x="14" y="24" width="270" height="42" rx="6" class="box-navy"/>
+  <text x="26" y="41" class="t-sm t-b">Onay geldi: niyet başına bir anahtar</text>
+  <text x="26" y="58" class="t-sm"><tspan class="t-mono">k-7f3a91c2</tspan> ilk denemeden önce kaydedildi</text>
+  <rect x="636" y="24" width="70" height="42" rx="6" class="chip"/>
+  <text x="671" y="50" class="t-b t-mid">0</text>
+
+  <rect x="14" y="80" width="270" height="60" rx="6" class="box"/>
+  <text x="26" y="96" class="t-xs t-b t-muted">DENEME 1</text>
+  <text x="26" y="113" class="t-sm t-mono">iade_talebi_ac(TR-42, …, k-7f3a91c2)</text>
+  <text x="26" y="131" class="t-sm t-b t-rose">ZAMAN_ASIMI: sonuç bilinmiyor</text>
+  <text x="351" y="94" class="t-xs t-muted t-mid">istek</text>
+  <line x1="286" y1="100" x2="416" y2="100" class="ln" marker-end="url(#ch33-ok-a)"/>
+  <line x1="418" y1="122" x2="338" y2="122" class="ln-rose ln-dash"/>
+  <text x="328" y="126" class="t-b t-rose t-mid">✗</text>
+  <text x="378" y="136" class="t-xs t-rose t-mid">yanıt kayboldu</text>
+  <rect x="420" y="80" width="204" height="60" rx="6" class="box-warm"/>
+  <text x="432" y="104" class="t-sm">anahtar yeni: talep yazıldı</text>
+  <text x="432" y="124" class="t-sm t-mono t-b">IT-3107</text>
+  <rect x="636" y="80" width="70" height="60" rx="6" class="box-warm"/>
+  <text x="671" y="115" class="t-b t-mid">1</text>
+
+  <rect x="14" y="154" width="270" height="50" rx="6" class="box"/>
+  <text x="26" y="170" class="t-xs t-b t-muted">ÖNCE SORGULA</text>
+  <text x="26" y="190" class="t-sm t-mono">talep_sorgula(k-7f3a91c2)</text>
+  <text x="351" y="166" class="t-xs t-muted t-mid">okuma</text>
+  <line x1="286" y1="172" x2="416" y2="172" class="ln" marker-end="url(#ch33-ok-a)"/>
+  <line x1="418" y1="190" x2="288" y2="190" class="ln-accent" marker-end="url(#ch33-ok-c)"/>
+  <text x="351" y="202" class="t-xs t-accent t-mid">acildi · IT-3107</text>
+  <rect x="420" y="154" width="204" height="50" rx="6" class="box-accent"/>
+  <text x="432" y="175" class="t-sm">anahtar kayıtlı: yazma yok</text>
+  <text x="432" y="194" class="t-sm">yanıt: acildi, <tspan class="t-mono">IT-3107</tspan></text>
+  <rect x="636" y="154" width="70" height="50" rx="6" class="chip"/>
+  <text x="671" y="184" class="t-b t-mid">1</text>
+
+  <rect x="14" y="218" width="270" height="60" rx="6" class="box"/>
+  <text x="26" y="234" class="t-xs t-b t-muted">SORGU DA YANITSIZ KALSAYDI · DENEME 2</text>
+  <text x="26" y="251" class="t-sm t-mono">iade_talebi_ac(TR-42, …, k-7f3a91c2)</text>
+  <text x="26" y="269" class="t-sm t-accent">yanıt: IT-3107 (ilk sonuç)</text>
+  <text x="351" y="232" class="t-xs t-muted t-mid">aynı anahtar</text>
+  <line x1="286" y1="238" x2="416" y2="238" class="ln" marker-end="url(#ch33-ok-a)"/>
+  <line x1="418" y1="258" x2="288" y2="258" class="ln-accent" marker-end="url(#ch33-ok-c)"/>
+  <rect x="420" y="218" width="204" height="60" rx="6" class="box-accent"/>
+  <text x="432" y="243" class="t-sm">anahtar tanındı: kayıt yok</text>
+  <text x="432" y="263" class="t-sm">ilk sonuç döner: <tspan class="t-mono">IT-3107</tspan></text>
+  <rect x="636" y="218" width="70" height="60" rx="6" class="chip"/>
+  <text x="671" y="253" class="t-b t-mid">1</text>
+
+  <rect x="14" y="292" width="270" height="60" rx="6" class="box-navy"/>
+  <text x="26" y="308" class="t-xs t-b t-muted">YENİ NİYET · BAŞKA ÜRÜN</text>
+  <text x="26" y="325" class="t-sm t-mono">iade_talebi_ac(TR-42, …, k-0b55e170)</text>
+  <text x="26" y="343" class="t-sm">yeni onay, yeni anahtar</text>
+  <text x="351" y="306" class="t-xs t-muted t-mid">yeni anahtar</text>
+  <line x1="286" y1="312" x2="416" y2="312" class="ln" marker-end="url(#ch33-ok-a)"/>
+  <line x1="418" y1="332" x2="288" y2="332" class="ln" marker-end="url(#ch33-ok-a)"/>
+  <rect x="420" y="292" width="204" height="60" rx="6" class="box-warm"/>
+  <text x="432" y="317" class="t-sm">anahtar yeni: talep yazıldı</text>
+  <text x="432" y="338" class="t-sm t-mono t-b">IT-3108</text>
+  <rect x="636" y="292" width="70" height="60" rx="6" class="box-warm"/>
+  <text x="671" y="327" class="t-b t-mid">2</text>
+
+  <text x="14" y="374" class="t-xs t-muted">Aynı niyetin bütün denemeleri tek talepte kalır. Yeni bir niyet yeni anahtar ve yeni talep demektir.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim; temsilî ortak akış. Ajan iki kez yazma isteği gönderse de
+(1. ve 4. satır) servis tek talep tutar, çünkü ikisi de aynı niyetin
+anahtarını taşıyor. Ajan zaman aşımından sonra önce sorgular (3. satır); sorgu
+da yanıtsız kalırsa aynı anahtarla yeniden dener. Sağdaki sayı ancak yeni bir
+onayla, yeni bir anahtar geldiğinde 2'ye çıkıyor. Yeni talep açan satırlar renkle
+birlikte rakamla da işaretlendi.
+:::
+::::
+
+### Anahtar nereden gelir?
+
+İki deney, genellikle üstünkörü geçilen tasarım sorusunu yanıtlıyor:
+
+[Anahtar modelin çıktısından türetilemez.]{.hl} Araç argümanlarının özetini
+(hash) almak doğal görünür ve tam da ihtiyaç duyduğunuz anda başarısız olur.
+A'da `choice` üretimleri beş farklı argüman kümesi, dolayısıyla beş farklı
+özet üretti. B'de `gevsek` görevi beş, öbür ikisi dörder özet üretti.
+Belirlenimci olmayan bir değerden hesaplanan anahtar, anahtar işlevi görmez.
 
 Öyleyse onu yukarı akıştaki, kararlı bir şeyden türetin:
 
 | anahtar neyden türetildi | bir yeniden denemeyi tekilleştirir mi? | notlar |
 |:--|:--|:--|
-| Araç argümanlarının hash değeri | [hayır]{.con} | model fikrini değiştirdiğinde değişir — bu bölümün ölçtüğü arıza |
-| Deneme başına rastgele kimlik | [hayır]{.con} | her yeniden denemede yeni bir anahtar; bu, hiç anahtar olmamasıyla aynı şey. İşlem başına *bir kez* üretilip ilk denemeden önce saklanan rastgele bir kimlik ise sorunsuzdur — Stripe'ın önerdiği de bu; hata, onu her denemede yeniden üretmektir |
-| `(oturum kimliği, adım indisi)` | [evet]{.pro} | aynı adımın yeniden denemeleri arasında kararlı — tek bir adım birkaç yan etkili çağrı yapıyorsa bir alt çağrı indisi ekleyin, yoksa çakışırlar |
-| Yukarı akış istek kimliği | [evet]{.pro} | bir isteğin uçtan uca en fazla bir yan etki üretmesi gerektiğinde doğru seçim; istek birden çok yan etki yapıyorsa her etkiye ayrı bir mantıksal eylem kimliği ekleyin, yoksa çakışırlar |
+| Araç argümanlarının özeti | [hayır]{.con} | model fikrini değiştirdiğinde değişir: A'da beş alıcı, B'de dört ya da beş `neden`. Bayt düzeyinde alan sırası bile oynayabilir |
+| Deneme başına rastgele kimlik | [hayır]{.con} | her yeniden denemede yeni bir anahtar; sonuç hiç anahtar olmamasıyla aynı |
+| Niyet başına bir kez üretilen rastgele kimlik (`k-7f3a91c2`) | [evet]{.pro} | kullanıcı onayladığında üretilir ve ilk denemeden önce kalıcı kayda yazılır. Stripe'ın önerdiği de bu: anahtarı istemci üretir, her denemede aynısını gönderir |
+| `(oturum kimliği, adım indisi)` | [evet]{.pro} | adım indisi çökmeden sağ çıkan bir geçmişten geliyorsa. Tek bir adım birkaç yan etkili çağrı yapıyorsa bir alt çağrı indisi ekleyin, yoksa çakışırlar |
+| İş akışı kimliği ve mantıksal eylem (`…/iade-talebi`) | [evet]{.pro} | dayanıklı motorlarda doğal seçim (@sec-dagitim-dayanikli); tekrar oynatmada değişmez. İş akışı birden çok yan etki yapıyorsa her etkiye ayrı bir eylem adı verin |
 
-: Dört aday anahtar ve işe yarayan ikisi {tbl-colwidths="[26,18,56]"}
+: Beş aday anahtar ve işe yarayan üçü {tbl-colwidths="[28,18,54]"}
 
-Adım indisi ancak çökmeden sağ çıkan bir geçmişten — bir oturum deposundan ya da
-dayanıklı bir motorun kaydından — geliyorsa kararlıdır. Yeniden başlatma ajanı
-sıfırdan koşturursa model aynı çağrıyı başka bir adımda yapabilir ve anahtar da
-onunla birlikte değişir.
+Adım indisi ancak çökmeden sağ çıkan bir geçmişten, yani bir oturum deposundan
+ya da dayanıklı bir motorun kaydından geliyorsa kararlıdır. Yeniden başlatma
+ajanı sıfırdan koşturursa model aynı çağrıyı başka bir adımda yapabilir ve
+anahtar da onunla birlikte değişir. Anahtara kiracı (tenant) kimliğini de
+katın; böylece iki müşteri aynı mantıksal işlem kimliğini kullandığında
+anahtarlar çakışmaz.
 
-Anahtara kiracı (tenant) kimliğini de katın; böylece iki müşteri aynı mantıksal
-işlem kimliğini kullandığında anahtarlar çakışmaz. Özetle: anahtarı kiracıdan,
-kalıcı iş akışı ya da istek kimliğinden ve mantıksal eylem kimliğinden üretin.
+### Anahtar ne zaman üretilir?
 
-Bunun pratikte işe yarayıp yaramayacağını üç uygulama ayrıntısı belirliyor.
+[Anahtar niyet başına bir kez üretilir, deneme başına üretilmez.]{.hl} Doğru
+an, kullanıcının onayladığı andır: müşteri “İade talebi açılsın” dediğinde
+çalışma zamanı `k-7f3a91c2`'yi üretir. Sıra önemlidir:
 
-**Aynı anahtar farklı argümanlarla geldiğinde ne olacağına karar verin.** Cazip
-davranış — saklanmış sonucu döndürmek — yanlıştır: *farklı* bir isteğe sessizce
-eski bir cevap verir. Stripe'ın API'si gelen parametreleri özgün istekle
-karşılaştırır ve eşleşmeyen bir yeniden kullanımı reddeder; kopyalanacak
-davranış budur. Argümanları kayıtla birlikte saklayın, tekrar oynatmada
-karşılaştırın ve uyuşmazlık varsa açıkça hata verin.
+1. anahtarı üret;
+2. anahtarı ve niyeti (sipariş kodu, neden, onay kaydı) kalıcı işlem kaydına
+   yaz;
+3. ancak bundan sonra `iade_talebi_ac`'ı gönder.
+
+İşçi 1. ile 2. adım arasında çökerse yeniden başlatma yeni bir anahtar üretir.
+Zararı yoktur, çünkü henüz hiçbir çağrı gönderilmedi. Sıra ters olsaydı,
+yani çağrı gönderilip sonra anahtar kaydedilseydi, çökme anında gönderilmiş ama
+anahtarı unutulmuş bir istek kalırdı. Yeniden başlatma yeni bir anahtarla
+ikinci bir talep açardı.
+
+**Yeni bir niyet ise yeni anahtar ister.** Müşteri ertesi gün aynı siparişteki
+başka bir ürün için ayrı bir iade isterse bu yeni bir onaydır ve yeni bir
+anahtar (`k-0b55e170`) alır. Anahtar, “aynı sipariş” ya da “aynı müşteri”
+demek değildir. Anahtar “aynı karar” demektir. İki niyeti aynı anahtara bağlarsanız ikinci meşru
+talep `ANAHTAR_UYUSMAZLIGI` alır ya da sessizce birincinin cevabını alır.
+
+### Zaman aşımından sonra: önce sorgula, sonra aynı anahtarla dene
+
+@sec-arac-tasarimi zaman aşımından sonra aynı anahtarla yeniden denemeyi
+söyledi; servis anahtarı tanıyorsa bu güvenlidir. Dağıtımda bir adım daha
+ekliyoruz: körlemesine yeniden göndermeden önce durumu sorun.
+
+1. `talep_sorgula(istek_kimligi)` çağır.
+2. `acildi` dönerse müşteriye `talep_no`'yu bildir; yazma gönderme.
+3. `isleniyor` dönerse bekle ve yeniden sorgula; yeni yazma gönderme.
+4. `yok` dönerse aynı anahtarla `iade_talebi_ac`'ı yeniden gönder.
+5. Sorgu da yanıtsız kalırsa aynı anahtarla yeniden gönder. Deneme bütçesi
+   dolunca `insana_aktar` ile vakayı devret ve müşteriye sonucun henüz belli
+   olmadığını söyle.
+
+Aynı anahtarla yeniden göndermek zaten güvenliyse neden önce sorulur? Üç
+nedeni var:
+
+- **Saklama penceresi sınırlıdır.** Servis anahtarları sonsuza dek tutmaz.
+  Stripe, API v1'de anahtarları en az 24 saat geçtikten sonra siliyor;
+  silinmiş bir anahtarla gelen istek yeni istek sayılıyor (Aralık 2026
+  itibarıyla Stripe belgesi). Kuyrukta bir gece bekleyen bir yeniden deneme,
+  pencere dolmuşsa ikinci talebi açar. Sorgu, işlem kaydına bakabildiği için
+  bu durumu yakalayabilir.
+- **İşlenmekte olan bir istek vardır.** Aynı anahtarla eşzamanlı gelen ikinci
+  isteği bazı servisler reddeder, bazıları bekletir. Stripe'ın belgesi böyle bir
+  çakışmada sonucun saklanmadığını ve isteğin yeniden denenebileceğini
+  söylüyor. `isleniyor` durumu ajana beklemesini söyler.
+- **Müşteriye doğruyu söylemek gerekir.** @sec-arac-tasarimi'teki kural burada
+  da geçerli: “Talebiniz açıldı (`IT-3107`)” cümlesi ancak kayıt görüldükten
+  sonra kurulur.
+
+### Kısa uygulama: dört strateji, aynı kopuş
+
+Aşağıdaki kod ortak akışın temsilî bir iade servisini ve dört yeniden deneme
+stratejisini aynı kopuş dizisiyle çalıştırıyor. Ağ ilk denemenin yanıtını
+düşürüyor (servis yazdı), ikinci denemenin isteğini düşürüyor (servise
+ulaşmadı), üçüncünün yanıtını yine düşürüyor ve dördüncüde yanıt ajana
+ulaşıyor. Çalıştırmadan önce tahmin edin: **her denemede yeni anahtar üreten
+ajan kaç talep kaydı bırakır?**
+
+```python
+# Temsilî iade talebi servisi (Bölüm 31–38 ortak akışı); gerçek API değildir.
+import hashlib, json, random
+
+class IadeServisi:
+    def __init__(self):
+        self.talepler = {}    # talep_no -> (kod, neden)
+        self.anahtarlar = {}  # istek_kimligi -> (parmak izi, talep_no)
+        self.sira, self.yazma, self.okuma = 3107, 0, 0
+
+    def iade_talebi_ac(self, kod, neden, istek_kimligi=None):
+        self.yazma += 1
+        iz = hashlib.sha256(json.dumps([kod, neden]).encode()).hexdigest()[:8]
+        if istek_kimligi in self.anahtarlar:       # bu niyet daha önce işlendi
+            eski_iz, no = self.anahtarlar[istek_kimligi]
+            if eski_iz != iz:                      # aynı anahtar, farklı içerik
+                return {"hata": "ANAHTAR_UYUSMAZLIGI"}
+            return {"talep_no": no}                # yeni kayıt yok: ilk sonuç
+        no = f"IT-{self.sira}"
+        self.sira += 1
+        self.talepler[no] = (kod, neden)           # kayıt ve anahtar aynı adımda
+        if istek_kimligi:
+            self.anahtarlar[istek_kimligi] = (iz, no)
+        return {"talep_no": no}
+
+    def talep_sorgula(self, istek_kimligi):        # okuma aracı
+        self.okuma += 1
+        k = self.anahtarlar.get(istek_kimligi)
+        return {"durum": "acildi", "talep_no": k[1]} if k else {"durum": "yok"}
+
+def ag(cagri, kayip):
+    # "istek": çağrı servise ulaşmadı; "yanit": servis işledi, yanıt kayboldu
+    if kayip == "istek":
+        return {"hata": "ZAMAN_ASIMI"}
+    sonuc = cagri()
+    return {"hata": "ZAMAN_ASIMI"} if kayip == "yanit" else sonuc
+
+def ajan(strateji, kayiplar, rng):
+    s = IadeServisi()
+    niyet = f"k-{rng.getrandbits(32):08x}"   # kullanıcı onaylayınca BİR kez
+    for d, kayip in enumerate(kayiplar):
+        if strateji == "niyet + önce sorgula" and d > 0:
+            if s.talep_sorgula(niyet)["durum"] == "acildi":
+                break                             # açılmış: yeniden yazma yok
+        if strateji == "anahtarsız":
+            anahtar = None
+        elif strateji == "deneme başına anahtar":
+            anahtar = f"k-{rng.getrandbits(32):08x}"  # her denemede yeni
+        else:
+            anahtar = niyet
+        cagri = lambda: s.iade_talebi_ac("TR-42", "teslim görünüyor, paket yok",
+                                         anahtar)
+        if "talep_no" in ag(cagri, kayip):
+            break
+    return sorted(s.talepler), s.yazma, s.okuma
+
+kayiplar = ["yanit", "istek", "yanit", None]   # 4. denemede yanıt ulaşıyor
+for strateji in ["anahtarsız", "deneme başına anahtar",
+                 "niyet başına anahtar", "niyet + önce sorgula"]:
+    kayit, yazma, okuma = ajan(strateji, kayiplar, random.Random(33))
+    print(f"{strateji:>22}: {kayit}  yazma={yazma} okuma={okuma}")
+
+s = IadeServisi()
+neden = "teslim görünüyor, paket yok"
+print(s.iade_talebi_ac("TR-42", neden, "k-7f3a91c2"))
+print(s.iade_talebi_ac("TR-42", "ürün hasarlı", "k-7f3a91c2"))  # farklı içerik
+print(s.iade_talebi_ac("TR-42", "ürün hasarlı", "k-0b55e170"))  # yeni niyet
+```
+
+```text
+            anahtarsız: ['IT-3107', 'IT-3108', 'IT-3109']  yazma=3 okuma=0
+ deneme başına anahtar: ['IT-3107', 'IT-3108', 'IT-3109']  yazma=3 okuma=0
+  niyet başına anahtar: ['IT-3107']  yazma=3 okuma=0
+  niyet + önce sorgula: ['IT-3107']  yazma=1 okuma=1
+{'talep_no': 'IT-3107'}
+{'hata': 'ANAHTAR_UYUSMAZLIGI'}
+{'talep_no': 'IT-3108'}
+```
+
+Satırları sırayla okuyalım:
+
+1. **Anahtarsız ajan** üç talep açtı. Servise ulaşan her yazma yeni bir
+   kayıttır; isteği hiç ulaşmayan ikinci deneme zararsız kaldı.
+2. **Her denemede yeni anahtar üreten ajan** da üç talep açtı. Anahtar var ama
+   hiçbir şeyi tekilleştirmiyor, çünkü servis her denemeyi yeni bir niyet
+   sayıyor. Tahmininiz “1” idiyse en sık yapılan hatayı yaptınız: anahtarın
+   *varlığı* yetmez, *kararlılığı* gerekir.
+3. **Niyet başına anahtar** tek talepte kaldı. Servise üç yazma ulaştı;
+   ikincisi ve üçüncüsü ilk sonucu, `IT-3107`'yi döndürdü.
+4. **Önce sorgulayan ajan** aynı sonuca tek yazma ve tek okumayla vardı. İlk
+   yanıt kaybolduktan sonra sordu, talebin açıldığını gördü ve durdu.
+5. Son üç satır servisin öbür iki kuralını gösteriyor. Aynı anahtar farklı bir
+   `neden`'le gelince `ANAHTAR_UYUSMAZLIGI` döndü; ilk talebin numarası
+   sessizce verilmedi. Yeni bir niyet yeni anahtarla geldi ve `IT-3108`'i
+   açtı.
+
+Kod tek süreçli bir oyuncaktır. Üretimde anahtarın benzersizliği veri
+tabanında bir kısıtla (unique constraint) korunur. Kayıt ile anahtar aynı
+işlemde yazılır. Aynı anahtarla eşzamanlı gelen iki istek de bir kilit ya da
+`isleniyor` durumuyla ayrıştırılır. Parmak izi burada iki alanın sabit sıralı
+bir listesinden hesaplanıyor. Gerçek bir serviste alanları sıralanmış, tek
+biçimli bir JSON kullanın (Deney kaydı B'deki alan sırası farkını hatırlayın).
+
+Aşağıdaki araçta aynı fikri kopuş sayısını ve türünü değiştirerek
+deneyebilirsiniz. Önce varsayılan durum için tahmininizi işaretleyin: **ilk iki
+denemenin yanıtı kayboldu (servis ikisinde de yazdı), üçüncüsü geldi. Her
+denemede yeni anahtar üreten ajan kaç talep kaydı bırakır?**
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Kaç talep kaydı açıldı? Aynı kopuş, dört strateji</div>
+```
+
+```{ojs}
+//| echo: false
+viewof dgtTahmin = Inputs.radio(["1 kayıt", "2 kayıt", "3 kayıt"],
+  {label: "Tahmininiz", value: null})
+```
+
+```{ojs}
+//| echo: false
+viewof dgtKayip = Inputs.range([0, 5], {step: 1, value: 2, label: "Yanıtı gelmeyen deneme"})
+```
+
+```{ojs}
+//| echo: false
+viewof dgtTur = Inputs.radio(
+  ["servis yazdı, yanıt kayboldu", "istek servise ulaşmadı", "ikisi sırayla"],
+  {label: "Kopuşun türü", value: "servis yazdı, yanıt kayboldu"})
+```
+
+```{ojs}
+//| echo: false
+dgtSimule = (strateji, k, tur) => {
+  // Temsilî benzetim: ağ yalnız yazma çağrılarını düşürür, sorgular yanıt alır.
+  const kayiplar = [];
+  for (let i = 0; i < k; i++) {
+    kayiplar.push(tur.startsWith("servis") ? "yanit"
+      : tur.startsWith("istek") ? "istek"
+      : (i % 2 === 0 ? "istek" : "yanit"));
+  }
+  kayiplar.push("yok");
+  const anahtarlar = new Map();
+  const talepler = [];
+  const adimlar = [];
+  let sira = 3107, yazma = 0, okuma = 0;
+  for (let d = 0; d < kayiplar.length; d++) {
+    if (strateji === "sorgula" && d > 0) {
+      okuma += 1;
+      if (anahtarlar.has("niyet")) {
+        adimlar.push({et: "sorgu", ajan: `açıldı, ${anahtarlar.get("niyet")}`,
+                      servis: "kayıt bulundu; yazma yok", tur: "sorgu"});
+        break;
+      }
+      adimlar.push({et: "sorgu", ajan: "kayıt yok", servis: "anahtar kayıtlı değil", tur: "sorgu"});
+    }
+    const kayip = kayiplar[d];
+    const anahtar = strateji === "anahtarsiz" ? null
+      : strateji === "deneme" ? `deneme-${d}` : "niyet";
+    let servis = "istek ulaşmadı; kayıt yok";
+    let no = null;
+    if (kayip !== "istek") {
+      yazma += 1;
+      if (anahtar !== null && anahtarlar.has(anahtar)) {
+        no = anahtarlar.get(anahtar);
+        servis = `anahtar tanındı; ${no} döndü`;
+      } else {
+        no = `IT-${sira}`;
+        sira += 1;
+        talepler.push(no);
+        if (anahtar !== null) anahtarlar.set(anahtar, no);
+        servis = `${no} yazıldı`;
+      }
+    }
+    adimlar.push({et: `D${d + 1}`, ajan: kayip === "yok" ? `yanıt: ${no}` : "ZAMAN_ASIMI",
+                  servis, tur: kayip});
+    if (kayip === "yok") break;
+  }
+  return {talepler, yazma, okuma, adimlar};
+}
+```
+
+```{ojs}
+//| echo: false
+dgtStratejiler = [
+  {kod: "anahtarsiz", ad: "Anahtarsız"},
+  {kod: "deneme", ad: "Her denemede yeni anahtar"},
+  {kod: "niyet", ad: "Niyet başına anahtar, körlemesine tekrar"},
+  {kod: "sorgula", ad: "Niyet başına anahtar, önce sorgula"}
+]
+```
+
+```{ojs}
+//| echo: false
+dgtCizim = {
+  const goster = dgtTahmin !== null;
+  const cerceve = t => t === "yanit" ? "1.5px dashed var(--fig-rose)"
+    : t === "istek" ? "1.5px dotted var(--fig-muted)"
+    : t === "sorgu" ? "1.5px solid var(--fig-navy)"
+    : "1.5px solid var(--fig-accent)";
+  const isaret = t => t === "yanit" ? "✗" : t === "istek" ? "∅" : t === "sorgu" ? "?" : "✓";
+  const kart = s => {
+    const r = dgtSimule(s.kod, dgtKayip, dgtTur);
+    const sayi = goster ? String(r.talepler.length) : "?";
+    const ozet = goster
+      ? `açılan talep: ${r.talepler.join(", ")} · servise ulaşan yazma: ${r.yazma} · sorgu: ${r.okuma}`
+      : "Servisin tarafı tahmininizden sonra görünür.";
+    const cip = a => html`<span style="font-size:0.78em;line-height:1.35;border:${cerceve(a.tur)};border-radius:5px;padding:2px 6px;max-width:100%;overflow-wrap:anywhere">
+      <b>${isaret(a.tur)} ${a.et}</b> ajan: ${goster || a.tur !== "yok" ? a.ajan : "yanıt geldi"}${goster ? html`<br>servis: ${a.servis}` : ""}</span>`;
+    return html`<div style="border:1px solid var(--fig-border);border-radius:8px;padding:7px 9px;margin:7px 0">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+        <b style="font-size:0.9em">${s.ad}</b>
+        <span style="font-size:0.88em">talep kaydı: <b style="font-size:1.25em">${sayi}</b></span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px">${r.adimlar.map(cip)}</div>
+      <div style="font-size:0.8em;color:var(--fig-muted);margin-top:4px">${ozet}</div>
+    </div>`;
+  };
+  const aciklama = "Dört yeniden deneme stratejisinde aynı kopuş dizisi. Her kartta denemeler, ajanın gördüğü sonuç"
+    + (goster ? ", servisin yaptığı ve açılan talep sayısı." : "; servisin tarafı tahminden sonra gösterilir.");
+  return html`<div role="group" aria-label=${aciklama}>
+    <div style="font-size:0.78em;color:var(--fig-muted);margin:2px 0 4px">✗ kesik çizgi: servis yazdı, yanıt kayboldu · ∅ noktalı: istek ulaşmadı · ? sorgu · ✓ yanıt geldi</div>
+    ${dgtStratejiler.map(kart)}</div>`;
+}
+```
+
+```{ojs}
+//| echo: false
+dgtSonuc = {
+  const p = "font-size:0.9em;margin:0.35rem 0";
+  if (dgtTahmin === null) {
+    return html`<p style=${p}>Önce tahmininizi işaretleyin. Kartlarda şimdilik yalnızca ajanın gördüğü var ve dört stratejide de aynı: önce zaman aşımları, sonra bir yanıt.</p>`;
+  }
+  const beklenen = dgtSimule("deneme", 2, "servis yazdı, yanıt kayboldu").talepler.length;
+  const geri = dgtTahmin === `${beklenen} kayıt`
+    ? "Doğru. Her deneme yeni bir anahtar taşıdığı için servis her birini yeni bir niyet sayıyor; sonuç anahtarsız ajanla aynı."
+    : `Varsayılan durumda cevap ${beklenen}. Her deneme yeni bir anahtar taşıdığı için servis her birini yeni bir niyet sayıyor. Anahtar var ama hiçbir şeyi tekilleştirmiyor; sonuç anahtarsız ajanla aynı.`;
+  return html`<div>
+    <p style=${p}><b>Tahmininiz: ${dgtTahmin}.</b> ${geri}</p>
+    <p style=${p}>Niyet başına anahtar her durumda tek kayıt bırakıyor. Önce sorgulayan ajan aynı sonuca daha az yazmayla varıyor ve müşteriye ancak kaydı gördükten sonra “talebiniz açıldı” diyor. Kopuş türünü “istek servise ulaşmadı” yapın: fark kayboluyor, çünkü çift kayıt yalnızca servis yazdıktan sonra yanıt kaybolunca oluşuyor. Ajan bu iki durumu dışarıdan ayırt edemediği için tasarım, yanıtın kaybolduğu duruma göre yapılır.</p>
+  </div>`;
+}
+```
+:::
+
+Araçta iki şeyi gözlemlemeniz bekleniyor. Birincisi, kaydırıcıyı artırdıkça
+anahtarsız ve deneme başına anahtar kartları kopuş sayısıyla birlikte büyüyor;
+niyet başına anahtar kartları 1'de kalıyor. İkincisi, “ikisi sırayla”
+seçildiğinde önce sorgulayan ajan bir kez “kayıt yok” cevabı alıp aynı
+anahtarla yeniden gönderiyor. Sorgu tek başına yetmez; aynı anahtar da
+gerekir.
+
+### Anahtar tek başına yetmez: üç uygulama ayrıntısı
+
+Anahtarın pratikte işe yarayıp yaramayacağını üç ayrıntı belirliyor.
+
+**Aynı anahtar farklı argümanlarla geldiğinde ne olacağına karar verin.**
+Cazip davranış, saklanmış sonucu döndürmektir ve yanlıştır: *farklı* bir
+isteğe sessizce eski bir cevap verir. Stripe'ın API'si gelen parametreleri
+özgün istekle karşılaştırır ve eşleşmeyen bir yeniden kullanımı reddeder. AWS'nin
+yazısı da aynı anahtarla farklı parametre gelmesini bir yeniden deneme değil,
+farklı bir niyet sayar ve doğrulama hatası döndürmeyi önerir. Kopyalanacak
+davranış budur: argümanların parmak izini kayıtla birlikte saklayın, tekrarda
+karşılaştırın, uyuşmazlık varsa açıkça hata verin.
 
 **Kayıt ile etki birlikte commit edilmeli** (aynı işlemde kalıcılaştırılmalı).
-Etki sizin veri tabanınızdaki bir
-satırsa bu tek bir veri tabanı işlemidir (transaction) ve problem çözülmüştür.
-Etki uzak bir çağrıysa — ki bu bölümün sürekli kullandığı `send_email` dâhil
-ilginç her araç için durum budur — çözülmemiştir, çünkü bir HTTP isteği sizin
-işleminize katılamaz. Bu, çift yazma (dual-write) problemidir ve standart cevabı
-**transactional outbox** (gönderilecek çağrıyı yerel değişiklikle aynı işlemde
-kaydetme): tek bir işlemde hem idempotency kaydını *hem de* amaçlanan çağrıyı
-tarif eden bir satırı yazın; böylece yerel durum değişikliği ile gönderim
-niyeti atomik olarak kaydedilir. Ayrı bir yayıcı (publisher) outbox'ı okur ve
-yeniden deneyerek çağrıyı *en az bir kez* (at-least-once) yapmayı hedefler: bir
-çökmeden sonra çağrıyı tekrarlayabilir. Çağrı anahtarı da taşır; böylece anahtarı
-destekleyen bir alıcı yinelenen isteği tanıyıp yok sayar. Yinelemeyi ortadan kaldırmadınız. Onu, bir
-anahtarın soğurabileceği bir yere taşıdınız. Bu kalıbı adıyla bilin,
-çünkü mülakatlarda sık sorulur: uzak bir alıcıya *tam olarak bir kez*
-(exactly-once) teslimat genel olarak garanti edilemez — aynı veri tabanı
-içindeki bir işlemde ise tek seferlik etki mümkündür; uzak alıcıyla elde
-edilebilen, alıcı anahtarla tekilleştirebiliyorsa "en az bir kez teslimat +
-idempotency = etkin olarak bir kez" (effectively-once) işlemedir.
+Etki sizin veri tabanınızdaki bir satırsa, iade talebinin kendisi gibi, bu tek
+bir veri tabanı işlemidir ve problem çözülmüştür. Etki uzak bir çağrıysa
+çözülmemiştir, çünkü bir HTTP isteği sizin işleminize katılamaz. Ortak akışta
+bunun örneği, talep açıldıktan sonra müşteriye giden bilgilendirme
+e-postasıdır. Bu, çift yazma (dual-write) problemidir ve standart cevabı
+**transactional outbox**'tır: gönderilecek çağrıyı yerel değişiklikle aynı
+işlemde kaydetmek. Tek bir işlemde hem talep satırını ve idempotency kaydını
+*hem de* gönderilecek e-postayı tarif eden bir satırı yazarsınız. Böylece yerel
+durum değişikliği ile gönderim niyeti atomik olarak kaydedilir. Ayrı bir
+yayıcı (publisher) outbox'ı okur ve yeniden deneyerek çağrıyı *en az bir kez*
+(at-least-once) yapmayı hedefler. Bir çökmeden sonra çağrıyı tekrarlayabilir.
+Çağrı anahtarı da taşır; anahtarı destekleyen bir alıcı yinelenen isteği
+tanıyıp yok sayar. Yinelemeyi ortadan kaldırmadınız, onu bir anahtarın
+soğurabileceği bir yere taşıdınız.
+
+Bu kalıbı adıyla bilin, çünkü mülakatlarda sık sorulur. Uzak bir alıcıya *tam
+olarak bir kez* (exactly-once) teslimat genel olarak garanti edilemez. Aynı
+veri tabanı içindeki bir işlemde tek seferlik etki mümkündür. Uzak alıcıyla
+elde edilebilen ise, alıcı anahtarla tekilleştirebiliyorsa, “en az bir kez
+teslimat + idempotency = etkin olarak bir kez” (effectively-once) işlemedir.
 
 Bu son adım, alıcının idempotency anahtarlarını dikkate aldığını varsayıyor.
-Stripe'ınki gibi ödeme API'leri dikkate alır; düz SMTP almaz, pek çok e-posta ve
-mesajlaşma API'si de almaz. Böyle bir alıcıya karşı "en az bir kez", "arada bir
-iki kez" demektir: uzak etki ile yerel kayıt atomik olmaz. Geriye kalan,
-yineleme riskini azaltmak — çağrıdan önce "gönderiliyor" diye kaydetmek,
-sağlayıcının mesaj kimliğini saklamak ve bir çökmeden sonra yeniden göndermeden
-önce, mümkünse sağlayıcının kendi kaydıyla uzlaştırmak — ve bu pencerenin var
-olduğunu bilmektir. Bu önlemler pencereyi küçültür, kapatmaz; aynı e-postanın
-kesin olarak tek kez gittiğini iddia etmeyin.
+Stripe'ınki gibi ödeme API'leri dikkate alır. Düz SMTP almaz; pek çok e-posta
+ve mesajlaşma API'si de almaz. Böyle bir alıcıya karşı “en az bir kez”, “arada
+bir iki kez” demektir: uzak etki ile yerel kayıt atomik olmaz. Geriye kalan,
+yineleme riskini azaltmaktır. Çağrıdan önce “gönderiliyor” diye kaydedin,
+sağlayıcının mesaj kimliğini saklayın ve bir çökmeden sonra yeniden göndermeden
+önce, mümkünse sağlayıcının kendi kaydıyla uzlaştırın. Bu önlemler pencereyi
+küçültür, kapatmaz. Müşteriye giden e-postanın kesin olarak tek kez gittiğini
+iddia etmeyin.
 
 **Saklama penceresi en uzun yeniden denemenizden uzun olmalı.** Pencereyi beş
 dakikaya ayarlayıp sonradan altı saat gerektiğini keşfetmek kolaydır: kuyruk
-birikmiştir ve iş ertesi sabah yeniden teslim edilir.
+birikmiştir ve iş ertesi sabah yeniden teslim edilir. AWS'nin yazısı EC2
+örneğinde kaydı kaynağın ömrü artı bir ek süre boyunca tutmayı anlatıyor;
+süresiz saklamayı ise pratik bulmuyor.
+
+**Para iadesi bu zincirin dışında kalır.** Ajanın yeniden denemeleri para
+iadesine ulaşamaz, çünkü para iadesi bir ajan aracı değildir.
+`para_iadesi_oner` en kötü ihtimalle aynı öneriyi iki kez üretir. Para iadesi
+servisi önerileri sipariş ve talep numarasıyla tekilleştirir ve ödemeyi
+yalnızca kendi kararıyla yapar. Tavan ve onay @sec-korkuluklar'de ele
+alınıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Anahtarı oluşturan kiracı, iş akışı ya da istek ve eylem kimliklerinin
-  tekrar oynatmada değişmediğini sınayarak doğrulayın.
-- Stripe'ın davranışı API sürümüne bağlı: v1, uç nokta yürütmesi başladıktan
-  sonra ilk isteğin durum kodunu ve gövdesini — 500 hataları dâhil — saklayıp
-  yeniden denemelerde onu döndürür; v2 ise başarısız ya da kısmen başarısız
-  işi mümkünse tamamlamaya çalışır. Kendi arayüzünüzde hangi sonucu ve hangi
-  çatışmayı kaydedeceğinizi açıkça tanımlayın.
-- Outbox yayıcısının "en az bir kez" hedefini yayıcı arızası, kalıcı hatalar
-  ve saklama süresi de sınırlar; kalıcı hatalar için bir izleme ve
+- Anahtarı oluşturan kiracı, niyet, iş akışı ya da adım kimliklerinin tekrar
+  oynatmada ve yeniden başlatmada değişmediğini sınayarak doğrulayın.
+- Stripe'ın davranışı API sürümüne bağlı. v1, uç nokta yürütmesi başladıktan
+  sonra ilk isteğin durum kodunu ve gövdesini, 500 hataları dâhil, saklayıp
+  yeniden denemelerde onu döndürür. v2 ise başarısız ya da kısmen başarısız
+  işi mümkünse tamamlamaya çalışır (20 Aralık 2026 itibarıyla). Kendi
+  servisinizde hangi sonucu ve hangi çatışmayı kaydedeceğinizi açıkça
+  tanımlayın.
+- `talep_sorgula` yalnızca saklama penceresi ve işlem kaydı ömrü içinde doğru
+  cevap verir. Pencere dolduktan sonra gelen bir yeniden denemeyi sipariş ve
+  neden üzerinden ayrıca uzlaştırmak gerekebilir.
+- Outbox yayıcısının “en az bir kez” hedefini yayıcı arızası, kalıcı hatalar
+  ve saklama süresi de sınırlar. Kalıcı hatalar için bir izleme ve
   dead-letter politikası gerekir.
+:::
+
+## Konuşma nerede yaşıyor {#sec-dagitim-durum}
+
+Önceki iki kısım, ajanın kalıcı olarak hatırlaması gereken iki farklı şey
+olduğunu gösterdi. Biri **konuşma durumu**: mesajlar, araç sonuçları, modelin
+bir sonraki turda göreceği geçmiş. Öbürü **işlem durumu**: hangi niyet için
+hangi `istek_kimligi`'nin üretildiği, çağrının gönderilip gönderilmediği ve
+sonucun (`talep_no` ya da “belirsiz”) ne olduğu. İkisi aynı depoda durabilir,
+ama farklı kurallara uyar. Konuşma kırpılabilir, özetlenebilir, hatta
+istemciye bırakılabilir. İşlem kaydı ise her çağrıdan *önce* yazılır, istemcinin
+değiştiremeyeceği bir yerde durur ve saklama penceresi boyunca silinmez.
+
+Ajan, mesajlar üzerinde dönen bir döngü olduğuna göre konuşmanın bir yerde
+durması gerekir. Sağladıkları olanaklar giderek artacak biçimde sıralanmış üç
+yer var:
+
+**Süreç içinde.** Basit ve hızlı, ama bir oturumun tek bir örneğe (instance)
+ait olması demek. Bir yeniden başlatma, dağıtım ya da scale-in (çalışan örnek
+sayısının azaltılması) konuşmaları kaybettirebilir. Çok örnekli bir dağıtımda
+yük dengeleme de bir kullanıcıyı tek bir örneğe sabitlemek, yani tüm
+isteklerini aynı örneğe yönlendirmek zorunda kalır (sticky session, oturum
+yapışkanlığı). Sonunda değişikliği zorlayan kısıt çoğu zaman budur. İşlem
+kaydını süreç içinde tutmak ise hiç doğru değildir: yeniden başlatma
+`istek_kimligi`'ni unutur ve bir sonraki deneme yeni bir anahtarla ikinci
+talebi açar.
+
+**Bir oturum deposunda.** Döngü her konuşma turunun (turn) başında geçmişi
+okur ve sonunda geri yazar. Herhangi bir örnek herhangi bir tura hizmet
+edebilir, yeniden başlatmalar atlatılabilir ve deponun gecikmesi artık her
+tura eklenir. Çoğu duruma uyan varsayılan seçenek budur.
+
+**İstemcide.** Çağıran her turda tüm geçmişi gönderir. Sunucu gerçekten
+durumsuz ve zahmetsizce ölçeklenebilir hâle gelir. Bedeli, geçmişi taşıyan
+isteğin ağ üzerinden her turda büyümesi ve istemcinin geçmişi
+düzenleyebilmesidir; @sec-ajan-guvenligi'nın bu konuda söyleyecekleri var.
+Geçmiş üç yerden de aynı token dizisiyle modele gönderiliyorsa girdi token
+faturası aynıdır (yandaki not). Durumun yerini veri güveni ve gecikmeyle
+birlikte değerlendirin. İşlem kaydı bu seçenekte de sunucuda kalır.
+
+::: {.column-margin}
+Bir geçmişi taşımanın token maliyetini hafife almak kolaydır ve bu maliyet
+geçmişin *nerede* durduğuna bağlı değildir. Yirmi turluk bir konuşma son
+istekte on dokuz turu yeniden gönderir. Her tur yaklaşık aynı sayıda yeni
+token ekliyorsa ve tüm geçmiş her seferinde gönderiliyorsa, son prompt (istem)
+doğrusal, $T$ turluk oturumun toplam prompt token'ı ise kabaca $O(T^2)$ büyür.
+Değişken mesaj uzunlukları, bağlam sınırı, özetleme ve önbellek bu davranışı
+değiştirir. Geçmişi ister istemci göndersin ister sunucu tarafındaki bir
+oturum deposu, aynı token dizisi modele ulaştıkça aritmetik aynıdır, çünkü
+parasını ödediğiniz şey modele ulaşan şeydir. İstemcide tutulan durumun
+öncelikle değiştirdiği şey geçmişi kimin düzenleyebileceğidir. @sec-servis'in
+ölçümleri de bu bir fatura sorunu olmadan çok önce prefill'in gecikmeye hâkim
+olduğunu gösteriyor. Prompt önbellekleme tam da burada yardımcı olur; yeter ki
+geçmişe yalnızca sondan ekleme yapılsın ve başta değişken hiçbir şey durmasın.
+:::
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- Süreç içi durum ve oturum yapışkanlığı, tek örnekli ya da geçici
+  konuşmalarda gerekmeyebilir. İşlem kaydı için bu istisna yoktur.
+- Oturum deposu tek başına dayanıklılık sağlamaz: eşzamanlı güncellemeyi,
+  saklama süresini ve veri korumayı ayrıca tasarlamanız gerekir.
+- Girdi token faturasının üç yerde de aynı olması özetleme, kırpma, önbellek
+  ve sağlayıcının fiyatlandırmasıyla değişir.
+:::
+
+## Bir isteğin ömrünü aşan ajanlar {#sec-dagitim-uzun}
+
+Bir görev dakikalar sürmeye başladığında bunun için bir HTTP bağlantısını açık
+tutmak giderek riskli hâle gelir. İstemciler zaman aşımına uğrayabilir, yük
+dengeleyiciler boştaki bağlantıları kesebilir ve bir dağıtım o an sürmekte
+olan her şeyi öldürebilir. Açılıştaki kopuşun bir nedeni de bu olabilir. Akış
+(streaming) ve uygun zaman aşımı ayarlarıyla dakikalık bir iş bağlantıda
+sürdürülebilir. O zaman süreyi ve yeniden bağlanma davranışını tanımlayın ve
+kopma riskini ölçün. Uzun ve yeniden başlatılabilir işler için kalıcı bir iş
+kaydı ve durum ucu çoğu zaman daha sağlamdır.
+
+İşe yarayan biçim, uzun süren işler yürüten her sistemin eninde sonunda vardığı
+biçimdir. İsteği kabul edin, bir iş kaydı oluşturun, bir kimlik döndürün. Bir
+işçi (worker) işi alsın. İstemci ilerlemeyi yoklasın (polling) ya da
+ilerlemeye abone olsun. Ortak akışta bu, müşterinin “Tekrar dene” düğmesine
+bastığında yeni bir iş açılması yerine aynı işin durumuna bakılması demektir.
+Atlanması kolay, sonradan eklenmesi acı verici üç şey var:
+
+- **Bir anlamı olan ilerleme.** “Bilinmeyen sayıdaki adımdan 4'üncüsü”
+  ilerleme değildir. Adımı, az önce çağrılan aracı ve şimdiye kadar harcanan
+  token'ları bildirin. Bunların izlere dönüştüğü yer @sec-gozlemlenebilirlik'tür.
+- **Gerçekten işi durduran iptal.** Döngünün hiç bakmadığı bir iptal bayrağı
+  süstür. İptal isteğini kalıcı duruma yazın ve döngü onu adımlar ile araç
+  çağrısı sınırlarında okusun. Araç çağrısının ortasında gelen bir iptal,
+  aracın zaten başlattığı yan etkiyi geri alamaz ve iptal edilen çağrı uzak
+  sistemde tamamlanmış olabilir; iptal edilemeyen bir uzak çağrının sonucunu
+  uzlaştırın. Idempotency başka bir şeydir: iptali sağlamaz, yalnızca yeniden
+  denemenin çift etki yaratmasını önler.
+- **Bir
+  [dead-letter queue](#gloss-dead-letter-queue){#term-dead-letter-queue .term-ref}.**
+  Tekrar tekrar başarısız olan işler sonsuza dek yeniden denenmek yerine bir
+  insanın göreceği bir yere düşmeli. Ortak akışta bu yer `insana_aktar`'ın
+  açtığı vakadır; aynı `istek_kimligi` orada da görünmelidir ki inceleyen kişi
+  talebin açılıp açılmadığını sorgulayabilsin.
+
+::: {#gloss-dead-letter-queue .column-margin .term-gloss}
+**dead-letter queue** — tekrar denemelere rağmen işlenemeyen bir görevin,
+sonsuza dek yeniden denenmek ya da kaybolmak yerine bir insanın okuması için
+düştüğü kuyruk. [↩](#term-dead-letter-queue){.term-back}
+:::
+
+## Dayanıklı yürütme ve tekrar oynatmanın kodunuzdan istedikleri {#sec-dagitim-dayanikli}
+
+Bir işçi on iki adımlık bir ajan koşusunun yarısında çökerse ne olur? Naif
+cevap, baştan başlamaktır; ama bu zaten bir şey yazmış olanlar dâhil her araç
+çağrısını yeniden yürütür ve ilk kısımdaki “adımı yeniden koşturmak” riskini
+bütün koşuya yayar.
+
+**Dayanıklı yürütme** motorları buna, tamamlanan her adımı kaydedip çökme
+sonrasında geçmişi tekrar oynatarak (replay) cevap verir. Tekrar oynatmada
+kaydedilmiş adım sonuçları kullanıldığı için tamamlanma kaydı yazılmış iş
+yeniden yürütülmez. Temporal ve Restate bilinen örneklerdir; fikrin kendisi
+ajanlardan çok daha eskiye dayanır.
+
+Bunun size gerçekte ne kazandırdığını tek bir çekince belirliyor. Bir adım
+ancak sonucu kaydedildiğinde tamamlanmış sayılır. Dolayısıyla işçi öldüğü anda
+*koşmakta* olan adım yeniden koşar. Araç etkisini gerçekleştirdiyse ve işçi,
+motor sonucu kaydetmeden önce çöktüyse etki iki kez olur. Temporal'ın
+belgeleri bunu açıkça söylüyor: bir etkinlik (activity) tamamlanmış olarak
+yalnızca bir kez görülür, ama birden fazla kez yürütülebilir; bu yüzden yazma
+yapan etkinliklerin idempotent olması önerilir. Dayanıklı yürütme, kaydı
+yazılmış adımların yeniden koşmasını ortadan kaldırır. Dış etki ile tamamlanma
+kaydı arasındaki pencereyi kaldırmaz. Önceki kısımdaki Python örneğinde
+“servis yazdı, yanıt kayboldu” satırı tam olarak bu penceredir. Yan etkili
+araçlar bu yüzden yine idempotent olmalıdır (@sec-dagitim-idempotans).
+
+Böyle bir motoru benimserken önemli olan motorun kendisinden çok, kodunuza
+dayattığı sözleşmedir:
+
+[Temporal gibi tekrar oynatmalı motorlarda tekrar oynatma, iş akışı işlevinizin
+baştan yeniden koşması ve tamamlanmış her adımın yürütülmek yerine kaydedilmiş
+sonucunu döndürmesi demektir.]{.hl} Bunun doğru çalışması için işlevin
+*belirlenimci* olması gerekir: aynı geçmiş, aynı karar dizisi. Saati okumak,
+rastgele bir kimlik üretmek ya da iş akışı kodundan doğrudan bir API çağırmak
+bunu bozar, çünkü tekrar oynatma bu durumda ilk koşudan farklı bir yol izler.
+
+Bu, ajanlarla pek iyi bağdaşmıyor ve bunu açıkça söylemek gerekiyor. **Bir LLM
+çağrısı, dışsal ve belirlenimci olmayabilecek bir işlem gibi ele alınmalıdır.**
+Bu, sıcaklık 0'da bile geçerlidir, çünkü batchleme (istekleri yığın hâlinde
+birlikte işleme), donanım ve sessizce yapılan bir model güncellemesi çıktıyı
+değiştirebilir. Çözüm yapısaldır: model çağrısı, iş akışı kodunun içinde
+verilen bir karar olarak yazılmaz; sonucu kaydedilip tekrar oynatılan bir
+*adım* olur. Temporal'ın sözlüğünde buna etkinlik denir. İş akışı yalnızca
+düzenler; belirlenimsizlik, onun kaydettiği adımların içinde kalır.
+
+Temporal'ın Python SDK'sına yakın bir sözde kodla bu ayrım, ortak akışın iade
+adımında şöyle görünüyor:
+
+```python
+@workflow.defn
+class IadeTalebiAc:
+    @workflow.run
+    async def run(self, kod: str, mesaj: str) -> str:
+        # LLM çağrısı bir etkinlik: sonucu kaydedilir, tekrar oynatmada yeniden koşmaz
+        neden = await workflow.execute_activity(
+            llm_neden_yaz, mesaj, start_to_close_timeout=timedelta(minutes=2))
+        # time.time(), uuid.uuid4() ya da doğrudan bir HTTP çağrısı burada yasak:
+        # tekrar oynatmada farklı değer döndürüp iş akışını başka bir yola sokarlar.
+        # Saat gerekiyorsa workflow.now() kullanılır; motor onu geçmişten okur.
+        # Anahtar iş akışı kimliğinden ve mantıksal eylemden türetilir;
+        # her yeniden denemede ve her tekrar oynatmada aynı kalır.
+        anahtar = f"{workflow.info().workflow_id}/iade-talebi"
+        return await workflow.execute_activity(
+            iade_talebi_ac, args=[kod, neden, anahtar],
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=3))
+```
+
+`llm_neden_yaz` ve `iade_talebi_ac`, iş akışının dışında `@activity.defn` ile
+tanımlanmış sıradan işlevlerdir. Kod Temporal'a bağlanmadan çalışmaz; yalnızca
+sözdizimi denetlendi. Müşteri onayı burada gösterilmedi. Gerçek bir akışta onay
+iş akışına bir sinyal (signal) olarak gelir, iş akışı onu kalıcı durumda bekler
+ve anahtar ancak onaydan sonra kullanılır (@sec-korkuluklar). Anahtar burada
+rastgele değildir: iş akışı kimliği niyet başına bir kez verilir, dolayısıyla
+`…/iade-talebi` anahtarı “niyet başına bir kez” kuralını kendiliğinden sağlar.
+
+Bu, araç tasarımına (@sec-arac-tasarimi) gerçek bir kısıt getiriyor. Dayanıklı
+bir motoru sonradan benimsemek, LLM ve araç çağrılarını kaydedilen adımlara
+ayırmayı gerektirebilir. Gereken değişikliğin miktarını mevcut döngünün adım
+sınırları belirler: bazen sarmalamak yeter, bazen döngüyü yeniden yazmak
+gerekir.
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- “Baştan yeniden koşma” sözleşmesi Temporal gibi tekrar oynatmalı motorlar
+  içindir. Başka dayanıklı motorlar farklı adım ve kayıt semantiği
+  kullanabilir; seçtiğinizin sözleşmesini belgesinden doğrulayın.
+- Yukarıdaki kod üretime hazır değildir. `iade_talebi_ac` etkinliği anahtarı
+  servise iletmeli; servisin anahtarı destekleyip desteklemediğini, saklama
+  penceresini ve etkinliğin yeniden deneme politikasını ayrıca belirleyin.
 :::
 
 ## Telafi: gönderilmiş e-posta geri alınamaz {#sec-dagitim-telafi}
 
-Idempotency bir eylemin iki kez olmasını engeller. Bir kez bile olmaması gereken
-bir eylem hakkında hiçbir şey yapmaz.
+Idempotency bir eylemin iki kez olmasını engeller. Bir kez bile olmaması
+gereken bir eylem hakkında hiçbir şey yapmaz.
 
 Veri tabanları size işlemler (transaction) verir. Bir ajanın çağırdığı araçlar
-çoğunlukla vermez; bu yüzden kullanılan örüntü **telafi eylemidir** (compensating
-action): önceki işlemin iş etkisini mümkün olduğunca dengeleyen yeni bir işlem.
-Zamanı geri almaz — bir iade, bir silme ya da bir düzeltme mesajı dış etkiyi
-ortadan kaldırmaz ve kendi hata ve izin riskini taşır. Disiplin, her araç için
-telafinin kapsamını, gecikmesini, yan etkisini ve başarısızlık yolunu olaydan
-sonra değil, aracı yayına almadan önce yazmaktır; telafisi olmayan ya da yüksek
-etkili işlemlerde bir ön onay düşünün. Adımları sırayla
-yürütüp bir adım başarısız olduğunda öncekileri telafi eylemleriyle ters sırada
-geri alan bu yapı, dağıtık sistemlerde *saga* örüntüsü olarak bilinir.
+çoğunlukla vermez. Bu yüzden kullanılan örüntü **telafi eylemidir**
+(compensating action): önceki işlemin iş etkisini mümkün olduğunca dengeleyen
+yeni bir işlem. Telafi zamanı geri almaz. Bir iptal, bir silme ya da bir
+düzeltme mesajı dış etkiyi ortadan kaldırmaz ve kendi hata ve izin riskini
+taşır. Disiplin, her araç için telafinin kapsamını, gecikmesini, yan etkisini
+ve başarısızlık yolunu olaydan sonra değil, aracı yayına almadan önce
+yazmaktır. Telafisi olmayan ya da yüksek etkili işlemlerde bir ön onay
+düşünün. Adımları sırayla yürütüp bir adım başarısız olduğunda öncekileri
+telafi eylemleriyle ters sırada geri alan bu yapı, dağıtık sistemlerde *saga*
+örüntüsü olarak bilinir [@garciamolina1987sagas].
 
 | araç | telafi | tam geri alma | kısmi telafi |
 |:--|:--|:--|:--|
-| Kayıt oluştur | sil | [çoğunlukla]{.pro} — satır gider | kaydın oluşturulmasıyla çoktan tetiklenmiş olanlar (bir webhook, aşağı akışta bir olay, gönderilmiş bir bildirim) geri alınamaz |
-| Karttan ödeme al | iade | hayır | iade — işlem ücreti ve ekstredeki satır kalır |
+| `iade_talebi_ac` | talebi iptal et | [çoğunlukla]{.pro}, talep kapanır | müşteriye giden bildirim ve ekibin başlattığı inceleme geri alınmaz |
+| Kayıt oluştur | sil | [çoğunlukla]{.pro}, satır gider | kaydın oluşturulmasıyla çoktan tetiklenmiş olanlar (bir webhook, aşağı akışta bir olay, gönderilmiş bir bildirim) geri alınamaz |
+| Karttan ödeme al | iade | hayır | iade; işlem ücreti ve ekstredeki satır kalır |
 | Yer ayır | iptal et | genellikle | yer tutuluyken geri çevrilen biri geri çevrilmiş olarak kalır |
-| Bir kanala gönder | mesajı sil | [hayır — insanlar okudu]{.con} | silme ve bir düzeltme mesajı |
+| Bir kanala gönder | mesajı sil | [hayır, insanlar okudu]{.con} | silme ve bir düzeltme mesajı |
 | E-posta gönder | düzeltme ya da geri çağırma bildirimi | [hayır]{.con} | yalnızca düzeltme; gönderimi geri alamaz |
+| Para iadesi öde (ajan aracı değil) | müşteriden geri tahsil | [hayır]{.con} | yeni bir işlem ve yeni bir müşteri teması gerekir; bu yüzden karar para iadesi servisinde durur |
 
-: Telafiler: tam geri alma ile kısmi telafi ayrı
-{tbl-colwidths="[18,22,20,40]"}
+: Telafiler: tam geri alma ile kısmi telafi ayrı. İlk ve son satır ortak akışa aittir (temsilî)
+{tbl-colwidths="[20,22,18,40]"}
 
-[Tam geri alması olmayan satırlar, en çok da alttaki ikisi, tasarım kısıtıdır.]{.hl} Bir aracın telafisi olmadığında
-denetimin *daha erkene* taşınması gerekir — sonradan bir geri alma yerine eylem
-öncesinde bir onay kapısı; bu da @sec-korkuluklar'nin konusu. Bu, mühendislik
-kılığına girmiş bir ürün kararıdır ve birini bu kararı bilinçli olarak vermeye
-zorlayan şey de telafi tablosudur.
+[Tam geri alması olmayan satırlar, en çok da alttaki üçü, tasarım
+kısıtıdır.]{.hl} Bir aracın telafisi olmadığında denetimin *daha erkene*
+taşınması gerekir: sonradan bir geri alma yerine eylem öncesinde bir onay
+kapısı. Bu, @sec-korkuluklar'nin konusu. Orada bu tablonun satırları
+geri alınabilirlik sınıflarına ayrılıyor ve her sınıfa bir varsayılan
+politika bağlanıyor (@sec-korkuluklar-geri-alinabilirlik). Ortak akıştaki
+`iade_talebi_ac` iptal edilebildiği için daha gevşek bir sınıfa, para iadesi ise
+en katı sınıfa düşer. Bu, mühendislik kılığına girmiş bir ürün kararıdır ve
+birini bu kararı bilinçli olarak vermeye zorlayan şey de telafi tablosudur.
 
-Araç yazarken yararlı bir alışkanlık (@sec-arac-tasarimi): yan etkili her araca
-bir kuru çalıştırma (dry-run) kipi ekleyin. Bu, telafi tablosunu sınanabilir kılar
-ve ajana, planını uygulamaya geçirmeden önce denetleme olanağı verir.
+Araç yazarken yararlı bir alışkanlık (@sec-arac-tasarimi): yan etkili her
+araca bir kuru çalıştırma (dry-run) kipi ekleyin. Bu, telafi tablosunu
+sınanabilir kılar ve ajana, planını uygulamaya geçirmeden önce denetleme
+olanağı verir.
 
 ## Her ajanın ihtiyaç duyduğu üç tavan {#sec-dagitim-tavanlar}
 
-@sec-ajan-anatomisi bunlara neden ihtiyaç olduğunu ölçmüştü: protokollerden
-birinde en kolay görevlerin yüzde altmışında ajan kendiliğinden hiç durmadı ve
-adım bütçesi (bu bölümdeki adıyla adım tavanı) dolana kadar koştu — oysa bu
-koşuların her biri cevabı daha 0. adımda bulmuştu. Yani bir akıl yürütme sonucu
-gibi görünen doğruluk sütunu aslında bir sonlanma sonucuydu. Üç sınır var ve her
-biri farklı bir arızayı yakalıyor:
+@sec-ajan-anatomisi bunlara neden ihtiyaç olduğunu ölçmüştü. Protokollerden
+birinde en kolay görevlerin yüzde altmışında ajan kendiliğinden hiç durmadı
+ve [adım bütçesi](#gloss-step-cap){#term-step-cap .term-ref} (bu bölümdeki
+adıyla adım tavanı) dolana kadar koştu. Oysa bu koşuların her biri cevabı daha
+0. adımda bulmuştu. Yani bir akıl yürütme sonucu gibi görünen doğruluk sütunu
+aslında bir sonlanma sonucuydu. Üç sınır var ve her biri farklı bir arızayı
+yakalıyor:
+
+::: {#gloss-step-cap .column-margin .term-gloss}
+**adım bütçesi** — bir ajan döngüsünün çalışabileceği en fazla adım sayısı;
+döngünün kendi başına durmayabileceğini kabul eden zorunlu bir çalışma zamanı
+koruması. [↩](#term-step-cap){.term-back}
+:::
 
 | tavan | neyi yakalar | sınırda ne yapılır |
 |:--|:--|:--|
 | **Adım** | araç çağırmayı sürdüren döngüyü | durdur, kısmi işi döndür, tamamlanmamış olarak işaretle |
-| **Token** | adım başına ucuz, bütünde pahalı kalan koşuyu | durdur ve harcamayı raporla — @sec-gecit ilgili bir bütçeyi sanal anahtar başına zorunlu kılar |
-| **Wall-clock süresi** | diğer iki sınırın görmediği, takılan aracı | iptal et ve iptalin araca ulaştığından emin ol |
+| **Token** | adım başına ucuz, bütünde pahalı kalan koşuyu | durdur ve harcamayı raporla; geçit ilgili bir bütçeyi sanal anahtar başına zorunlu kılar (@sec-gecit) |
+| **Süre** (başlangıçtan sonuca kadar geçen; wall-clock) | diğer iki sınırın görmediği, takılan aracı | iptal et ve iptalin araca ulaştığından emin ol |
 
-: Üç tavan, üç farklı arıza {tbl-colwidths="[16,42,42]"}
+: Üç tavan, üç farklı arıza {tbl-colwidths="[22,38,40]"}
 
-Üçü de gerekli, çünkü her biri ötekilerin bazı arızalarına kör. Bir adım tavanı
-tek bir aracın bir saat takılmasını durdurmaz; bir wall-clock zaman aşımı
-pahalı adımları bir noktada keser ama maliyeti kendisi sınırlamaz — altmış
-hızlı adım süre dolmadan bir bütçeyi tüketebilir; bir token tavanı aynı küçük
-dosyayı sonsuza dek okuyan bir döngüyü geç durdurur. Adım ve token tanımları
-araç çağrısı ücretlerini dışarıda bırakabilir; gerekiyorsa araç ücretleri ve
+Üçü de gerekli, çünkü her biri ötekilerin bazı arızalarına kör. Bir adım
+tavanı tek bir aracın bir saat takılmasını durdurmaz. Bir süre tavanı pahalı
+adımları bir noktada keser, ama maliyeti kendisi sınırlamaz: altmış hızlı adım
+süre dolmadan bir bütçeyi tüketebilir. Bir token tavanı aynı küçük dosyayı
+sonsuza dek okuyan bir döngüyü geç durdurur. Adım ve token tanımları araç
+çağrısı ücretlerini dışarıda bırakabilir; gerekiyorsa araç ücretleri ve
 eşzamanlılık için ayrı tavanlar ekleyin.
 
-Bir tavana çarpmak da sessizce yutulacak bir hata değil, bir **sonuçtur**. Cevapta, izde
-ve değerlendirmenizde "tamamlanmadı / sınırlandı" diye ayrı bir sonuç olarak
-görünmelidir — @sec-ajan-degerlendirme'un sonlanma oranı bu sayıdır. Tavana
-çarpan bir koşu kendiliğinden yanlış değildir; kısmi ama doğru bir sonuç
-taşıyabilir. Nihai cevabın doğruluğunu ayrıca puanlayın ve iki ölçüyü tek bir
-yüzdeye indirmeyin: koşuların üçte birinde tavana çarparken %85 doğru görünen
-bir ajan için iki sayıyı birlikte raporlayın.
+Ortak akışta süre tavanı ile idempotency birbirine bağlıdır. Süre tavanı
+`iade_talebi_ac` çağrısının ortasında dolarsa koşu durur, ama servisteki yazma
+tamamlanmış olabilir. Koşunun sonucu “tamamlanmadı” olarak raporlanır ve
+işlem kaydındaki `istek_kimligi` ile talebin durumu sorgulanır. Ajanın durması,
+dış etkinin olmadığı anlamına gelmez.
+
+Bir tavana çarpmak da sessizce yutulacak bir hata değil, bir **sonuçtur**.
+Cevapta, izde ve değerlendirmenizde “tamamlanmadı / sınırlandı” diye ayrı bir
+sonuç olarak görünmelidir; @sec-ajan-degerlendirme'un sonlanma oranı bu
+sayıdır. Tavana çarpan bir koşu kendiliğinden yanlış değildir; kısmi ama doğru
+bir sonuç taşıyabilir. Nihai cevabın doğruluğunu ayrıca puanlayın ve iki
+ölçüyü tek bir yüzdeye indirmeyin. Koşuların üçte birinde tavana çarparken %85
+doğru görünen bir ajan için iki sayıyı birlikte raporlayın.
+
+## Ajan gerçekte nerede koşuyor {#sec-dagitim-nerede}
+
+Şimdiye kadar ajanın neye ihtiyaç duyduğunu gördük: kalıcı bir işlem kaydı,
+bir oturum deposu, uzun işler için bir kuyruk, belki dayanıklı yürütme ve üç
+tavan. Barındırma seçimi, bunlardan hangisini hazır alacağınıza ve hangisini
+kendiniz kuracağınıza dair bir karardır. Takımlar bu kararı çoğu zaman
+alışkanlıkla verir. Üç biçim var; doğru seçimin yolu, hangi kısıtın bağlayıcı
+olduğunu açıkça söylemektir.
+
+Yönetilen çalışma zamanına örnek olarak bulut sağlayıcılarının ajan
+barındırma hizmetleri verilebilir: Amazon Bedrock AgentCore Runtime ya da
+Google Cloud'un Agent Runtime'ı (eski adıyla Vertex AI Agent Engine; eski belge
+adresi bugün Agent Runtime sayfasına yönleniyor). Örneğin AgentCore Runtime
+belgesi, microVM'lerde koşan oturumların en fazla 8 saat sürebildiğini
+yazıyor (20 Aralık 2026 itibarıyla). Tablodaki kazanımlar ve kısıtlar
+tipiktir, ürüne ve sürüme göre değişir. Yönetilen çalışma zamanları oturum,
+iz ve yeniden denemeyi farklı düzeylerde sunar. Sunucusuz işlevlerin süre
+sınırı da platformdan platforma farklıdır. Seçtiğiniz ürünün güncel belgesinden
+doğrulayın.
+
+| | ne elde edersiniz | neyden vazgeçersiniz | ne zaman seçilir |
+|:--|:--|:--|:--|
+| **Yönetilen ajan çalışma zamanı** | oturum durumu, yeniden denemeler, ölçeklenme ve izler (trace); hiçbirini kendiniz yazmadan | döngü üzerindeki denetim, kendi ağınızda koşma imkânı ve taşınabilirlik | yayına alma hızı denetimden daha önemliyse ve hiçbir data residency (verinin tutulduğu ve işlendiği ülke ya da bölge) kuralı engellemiyorsa |
+| **Kendi konteynerleriniz** | döngünün, ağın ve veri yolunun tam denetimi | oturum depolamasını, iptali, yeniden deneme semantiğini ve gözlemlenebilirliği kendiniz kurmak | data residency ya da mevcut bir platform gerekli kılıyorsa; daha ciddi hissettirdiği için değil |
+| **Sunucusuz işlevler** | sıfıra ölçeklenme ve boşta maliyet olmaması | uzun koşular, çünkü yürütme süresi platforma göre sınırlıdır (bir kuyrukla birlikte kullanılabilir) | trafik ani sıçramalar yapıyorsa ve her görev saniyeler içinde bitiyorsa |
+
+: Üç biçim ve birini seçmesi gereken kısıt
+{tbl-colwidths="[20,28,28,24]"}
+
+[Takımları en çok şaşırtan üçüncüsüdür.]{.hl} Bir ajan döngüsü bir istek
+işleyicisi değildir. Dakikalar sürebilir ve yürütmeyi birkaç saniyeyle
+sınırlayan bir platform onu, araçlar zaten çalıştıktan sonra, yarı yolda
+öldürür. Açılıştaki kopuş böyle de doğabilir: `iade_talebi_ac` servise ulaşır,
+platform işlevi öldürür ve kimse yanıtı görmez. Görev süresini istemci, geçit
+ve platform zaman aşımlarıyla karşılaştırın. Kısa ya da sınırlandırılmış bir iş
+akışı bağlantı ömrü içinde bitebilir. Sınır içinde güvenle bitmiyorsa işi
+kalıcı bir kayıtla asenkron yürütün: kimlik, durum ve iptal ucuyla, tipik olarak
+bir kuyruğun arkasında (@sec-dagitim-uzun). Bu, dağıtımda değil üründe yapılan
+bir değişikliktir. Hangi biçimi seçerseniz seçin, işlem kaydı ve
+`istek_kimligi` sizin sorumluluğunuzda kalır; hiçbir barındırma hizmeti sizin
+servisinizin tekrarı tanımasını sağlayamaz.
 
 ## Bir değişikliği yayına almak: sürümler, kanaryalar ve geri alma {#sec-dagitim-surum}
 
-Buraya kadar anlatılanların hepsi, bir koşu sürerken gelen arızayı atlatmakla
+Buraya kadar anlatılanların hepsi bir koşu sürerken gelen arızayı atlatmakla
 ilgiliydi. Bir ajanın üretimde bozulmasının öteki yaygın yolu ise yeni bir
 dağıtımdır: yeni bir prompt, yeni bir model sürümü, yeniden yazılmış bir araç
 açıklaması. Dağıtımları sorunsuz atlatmanızı sağlayan dört alışkanlık var.
@@ -549,526 +1291,902 @@ sürümü (@sec-gecit-surum), araç tanımları ve sıcaklık ile üç tavan gib
 Bunları tek bir sürüm kimliği altında birlikte yayına alın ve o kimliği her ize
 kaydedin (@sec-gozlemlenebilirlik). Yeni bir sürüm kimliği verilmeden bir
 panelden düzenlenen prompt, kimsenin kaynağını bulamayacağı ve geri
-alamayacağı bir dağıtımdır. @sec-uretim-degerlendirme'in teşhis tablosundaki "bir
-sürümle hizalanan ani düşüş" de ancak sürüm kaydedildiyse görünür.
+alamayacağı bir dağıtımdır. Üretimde değerlendirmenin teşhis tablosundaki “bir
+sürümle hizalanan ani düşüş” de ancak sürüm kaydedildiyse
+görünür (@sec-uretim-degerlendirme).
 
 **Önce bir dilime açın.** Bir **kanarya** (canary) dağıtımı, canlı trafiğin
-küçük bir payını — diyelim %5'ini — yeni sürüme gönderir ve yeni sürümü aynı
+küçük bir payını, diyelim %5'ini, yeni sürüme gönderir ve yeni sürümü aynı
 trafikte eski sürümle karşılaştırır: hata oranı, gecikme, koşu başına maliyet,
 tavana çarpan koşuların payı ve elinizdeki kalite sinyali neyse o. (Adını,
 madencilerin zehirli gazı erken fark etmek için ocağa indirdiği kanaryadan
 alır: sorunu önce küçük bir dilim görür.) Pay aşama aşama büyür (%5 → %25 →
-%100), ama yalnızca kanarya eski sürümden kötü değilse; bir eşik aşılırsa trafik
-kendiliğinden eski sürüme döner. Ölçütleri, örneklem süresini ve geri alma
-eşiğini önceden belirleyin. Bir **gölge dağıtım** (shadow deployment) ise
-yeni sürümü canlı girdilerin bir kopyası üzerinde koşturur, ama çıktısını kimseye
-göstermez. Bu, bir sohbet botu için güvenli, bir ajan için tehlikelidir: gerçek
-araçları olan bir gölge ajan gerçek e-postalar gönderir. Gölge ajanın yan etkili
-araçları kuru çalıştırma kipinde çalışmalıdır (@sec-dagitim-telafi) — ama
-yalnızca bir `dry-run` bayrağına güvenmeyin: gölge ajanın üretimdeki yan etkili
-araç yetkilerini gerçekten kaldırın ya da araçları sahte uç noktalara
-yöneltin. Bu
-yöntemlerin her birinin neyi yakalayıp neyi kaçırdığı,
-@sec-uretim-degerlendirme'teki değerlendirme merdiveninin konusu.
+%100), ama yalnızca kanarya eski sürümden kötü değilse. Bir eşik aşılırsa
+trafik kendiliğinden eski sürüme döner. Ölçütleri, örneklem süresini ve geri
+alma eşiğini önceden belirleyin.
 
-**Geri alma tetikleyicisini dağıtımdan önce kararlaştırın.** Bir **hizmet düzeyi
-hedefi** (service level objective, SLO), belirli bir zaman penceresi için konan
-ve bir *hizmet düzeyi göstergesiyle* (service level indicator, SLI) ölçülen
-hedeftir — örneğin "30 günlük pencerede ajan koşularının %99,5'i hatasız ve
-tavana çarpmadan biter". Başarısız olmasına izin verilen %0,5'lik pay **hata
-bütçesidir** (error budget): ayda 200.000 koşu yapan bir sistemde bu, 1.000 koşu
-eder. Bu bütçeyi eski sürümden çok daha hızlı tüketen bir kanarya, bir olay
-sırasında tartışılarak değil, önceden konmuş bir kuralla geri alınır. Göstergeyi
-dikkatle seçin: HTTP 200 başarılı bir koşu demek değildir, çünkü bir koşu 200
-döndürüp yine de tavana çarpmış ya da yanlış cevap vermiş
-olabilir (@sec-gozlemlenebilirlik). Dilimin büyüklüğüne de dikkat edin. Ayda
-200.000 koşuluk bir sistemde %5'lik kanarya günde yaklaşık 333 koşu görür;
-başarısızlığın taban oranı %0,5 ise günde ikiden az başarısızlık bekler
-(333 × 0,005 ≈ 1,7). Bu, ciddi biçimde bozuk bir sürümü yakalamaya yeter; biraz
-daha kötü olanı fark etmeye ise hiç yetmez. Dolayısıyla SLO'nun hata bütçesini
-doğrudan bir kanarya tetikleyicisine çevirmeyin: küçük bir gerileme için daha
-büyük bir örneklem ya da daha duyarlı bir öncü ölçüt seçin. Aynı %5'lik payla koşulan bir A/B
-testi de aynı istatistiksel güç sorununa takılır: küçük farkları görmek için daha
-büyük bir pay, daha uzun bir süre ve örneklem büyüklüğü önceden hesaplanmış bir
-A/B testi gerekir.
+Bir **gölge dağıtım** (shadow deployment) ise yeni sürümü canlı girdilerin bir
+kopyası üzerinde koşturur, ama çıktısını kimseye göstermez. Bu, bir sohbet
+botu için güvenli, bir ajan için tehlikelidir: gerçek araçları olan bir gölge
+ajan gerçek iade talepleri açar. Üstelik kendi `istek_kimligi`'lerini ürettiği
+için canlı sürümün açtığı talebin bir kopyasını açar; idempotency bunu
+yakalamaz, çünkü iki ayrı niyet görür. Gölge ajanın yan etkili araçları kuru
+çalıştırma kipinde çalışmalıdır (@sec-dagitim-telafi). Ama yalnızca bir
+`dry-run` bayrağına güvenmeyin: gölge ajanın üretimdeki yan etkili araç
+yetkilerini gerçekten kaldırın ya da araçları sahte uç noktalara yöneltin. Bu
+yöntemlerin her birinin neyi yakalayıp neyi kaçırdığı, üretimde değerlendirme
+bölümündeki değerlendirme merdiveninin konusudur.
 
-**Geri alma kodu geri alır, etkileri değil.** Geri alma, eski davranışı yalnızca
-*yeni* koşular için geri getirir. Kötü sürümün gönderdiği e-postaları geri çekmez
-— o, telafi tablosunun işidir — ve hâlâ sürmekte olan koşulara ne olacağını da
-belirlemez. Yeni kodla başlamış ve eski kodla tekrar oynatılan (ya da tersi)
-dayanıklı bir iş akışı farklı bir yol izleyebilir; bu da yine
-@sec-dagitim-dayanikli'teki belirlenimcilik kuralıdır. Dayanıklı motorlar bunun
-için iş akışı sürümlemesi sunar (Temporal'ın Python SDK'sında `workflow.patched()`).
-Süren koşular için bir sürümleme ve geçiş politikası tanımlayın: varsayılan
-olarak her koşu başladığı sürümle bitebilir; ama acil bir güvenlik düzeltmesi
-ya da eski sürümün kaldırılması bunu olanaksız kılabilir, o yüzden güvenli
-durdurma, taşıma ya da telafi yolunu önceden hazırlayın.
+**Geri alma tetikleyicisini dağıtımdan önce kararlaştırın.** Bir
+[hizmet düzeyi hedefi](#gloss-service-level-objective){#term-service-level-objective .term-ref}
+(service level objective, SLO), belirli bir zaman penceresi için konan ve bir
+*hizmet düzeyi göstergesiyle* (service level indicator, SLI) ölçülen hedeftir.
+Örneğin: “30 günlük pencerede konuşmaların %99,5'i hatasız ve tavana çarpmadan
+biter.” Başarısız olmasına izin verilen %0,5'lik pay **hata bütçesidir**
+(error budget). Ortak akışın hacim varsayımıyla (ayda kabaca 40.000 konuşma;
+ölçüm değil) bu, ayda 200 konuşma eder. Bu bütçeyi eski sürümden çok daha
+hızlı tüketen bir kanarya, bir olay sırasında tartışılarak değil, önceden
+konmuş bir kuralla geri alınır. Göstergeyi dikkatle seçin: HTTP 200 başarılı
+bir konuşma demek değildir. Bir koşu 200 döndürüp yine de tavana çarpmış, yanlış
+cevap vermiş ya da ikinci bir talep açmış olabilir (@sec-gozlemlenebilirlik).
+
+::: {#gloss-service-level-objective .column-margin .term-gloss}
+**hizmet düzeyi hedefi** (SLO) — bir sistemin tutulduğu gecikme ya da
+kullanılabilirlik hedefi; ortalama yerine bir yüzdelik ve bir zaman penceresi
+olarak yazılır. [↩](#term-service-level-objective){.term-back}
+:::
+
+Dilimin büyüklüğüne de dikkat edin. Ayda 40.000 konuşmalık bir sistemde %5'lik
+kanarya günde yaklaşık 67 konuşma görür. Başarısızlığın
+[taban oranı](#gloss-base-rate){#term-base-rate .term-ref} %0,5 ise kanarya
+günde 0,33 başarısızlık, yani üç günde bir başarısızlık bekler
+(67 × 0,005 ≈ 0,33). Bu, ciddi biçimde bozuk bir sürümü yakalamaya yeter.
+Biraz daha kötü olanı fark etmeye ise hiç yetmez. Başarısızlık oranının
+%0,5'ten %1'e çıkması gibi iki katlık bir bozulmayı %5 anlamlılık ve %80 güçle
+görmek için her kolda kabaca 4.700 konuşma gerekir (iki oranlı testin olağan
+örneklem formülü; temsilî hesap). %5'lik kanarya bunu yetmiş günde toplar.
+Dolayısıyla SLO'nun hata bütçesini doğrudan bir kanarya tetikleyicisine
+çevirmeyin. Küçük bir gerileme için daha büyük bir dilim, daha uzun bir süre ya
+da daha duyarlı bir öncü ölçüt seçin. Aynı %5'lik payla koşulan bir A/B testi
+de aynı istatistiksel güç sorununa takılır; örneklem büyüklüğünü önceden
+hesaplayın.
+
+::: {#gloss-base-rate .column-margin .term-gloss}
+**taban oran** (base rate) — bir olayın, hiçbir değişiklik yapılmadan
+beklenen sıklığı. Kanaryada eski sürümün başarısızlık oranıdır; yeni sürümü
+bununla karşılaştırırsınız. [↩](#term-base-rate){.term-back}
+:::
+
+**Geri alma kodu geri alır, etkileri değil.** Geri alma, eski davranışı
+yalnızca *yeni* koşular için geri getirir. Kötü sürümün açtığı talepleri ya da
+gönderdiği e-postaları geri çekmez; o, telafi tablosunun işidir. Hâlâ sürmekte
+olan koşulara ne olacağını da belirlemez. Yeni kodla başlamış ve eski kodla
+tekrar oynatılan (ya da tersi) dayanıklı bir iş akışı farklı bir yol
+izleyebilir; bu da @sec-dagitim-dayanikli'teki belirlenimcilik kuralıdır.
+Dayanıklı motorlar bunun için iş akışı sürümlemesi sunar (Temporal'ın Python
+SDK'sında `workflow.patched()`). Süren koşular için bir sürümleme ve geçiş
+politikası tanımlayın. Varsayılan olarak her koşu başladığı sürümle bitebilir.
+Ama acil bir güvenlik düzeltmesi ya da eski sürümün kaldırılması bunu olanaksız
+kılabilir; o yüzden güvenli durdurma, taşıma ya da telafi yolunu önceden
+hazırlayın. İşlem kaydının ve anahtar biçiminin sürümler arasında değişmemesi
+de bu hazırlığın parçasıdır: yeni sürüm eski sürümün ürettiği `istek_kimligi`'ni
+tanıyamazsa, sürüm geçişinde yeniden denenen her iş ikinci bir talep açar.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Sürüm kimliği tek başına yeniden üretilebilirliği garanti etmez:
-  sağlayıcının takma adı, dış veri ve araç arka uçları değişebilir; her izde
+- Sürüm kimliği tek başına yeniden üretilebilirliği garanti etmez.
+  Sağlayıcının takma adı, dış veri ve araç arka uçları değişebilir; her izde
   ayrıca gerçek sağlayıcı model sürümünü, veri ve araç sürümünü ve dağıtım
   ortamını kaydedin.
-- %5'lik bir kanarya dilimi, nadir hataları ve geç gelen kalite etiketlerini
-  karşılaştırmaya yetmeyebilir.
+- %5'lik bir kanarya dilimi nadir hataları ve geç gelen kalite etiketlerini
+  karşılaştırmaya yetmeyebilir. 4.700 konuşmalık hesap bağımsız konuşmaları ve
+  sabit bir taban oranı varsayar; gün içi ve hafta içi dalgalanmalar gereken
+  süreyi uzatır.
 :::
 
 ## Sezgi kontrolleri {#sec-dagitim-sezgi}
 
-Her birini açmadan önce cevaplayın. İkisi bu bölümdeki yeniden deneme ölçümüne
-dayanıyor — sıcaklık 0'ın ne kazandırıp ne kazandırmadığı ve idempotency
-anahtarının neden modelden gelemeyeceği. Geri kalanlar ise çalışan bir
-prototipin dağıtımdan sağ çıkıp çıkmayacağını belirleyen sorular.
+Her kutuyu açmadan önce kararınızı bir cümleyle yazın. İlk ikisi açılıştaki
+vakayla, üçüncüsü ve dördüncüsü bu bölümdeki iki ölçümle cevaplanıyor.
+Öbürleri, çalışan bir prototipin dağıtımdan sağ çıkıp çıkmayacağını belirleyen
+sorular.
 
 ::: {.callout-note collapse="true"}
-## 1. Ajanınız yerelde sorunsuz koşuyor ve üretimde 30 saniye sonra öldürülüyor.
+## 1. `iade_talebi_ac` zaman aşımına düştü. Talep açıldı mı?
 
-Büyük olasılıkla bir döngüyü bir istek işleyicisinin üzerine dağıttınız —
-ama önce hangi katmanın zaman aşımına uğradığını izden belirleyin: işlev
-sınırı, yük dengeleyici, istemci ya da sağlayıcı zaman aşımı aynı belirtiyi
-verir.
+Bilinmiyor; zaman aşımı yalnızca ajanın yanıt almadığını söyler. İstek
+servise ulaşmamış olabilir, servis `IT-3107`'yi yazıp yanıtı kaybetmiş olabilir
+ya da servis hâlâ çalışıyor olabilir.
 
-Sunucusuz platformlar yürütme süresini sınırlıyor, birçok yük dengeleyici fazla
-uzun boşta kalan bir bağlantıyı kesiyor ve bir ajan döngüsü bir istek değil:
-dakikalar sürebiliyor ve sınır koşunun ortasında — bazı araçlar zaten
-yürütüldükten sonra — devreye giriyor. Belirti: gerçek yan etkiler bırakmış ama
-sonuç döndürmemiş, yarıda kesilmiş bir koşu.
-
-İş, denetiminizdeki bir sınırın içinde güvenilir biçimde bitiyorsa zaman aşımını
-ona göre yükseltmek meşru ve çok daha ucuz bir çözümdür. Onun ötesinde çözüm
-yapısal: isteği kabul edin, bir iş kuyruğa alın, bir kimlik döndürün ve döngüyü
-bir işçi koşsun. Bu değişiklik, ilerleme bildirimini, iptali ve dead-letter
-queue'yu yerleştireceğiniz yeri de size veriyor.
+Ajan önce `talep_sorgula(istek_kimligi)` ile sorar. `acildi` dönerse
+müşteriye talep numarasını bildirir. `yok` dönerse aynı anahtarla yeniden
+dener. `isleniyor` dönerse bekler. Müşteriye “açılamadı” demek de “açıldı”
+demek de kayıt görülmeden yanlıştır.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Bir yeniden denemeyi güvenli kılmak için sıcaklık 0 yeterli mi?
+## 2. Müşteri aynı siparişteki başka bir ürünü de iade etmek istiyor. Aynı `istek_kimligi`'ni mi kullanırsınız?
+
+Hayır. Bu yeni bir onay ve yeni bir niyet; yeni bir anahtar (`k-0b55e170`)
+alır ve yeni bir talep (`IT-3108`) açar.
+
+Anahtar “aynı sipariş” demek değildir; “aynı karar” demektir. Eski anahtarı
+yeniden kullanmak ya `ANAHTAR_UYUSMAZLIGI` hatası verir ya da, daha kötüsü,
+servis içeriği karşılaştırmıyorsa müşteriye ilk talebin numarasını
+sessizce döndürür ve ikinci iade hiç açılmaz.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Bir yeniden denemeyi güvenli kılmak için sıcaklık 0 yeterli mi?
 
 Hayır; bu soru iki farklı özelliği birbirine karıştırıyor.
 
-Burada ölçüldüğü hâliyle sıcaklık 0, her görev için sekiz yeniden denemeyi bayt
-bayt aynı yaptı — modelin her seferinde aynı alıcı adresini uydurduğu görev
-dâhil. Yeniden üretilebilir ve yanlış. Belirlenimcilik yeniden denemeyi
-*tekrarlanabilir* kılar; kararı doğru kılmaz ve etkinin zaten gerçekleşmiş
-olması hakkında hiçbir şey yapmaz.
+Burada ölçüldüğü hâliyle sıcaklık 0, iki deneyde de argüman değerlerini sekiz
+üretimde sabit tuttu. A'da model her seferinde aynı alıcı adresini uydurdu;
+B'de her seferinde aynı eksik nedeni yazdı. Yeniden üretilebilir ve yanlış.
+Belirlenimcilik yeniden denemeyi *tekrarlanabilir* kılar; kararı doğru kılmaz
+ve etkinin zaten gerçekleşmiş olması hakkında hiçbir şey yapmaz.
 
-Ayrıca bir garanti de değil. Bu yerel deneyde sıcaklık 0 sekiz aynı payload
-üretti; birçok barındırılan API sıcaklık 0'da bit bit aynı çıktı vaat etmiyor,
-çünkü batchleme ve indirgeme sırası o an işlenen diğer isteklere göre
-değişebiliyor — kullandığınız API'nin tekrar üretim garantisini belgesinden
-doğrulayın. Idempotency örnekleme ayarlarından değil, kalıcı bir eylem
-kimliğinden gelmeli.
+Ayrıca bir garanti de değil. Birçok barındırılan API sıcaklık 0'da bit bit
+aynı çıktı vaat etmiyor, çünkü batchleme ve indirgeme sırası o an işlenen öbür
+isteklere göre değişebiliyor. B'de değerler aynı kalırken sunucunun döndürdüğü
+JSON'daki alan sırası bile altı yanıtta değişti. Idempotency örnekleme
+ayarlarından değil, kalıcı bir niyet kimliğinden gelmeli.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Idempotency anahtarı olarak araç argümanlarının hash değeri neden kullanılamaz?
+## 4. Idempotency anahtarı olarak araç argümanlarının özeti neden kullanılamaz?
 
-Çünkü argümanlar modelin çıktısı ve modelin çıktısı tam da yeniden denemeler
-arasında değişen şey.
+Çünkü argümanlar modelin çıktısıdır ve modelin çıktısı tam da yeniden
+denemeler arasında değişen şeydir.
 
-Bu ölçüldü: *"pompa arızalandı, bilmesi gerekene haber ver"* görevi için 0,7
-sıcaklıkta sekiz yeniden deneme **beş farklı alıcı adresi** üretti. Beş argüman
-kümesi, beş hash, beş e-posta — anahtar, ihtiyaç duyulduğu anda hiçbir şeyi
-tekilleştirmemiş olurdu.
+Bu ölçüldü. A'da *"pompa arızalandı, bilmesi gerekene haber ver"* görevi için
+0,7 sıcaklıkta sekiz üretim **beş farklı alıcı adresi** önerdi. B'de iade
+talebinin `neden` alanı aynı sıcaklıkta görev başına dört ya da beş farklı
+değer aldı; “paket yok” ile “Paket yok” bile ayrı özet verir. Anahtar
+argümanlardan türetilseydi, ihtiyaç duyulduğu anda hiçbir şeyi
+tekilleştirmezdi.
 
-Anahtarı yukarı akıştaki, kararlı bir şeyden türetin: `(oturum kimliği, adım
-indisi)` ya da bir isteğin en fazla bir etki üretmesi gerektiğinde istek kimliği.
-Argüman hash'i yine de işe yarar — anahtar olarak değil, aynı anahtarın farklı
-içerikle yeniden kullanıldığını yakalayan bir parmak izi olarak.
+Anahtarı kararlı bir şeyden türetin: niyet başına bir kez üretilen kimlik,
+`(oturum kimliği, adım indisi)` ya da iş akışı kimliği ve eylem adı. Argüman
+özeti yine de işe yarar; anahtar olarak değil, aynı anahtarın farklı içerikle
+geldiğini yakalayan bir parmak izi olarak.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Araçlarınızdan hangisinin telafi eylemi yok?
+## 5. Araçlarınızdan hangisinin telafi eylemi yok?
 
-Genellikle bir insanla konuşan.
+Genellikle bir insanla konuşan ya da para hareket ettiren.
 
-Oluşturulan bir kayıt silinebilir; karttan alınan bir ödeme, ücret ve ekstre
-satırı hesaba katılarak iade edilebilir; bir rezervasyon iptal edilebilir. Ama
-gönderilmiş bir mesajı silmek, insanların onu *çoktan* okumuş olmasını geri
-almaz ve gönderilmiş bir e-posta hiç geri alınamaz.
+Açılan bir iade talebi iptal edilebilir, oluşturulan bir kayıt silinebilir,
+bir rezervasyon iptal edilebilir. Ama gönderilmiş bir mesajı silmek,
+insanların onu *çoktan* okumuş olmasını geri almaz ve gönderilmiş bir e-posta
+hiç geri alınamaz. Ödenmiş bir para iadesi ancak yeni bir işlemle, müşteriden
+geri tahsil edilerek dengelenebilir.
 
-Telafi tablosunun bir olaydan sonra değil, yayına almadan önce yazılmasının nedeni bu.
-Telafi sütununun "yok" dediği yerde denetim daha erkene taşınır — eylemden önce
-bir onay kapısı (@sec-korkuluklar) — ve mühendisliğin dışından birinin buna razı
-olması gerekir.
+Telafi tablosunun bir olaydan sonra değil, yayına almadan önce yazılmasının
+nedeni bu. Telafi sütununun “yok” dediği yerde denetim daha erkene taşınır:
+eylemden önce bir onay kapısı (@sec-korkuluklar). Para iadesinin ajan aracı
+olmamasının nedeni de budur.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Dayanıklı yürütme eklediniz ve ajanınız artık tekrar oynatmada tuhaf davranıyor.
+## 6. Ajanınız yerelde sorunsuz koşuyor ve üretimde 30 saniye sonra öldürülüyor.
+
+Büyük olasılıkla bir döngüyü bir istek işleyicisinin üzerine dağıttınız. Ama
+önce hangi katmanın zaman aşımına uğradığını izden belirleyin: işlev sınırı,
+yük dengeleyici, istemci ya da sağlayıcı zaman aşımı aynı belirtiyi verir.
+
+Sunucusuz platformlar yürütme süresini sınırlıyor, birçok yük dengeleyici
+fazla uzun boşta kalan bir bağlantıyı kesiyor ve bir ajan döngüsü bir istek
+değil. Dakikalar sürebiliyor ve sınır koşunun ortasında, bazı araçlar zaten
+yürütüldükten sonra devreye giriyor. Belirti: gerçek yan etkiler bırakmış ama
+sonuç döndürmemiş, yarıda kesilmiş bir koşu. Ortak akışta bu, açılmış ama
+müşteriye bildirilmemiş bir iade talebidir.
+
+İş, denetiminizdeki bir sınırın içinde güvenilir biçimde bitiyorsa zaman
+aşımını ona göre yükseltmek meşru ve çok daha ucuz bir çözümdür. Onun ötesinde
+çözüm yapısal: isteği kabul edin, bir iş kuyruğa alın, bir kimlik döndürün ve
+döngüyü bir işçi koşsun. Bu değişiklik ilerleme bildirimini, iptali ve
+dead-letter queue'yu yerleştireceğiniz yeri de size verir.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Dayanıklı yürütme eklediniz ve ajanınız artık tekrar oynatmada tuhaf davranıyor.
 
 İş akışı kodunun içinde belirlenimci olmayan bir şey koşuyor.
 
 Tekrar oynatma iş akışı işlevini baştan yeniden koşuyor ve tamamlanmış adımlar
-için kaydedilmiş sonuçları döndürüyor. Bu yalnızca işlev her seferinde aynı yolu
-izlerse doğru çalışır; dolayısıyla saati okumak, rastgele bir kimlik üretmek ya
-da iş akışı kodundan doğrudan bir API çağırmak bunu bozar.
+için kaydedilmiş sonuçları döndürüyor. Bu yalnızca işlev her seferinde aynı
+yolu izlerse doğru çalışır. Saati okumak, rastgele bir kimlik üretmek (örneğin
+`istek_kimligi`'ni iş akışı kodunda `uuid4()` ile üretmek) ya da iş akışı
+kodundan doğrudan bir API çağırmak bunu bozar.
 
 Ajanlara özgü tuzak, bir kez söylenince apaçık: LLM çağrısı elinizdeki en az
-belirlenimci şey, dolayısıyla iş akışı kodunda verilen bir karar değil,
-kaydedilmiş bir *adım* olmalı. LLM ve uzak araç çağrılarını sonucu kalıcı olarak
-kaydedilen etkinliklere koyun; iş akışı kodu, LLM'in sonucuna bağlı dallanmayı
-da yalnızca kaydedilmiş sonuçları kullanarak yapsın ki aynı olay geçmişinde aynı
-karar sırasını izlesin. İş akışı düzenler; belirlenimsizlik kaydettiği
-adımlarda yaşar.
+belirlenimci şeydir; iş akışı kodunda verilen bir karar olamaz, kaydedilmiş
+bir *adım* olmalıdır. LLM ve uzak araç çağrılarını sonucu kalıcı olarak
+kaydedilen etkinliklere koyun. İş akışı kodu, LLM'in sonucuna bağlı dallanmayı
+da yalnızca kaydedilmiş sonuçları kullanarak yapsın ki aynı olay geçmişinde
+aynı karar sırasını izlesin.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Adım tavanı zaten var. Yine de bir zaman aşımına ihtiyacınız var mı?
+## 8. Adım tavanı zaten var. Yine de bir süre tavanına ihtiyacınız var mı?
 
 Evet, çünkü her biri ötekinin yakaladığı bazı arızaları görmez.
 
-Bir adım tavanı tek bir aracın bir saat takılmasını durdurmaz — takılan araç
-hiç yeni adım üretmez. Bir wall-clock zaman aşımı maliyeti kendisi sınırlamaz;
-altmış hızlı adım süre dolmadan bir bütçeyi tüketebilir. Bir token tavanı aynı
-küçük dosyayı sonsuza dek okuyan bir döngüyü geç durdurur. Her tavanı ayrı
-sınayın.
+Bir adım tavanı tek bir aracın bir saat takılmasını durdurmaz; takılan araç
+hiç yeni adım üretmez. Bir süre tavanı maliyeti kendisi sınırlamaz; altmış
+hızlı adım süre dolmadan bir bütçeyi tüketebilir. Bir token tavanı aynı küçük
+dosyayı sonsuza dek okuyan bir döngüyü geç durdurur. Her tavanı ayrı sınayın.
 
 Üçünü de koyun ve herhangi birine çarpmayı cevapta, izde ve değerlendirmede
-görünen ayrı bir "tamamlanmadı" sonucu olarak ele alın; cevabın doğruluğunu ve
+görünen ayrı bir “tamamlanmadı” sonucu olarak ele alın. Cevabın doğruluğunu ve
 yan etkilerin durumunu ayrıca raporlayın. @sec-ajan-degerlendirme'un sonlanma
-oranı o sayıdır ve koşuların üçte birinde tavana çarparken yalnızca "%85 doğru"
-diye raporlanan bir ajan doğru ölçülmemiştir.
+oranı o sayıdır.
 :::
 
 ## Mülakat soruları {#sec-dagitim-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, çoğu ise bu bölümde incelenen yeniden deneme, durum ve
-dağıtım kararları ile bölümün kendi ölçümü üzerine yazıldı; hiçbiri belirli bir
-şirkete atfedilmiyor.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları @sec-metin-veri'de
+tanıtılan iki açık kaynakla (Chip Huyen'in *Introduction to Machine Learning
+Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi. Tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün iki
+deney kaydına ait; iade akışı temsilîdir.
+
+::: {.callout-note collapse="true"}
+## 1. Bir alışveriş sitesinde “İade talebi oluştur” düğmesine bastınız, sayfa dondu, yeniden bastınız. Sistem iki talep açmamak için ne yapmalı? Teknik olmayan birine anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Idempotency fikrini gündelik dille ve doğru gerekçeyle
+anlatmak.
+
+**İdeal cevap.** Sayfa donduğunda site isteğinizin ulaşıp ulaşmadığını
+bilemez. Bu yüzden ilk basışta isteğe bir “fiş numarası” verir ve onu
+saklar. İkinci basış aynı fiş numarasıyla gider. Sistem o numarayı daha önce
+gördüyse yeni talep açmaz, ilk talebin numarasını gösterir. Fiş numarası
+basış başına değil, sizin “iade istiyorum” kararınız başına verilir. Yarın
+başka bir ürün için ayrı bir iade isterseniz yeni bir fiş alırsınız.
+
+**Sık yapılan hata.** “Düğmeyi devre dışı bırakırız” demek. Bu, kullanıcının
+ikinci basışını engeller; ama ağdaki yeniden denemeyi, sayfa yenilemeyi ya da
+sunucu tarafındaki bir yeniden başlatmayı engellemez.
+
+**Takip sorusu.** Fiş numarasını kim üretmeli: tarayıcı mı, sunucu mu? *İlk
+denemeden önce ve yeniden denemelerden sağ çıkacak bir yerde üretilip
+saklanmalı. Tarayıcı üretebilir (Stripe'ın önerdiği istemci tarafı anahtar),
+yeter ki her denemede aynısını göndersin.*
+
+**Gerçek hayatta.** Ödeme ve rezervasyon API'leri bu yüzden bir
+`Idempotency-Key` başlığı kabul eder; HTTP için bu başlığı standartlaştıran bir
+IETF taslağı da var.
 :::
 
-### Arızayı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. `iade_talebi_ac` zaman aşımına düştü. Bu bir başarısızlık mı, ajan ne yapmalı? · *Orta · senaryo*
 
-**S: Ajanınızın işçisi koşunun ortasında çöküyor. Arkasında ne bıraktı?**
+**Ölçülen yetkinlik.** Sonucu belirsiz bir yazmayı sorgu, anahtar ve doğru
+kullanıcı mesajıyla yönetmek.
 
-Tamamlanmış araç çağrılarının zaten yaptığı her şeyi, tamamlandıklarına dair
-hiçbir kayıt olmadan. Naif bir yeniden başlatma onları yeniden yürütür.
-Birbirini tamamlayan iki katmanı sayın: tamamlanmış adımları kaydedip tekrar
-oynatmayı sınırlayan dayanıklı yürütme ve yeniden yürütmeyi zararsız kılan, yan
-etkili araçlardaki idempotency anahtarları ya da uzlaştırma. İkincisi her
-hâlükârda gerekir, çünkü dayanıklı motorlarda bir etkinlik birden fazla kez
-yürütülebilir: araç etkisini gerçekleştirdikten sonra ama motor sonucu kaydetmeden önce
-gelen bir çökme o adımı yeniden koşturur.
+**İdeal cevap.** Başarısızlık değil, belirsizlik. Üç durum mümkün: istek
+ulaşmadı, servis yazdı ama yanıt kayboldu, servis hâlâ işliyor. Ajan önce
+`talep_sorgula(istek_kimligi)` ile sorar. `acildi` ise numarayı bildirir;
+`isleniyor` ise bekler; `yok` ise aynı anahtarla yeniden gönderir. Sorgu da
+yanıtsızsa aynı anahtarla yeniden dener ve bütçe dolunca `insana_aktar` ile
+devreder. Müşteriye “açıldı” ancak kayıt görülünce denir. Anahtar niyet
+başına bir kez üretilip ilk denemeden önce kaydedildiği için hiçbir yol ikinci
+bir talep açmaz.
 
-**S: Bir LLM adımını yeniden denemek idempotent midir?**
+**Sık yapılan hata.** Zaman aşımını “açılamadı” diye bildirmek ya da yeni bir
+anahtarla yeniden denemek.
 
-Varsayılan olarak değil; üstelik nedeni, insanların beklediği neden değil. Etkinin zaten
-gerçekleşmiş olmasının ötesinde, yeniden deneme aynı eylemi tekrarlamayabilir
-bile — burada ölçüldüğü hâliyle belirsiz bir görev, sekiz yeniden deneme boyunca
-beş farklı alıcı adresi üretti. Sıcaklık 0 yerel bir sunucuda yeniden denemeleri
-bayt bayt aynı yaptı, ama bu bir varyans azaltmadır, bir garanti değil ve
-barındırılan API'ler bunu vaat etmiyor.
+**Takip sorusu.** Aynı anahtarla yeniden göndermek zaten güvenliyse neden önce
+sorgulanır? *Saklama penceresi dolmuş olabilir (Stripe v1'de anahtarlar en az
+24 saat sonra siliniyor); servis hâlâ işliyor olabilir; ve müşteriye doğruyu
+söylemek için kaydın görülmesi gerekir.*
 
-**S: Bir idempotency anahtarı nereden gelir?**
+**Gerçek hayatta.** @sec-arac-tasarimi aynı soruyu oda rezervasyonu için
+sordu; cevap aynı sözleşmeye dayanıyor. Dağıtım tarafında fark, anahtarın
+yeniden başlatmalardan ve kuyruklardan sağ çıkmasıdır.
+:::
 
-Yukarı akıştaki, kararlı bir yerden — `(oturum kimliği, adım indisi)` ya da istek
-kimliği. Açıkça araç argümanlarının hash değeri *değil*, çünkü onlar modelin çıktısı
-ve yeniden denemeler arasında değişiyorlar. Sonra işe yarayıp yaramayacağını
-belirleyen iki ayrıntı: anahtar yerel niyet kaydı ve outbox satırıyla aynı
-işlemde saklanmalı — bir HTTP isteği işleminize katılamaz, bu yüzden outbox
-uzak etkiyle değil yalnızca yerel kayıtla atomiktir; uzak alıcıya anahtarı
-iletip etkiyi orada tekilleştirin, alıcı desteklemiyorsa çift gönderim riskini
-raporlayın — ve saklama penceresi en uzun yeniden denemenizden uzun olmalı.
+::: {.callout-note collapse="true"}
+## 3. Bir LLM adımını yeniden denemek idempotent midir? · *Orta · kavramsal*
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+**Ölçülen yetkinlik.** Yeniden göndermek ile yeniden üretmek arasındaki farkı
+ölçümle göstermek.
 
-**S: Görevleri yirmi dakika süren bir ajan için dağıtım tasarlayın.**
+**İdeal cevap.** Varsayılan olarak değil ve nedeni insanların beklediği neden
+değil. Etkinin zaten gerçekleşmiş olmasının ötesinde, adımı yeniden koşturmak
+aynı eylemi tekrarlamayabilir bile. Bu bölümün A deneyinde belirsiz bir görev
+0,7 sıcaklıkta sekiz üretimde beş farklı alıcı önerdi; B'de iade nedeni görev
+başına dört ya da beş farklı değer aldı. Sıcaklık 0 yerel bir sunucuda
+değerleri sabit tuttu, ama bu bir varyans azaltmadır, bir garanti değildir ve
+barındırılan API'ler bunu vaat etmez. Güvenli yol, aynı isteği aynı anahtarla
+yeniden göndermektir; modeli yeniden çağırmak değil.
 
-Çoğu durumda kuyruk destekli, çünkü yirmi dakikalık bir HTTP isteği teknik
-olarak mümkün olsa da bir dağıtımdan ya da bir yük dengeleyiciden sağ çıkması
-güvenilir değil; zaman aşımı ve yeniden bağlanma riskini karşılaştırın. Kabul edin, kuyruğa alın, bir kimlik döndürün;
-döngüyü bir işçi koşsun; istemci yoklasın ya da abone olsun. Ardından, sonradan
-eklenmesi acı verici üç şey: anlamlı ilerleme, döngünün adımlar arasında
-gerçekten kontrol ettiği iptal ve arızaların sonsuza dek yeniden denenmek yerine
-bir insana ulaşması için bir dead-letter queue. Üç tavanı ekleyin ve birine
-çarpmayı raporlanan bir sonuç yapın.
+**Sık yapılan hata.** “Sıcaklığı 0 yaparız, aynı çağrı gelir” demek.
 
-**S: Konuşma nerede yaşıyor ve bu neye mal oluyor?**
+**Takip sorusu.** Beş farklı alıcı, beş çift gönderim demek mi? *Hayır. Bu bir
+model çıktısı ölçümüdür; hiçbir öneri yürütülmedi. Dış etki ölçülmedi.*
 
-Süreç içinde tutmak en basiti ama bir kullanıcıyı tek bir örneğe sabitliyor;
-dolayısıyla yeniden başlatmalarda oturumlar kayboluyor. Oturum deposu varsayılan: her tura
-herhangi bir örnek hizmet ediyor, karşılığında deponun gecikmesi her turun
-üzerinde. İstemcide tutulan geçmiş sunucuyu durumsuz yapıyor ama istemcinin
-geçmişi düzenlemesine izin veriyor; bu da bir güvenlik
-sorusu (@sec-ajan-guvenligi). Saklama yeri tek başına token faturasını
-değiştirmiyor; faturayı modele gerçekte gönderilen geçmiş belirliyor. Konuşmanın
-tamamı her turda gönderiliyorsa prompt token'ları oturum boyunca büyüyor —
-@sec-servis'in maliyet aritmetiği; özetleme, kırpma ve önbellek bunu değiştirir.
+**Gerçek hayatta.** Batch değişmezliği olmayan sunucularda sıcaklık 0'da bile
+çıktı değişebilir [@he2025nondeterminism].
+:::
 
-**S: Bir ajan bir müşteri kanalına yanlış bir mesaj gönderdi. İncelemeniz ne hakkında?**
+::: {.callout-note collapse="true"}
+## 4. Idempotency anahtarını modelin ürettiği argümanlardan çıkarır mısınız? · *Orta · uygulama*
 
-Yalnızca model hakkında değil. Kararın hangi prompt, veri ve model sürümünden
-çıktığını da inceleyin; ama asıl soru sistem: o aracın yetkisi ve bir telafisi
-olup olmadığı, telafinin gerçek olup olmadığı — insanların zaten okuduğu bir
-mesajı silmek bir geri alma değildir — ve değilse eylemin neden bir onay
-kapısının arkasında olmadığı. Sonra bunun modelin bir kararı değil, bir
-yineleme olup olmadığını sorun (idempotency sorusu); son olarak da koşunun bir
-tavana çarpıp çarpmadığını ve başarı diye raporlanıp raporlanmadığını. Kanarya
-ve geri alma yalnızca gelecekteki koşuları etkiler; gönderilmiş mesajlar için
-ayrı bir düzeltme planı gerekir.
+**Ölçülen yetkinlik.** Anahtarın kaynağını kararlılık ölçütüyle seçmek.
 
-**S: E-posta gönderen bir ajan için yeni bir prompt'u nasıl yayına alırsınız?**
+**İdeal cevap.** Hayır. Aynı niyet farklı metinle üretilebilir: B'de “paket
+yok” ile “Paket yok” iki ayrı özet verdi. Anahtarı yetkili uygulama, kullanıcının
+onayladığı niyet için bir kez üretir ve ilk denemeden önce saklar; ya da
+`(oturum kimliği, adım indisi)` veya iş akışı kimliği ve eylem adı gibi
+kararlı bir kaynaktan türetir. Kiracı kimliğini katar. Argüman özetini ise
+anahtarın yanında parmak izi olarak saklar; aynı anahtar farklı içerikle
+gelirse `ANAHTAR_UYUSMAZLIGI` döner.
 
-Bir sürüm olarak: prompt, sabitlenmiş model, araç tanımları ve ayarlar, her ize
-kaydedilen tek bir kimlik altında. Sonra küçük bir dilimde bir kanarya; eski
-sürümle hata oranı, tavan çarpmaları, maliyet ve bir kalite sinyali üzerinden
-karşılaştırılır ve geri alma tetikleyicisi SLO'nun hata bütçesinden alınıp önceden
-kararlaştırılır. Düz bir gölge dağıtım değil, çünkü gerçek bir `send_email`'i
-olan gölge ajan gerçek e-posta gönderir; gölge dağıtım ancak araçlar kuru
-çalıştırma kipindeyken yapılabilir. Geri almanın neyi yapamayacağını da söyleyin: kanaryanın zaten
-gönderdiklerini geri çekmez.
+**Sık yapılan hata.** Anahtarı her denemede yeniden üretmek ya da modele
+ürettirmek.
 
-## 2026 alet çantası {#sec-dagitim-araclar}
+**Takip sorusu.** Parmak izini nasıl hesaplarsınız? *Alanları sıralanmış, tek
+biçimli bir JSON üzerinden. B'de sunucunun döndürdüğü alan sırası altı yanıtta
+değişti; ham baytların özeti bu yanıtlarda da farklı çıkardı.*
 
-Bu bölümde neredeyse hiçbir şey bir kütüphane gerektirmedi — ölçüm yerel bir
-modele 72 çağrıydı ve geri kalan her şey kendi döngünüzün bir özelliği. Asıl
-önemli olan ikinci tablo; o da ikiye net biçimde ayrılıyor: yukarıda anlatılan
-belirlenimcilik sözleşmesini dayatan dayanıklı yürütme motorları ve dayatmayan
-düz görev kuyrukları.
+**Gerçek hayatta.** AWS'nin yazısı aynı belirteçle farklı parametre gelmesini
+yeni bir niyet sayar ve parametre uyuşmazlığı hatası önerir.
+:::
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+::: {.callout-note collapse="true"}
+## 5. Ajanınızın işçisi koşunun ortasında çöküyor. Arkasında ne bıraktı? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Çökmeden sonra durumu kayıt ile etki arasındaki
+pencereye göre çözümlemek.
+
+**İdeal cevap.** Tamamlanmış araç çağrılarının zaten yaptığı her şeyi, belki
+de tamamlandıklarına dair hiçbir kayıt olmadan. Naif bir yeniden başlatma
+onları yeniden yürütür. Birbirini tamamlayan iki katman gerekir: tamamlanmış
+adımları kaydedip tekrar oynatmayı sınırlayan dayanıklı yürütme ve yeniden
+yürütmeyi zararsız kılan, yan etkili araçlardaki idempotency anahtarları ya da
+uzlaştırma. İkincisi her hâlükârda gerekir, çünkü dayanıklı motorlarda bir
+etkinlik birden fazla kez yürütülebilir. Araç etkisini gerçekleştirdikten
+sonra ama motor sonucu kaydetmeden önce gelen bir çökme o adımı yeniden
+koşturur.
+
+**Sık yapılan hata.** “Temporal kullanıyoruz, tam olarak bir kez yürütülür”
+demek.
+
+**Takip sorusu.** İlk iş olarak neye bakarsınız? *İşlem kaydına: hangi
+`istek_kimligi`'ler gönderildi ama sonucu yazılmadı. Her biri için servisi
+sorgularım.*
+
+**Gerçek hayatta.** Temporal'ın belgesi etkinliklerin birden fazla kez
+yürütülebileceğini ve yazma yapan etkinliklerin idempotent olması gerektiğini
+açıkça söyler.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. İade talebi açıldıktan sonra müşteriye bir bilgilendirme e-postası da gidiyor. İkisini nasıl güvenceye alırsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Çift yazma problemini ve outbox kalıbını sınırlarıyla
+birlikte uygulamak.
+
+**İdeal cevap.** Talep satırı, idempotency kaydı ve gönderilecek e-postayı
+tarif eden outbox satırı tek bir veri tabanı işleminde yazılır. Ayrı bir
+yayıcı outbox'ı okur ve e-postayı en az bir kez göndermeyi hedefler; çağrı bir
+anahtar taşır. E-posta sağlayıcısı anahtarı tanıyorsa sonuç etkin olarak bir
+kezdir. Tanımıyorsa “en az bir kez” “arada bir iki kez” demektir; sağlayıcının
+mesaj kimliğini saklar, yeniden göndermeden önce uzlaştırır ve kalan riski
+raporlarım. Saklama penceresi en uzun yeniden denemeden uzun olur.
+
+**Sık yapılan hata.** Uzak bir alıcıya “tam olarak bir kez” teslimat vaat
+etmek ya da HTTP çağrısını veri tabanı işleminin içine koymak.
+
+**Takip sorusu.** Yayıcı kalıcı hata alırsa? *Sonsuza dek denemez; mesaj
+dead-letter queue'ya düşer ve bir insan görür.*
+
+**Gerçek hayatta.** Transactional outbox, mikro servis kalıp kataloglarında
+adıyla geçen bir standarttır.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Görevleri yirmi dakika süren bir ajan için dağıtım tasarlayın. · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Uzun işleri bağlantı ömründen ayırmak.
+
+**İdeal cevap.** Çoğu durumda kuyruk destekli bir tasarım. Yirmi dakikalık bir
+HTTP isteği teknik olarak mümkün olsa da bir dağıtımdan ya da bir yük
+dengeleyiciden sağ çıkması güvenilir değil; zaman aşımı ve yeniden bağlanma
+riskini karşılaştırırım. Kabul et, kuyruğa al, bir kimlik döndür; döngüyü bir
+işçi koşsun; istemci yoklasın ya da abone olsun. Ardından sonradan eklenmesi
+acı verici üç şey: anlamlı ilerleme, döngünün adımlar arasında gerçekten
+kontrol ettiği iptal ve arızaların bir insana ulaşması için bir dead-letter
+queue. Üç tavanı ekler ve birine çarpmayı raporlanan bir sonuç yaparım.
+
+**Sık yapılan hata.** Zaman aşımını yirmi beş dakikaya çıkarıp bitti saymak.
+
+**Takip sorusu.** Kullanıcı “Tekrar dene”ye basarsa? *Yeni iş açılmaz; aynı
+işin durumu gösterilir. İş kimliği de bir idempotency anahtarı gibi davranır.*
+
+**Gerçek hayatta.** Yönetilen ajan çalışma zamanları uzun oturumları belirli
+bir süreye kadar destekler (örneğin AgentCore Runtime belgesi microVM
+oturumları için 8 saat diyor); bu süre ürüne göre değişir.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Konuşma nerede yaşıyor ve bu neye mal oluyor? · *Başlangıç · ödünleşim*
+
+**Ölçülen yetkinlik.** Konuşma durumu ile işlem durumunu ayırıp her birine yer
+seçmek.
+
+**İdeal cevap.** Süreç içinde tutmak en basiti ama kullanıcıyı tek bir örneğe
+sabitler ve yeniden başlatmada oturumu kaybettirir. Oturum deposu varsayılandır:
+her tura herhangi bir örnek hizmet eder, karşılığında deponun gecikmesi her
+turun üzerindedir. İstemcide tutulan geçmiş sunucuyu durumsuz yapar ama
+istemcinin geçmişi düzenlemesine izin verir; bu bir güvenlik
+sorusudur (@sec-ajan-guvenligi). Saklama yeri tek başına token faturasını değiştirmez;
+faturayı modele gerçekte gönderilen geçmiş belirler. İşlem kaydı
+(`istek_kimligi`, durum, `talep_no`) ise her durumda sunucuda ve kalıcı
+olmalıdır.
+
+**Sık yapılan hata.** “İstemcide tutarsak token ucuzlar” demek.
+
+**Takip sorusu.** Yirmi turluk konuşmada toplam prompt token'ı nasıl büyür?
+*Tüm geçmiş her turda gönderiliyorsa kabaca $T^2$ ile; özetleme, kırpma ve
+önbellek bunu değiştirir (@sec-servis).*
+
+**Gerçek hayatta.** Yönetilen çalışma zamanları oturum deposunu hazır sunar;
+işlem kaydını ise sizin servisiniz tutar.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Bir ajan bir müşteri kanalına yanlış bir mesaj gönderdi. İncelemeniz ne hakkında? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Bir olayı model kararından sistem tasarımına taşıyarak
+incelemek.
+
+**İdeal cevap.** Yalnızca model hakkında değil. Kararın hangi prompt, veri ve
+model sürümünden çıktığına bakarım. Ama asıl soru sistemle ilgili: o aracın
+yetkisi ve bir telafisi var mıydı, telafi gerçek miydi (insanların zaten okuduğu
+bir mesajı silmek bir geri alma değildir), yoksa eylem neden bir onay
+kapısının arkasında değildi? Sonra bunun modelin bir kararı mı, bir yineleme mi
+olduğunu sorarım (idempotency sorusu). Son olarak koşunun bir tavana çarpıp
+çarpmadığına ve başarı diye raporlanıp raporlanmadığına bakarım.
+
+**Sık yapılan hata.** Prompt'u düzeltip olayı kapatmak.
+
+**Takip sorusu.** Geri alma bu mesajı düzeltir mi? *Hayır; kanarya ve geri
+alma yalnızca gelecekteki koşuları etkiler. Gönderilmiş mesajlar için ayrı bir
+düzeltme planı gerekir.*
+
+**Gerçek hayatta.** Telafi tablosunda “hayır” yazan satırlar olay
+incelemesinin ilk durağıdır (@sec-korkuluklar).
+:::
+
+::: {.callout-note collapse="true"}
+## 10. İade talebi açan bir ajan için yeni bir prompt'u nasıl yayına alırsınız? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Sürümleme, kanarya ve gölge dağıtımı yan etkili bir
+ajana uygulamak.
+
+**İdeal cevap.** Bir sürüm olarak: prompt, sabitlenmiş model, araç tanımları ve
+ayarlar her ize kaydedilen tek bir kimlik altında. Sonra küçük bir dilimde bir
+kanarya; eski sürümle hata oranı, tavan çarpmaları, maliyet, çift talep oranı
+ve bir kalite sinyali üzerinden karşılaştırılır. Geri alma tetikleyicisi
+önceden kararlaştırılır ve dilimin istatistiksel gücü hesaplanır. Düz bir
+gölge dağıtım yapmam, çünkü gerçek `iade_talebi_ac`'ı olan gölge ajan gerçek
+talepler açar ve kendi anahtarlarını ürettiği için idempotency bunu yakalamaz.
+Gölge ancak yazma yetkisi kaldırılmış ya da sahte uç noktalara yöneltilmişken
+yapılabilir.
+
+**Sık yapılan hata.** Gölge ajanı yalnızca bir `dry_run` bayrağına güvenerek
+çalıştırmak.
+
+**Takip sorusu.** %5'lik kanarya, başarısızlığın %0,5'ten %1'e çıkmasını ne
+zaman görür? *Ayda 40.000 konuşmalık varsayımla günde yaklaşık 67 konuşma
+görür; %80 güç için her kolda kabaca 4.700 konuşma gerekir, yani yetmiş gün.
+Daha büyük dilim ya da daha duyarlı bir öncü ölçüt gerekir.*
+
+**Gerçek hayatta.** Değerlendirme merdiveni bu yöntemlerin neyi yakalayıp
+neyi kaçırdığını ayrıntılandırır (@sec-uretim-degerlendirme).
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Telafi tablosu kimin işi ve neden yayından önce yazılır? · *Başlangıç · ödünleşim*
+
+**Ölçülen yetkinlik.** Telafinin sınırını bir ürün kararı olarak görmek.
+
+**İdeal cevap.** Mühendislik ile ürün sahibinin ortak işi. Her yan etkili
+araç için telafi eylemi, telafinin gerçek bir geri alma olup olmadığı ve
+geriye ne kaldığı yazılır. `iade_talebi_ac` iptal edilebilir ama müşteriye
+giden bildirim kalır; e-posta geri alınamaz; para iadesi ancak yeni bir
+işlemle dengelenir. “Hayır” yazan satırlar onay kapısı ya da yetki sınırı
+ister. Bunu olaydan önce yazmak, kararı sakin bir anda bilinçli olarak vermeyi
+sağlar.
+
+**Sık yapılan hata.** Telafiyi “geri alma” ile eş tutmak.
+
+**Takip sorusu.** Saga örüntüsü bu tabloyla nasıl ilişkili? *Saga, adımları
+sırayla yürütüp bir adım başarısız olduğunda öncekileri telafi eylemleriyle ters
+sırada dengeler; tablo, sağanın hangi adımları dengeleyebileceğini söyler.*
+
+**Gerçek hayatta.** Geri alınabilirlik sınıfları ve onay politikası
+@sec-korkuluklar'de bu tablonun üzerine kuruluyor.
+:::
+
+::: {.callout-note collapse="true"}
+## 12. “Her yan etkili araca niyet başına bir idempotency anahtarı” kuralını savundunuz. Kararınızı değiştirecek bir karşı örnek verin. · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Kuralın varsayımlarını bilip ne zaman daha basit bir
+tasarımın yeteceğini görmek.
+
+**İdeal cevap.** İki karşı örnek. Birincisi doğal olarak idempotent işlemler:
+“`IT-3107`'nin durumunu *iptal edildi* yap” ikinci kez uygulansa da sonuç aynı;
+anahtar fazladan karmaşıklıktır. İkincisi iş kuralının zaten bir doğal anahtar
+verdiği durum: “bir sipariş satırı için aynı anda yalnızca bir açık iade”
+kuralı varsa, `(sipariş, ürün satırı)` üzerinde bir benzersizlik kısıtı çift
+talebi anahtar olmadan engeller. Ama bu ikinci tasarım, aynı satır için meşru
+ikinci bir talebi (örneğin ilk talep kapandıktan sonra açılan yenisini) ayrıca
+ele almayı gerektirir ve servis içeriği karşılaştırmaz. Kararı değiştiren
+soru şudur: aynı içerik meşru olarak iki kez istenebilir mi?
+
+**Sık yapılan hata.** Kuralı her yerde mekanik uygulamak ya da doğal anahtarın
+meşru tekrarları da engellediğini görmemek.
+
+**Takip sorusu.** Doğal anahtar ile `istek_kimligi` birlikte kullanılabilir mi?
+*Evet: anahtar yeniden denemeleri, benzersizlik kısıtı iş kuralını korur.*
+
+**Gerçek hayatta.** Birçok sistem iki katmanı birlikte kullanır: API düzeyinde
+istek anahtarı, veri tabanında iş kuralı kısıtı.
+:::
+
+## Bu uygulama için araç seçimi {#sec-dagitim-araclar}
+
+Bu bölümde neredeyse hiçbir şey bir kütüphane gerektirmedi. İki ölçüm yerel bir
+modele 72'şer çağrıydı; Python örneği yalnızca standart kütüphaneyle çalışıyor.
+Geri kalan her şey kendi döngünüzün ve servisinizin bir özelliği.
+
+| yazılım | kullanılan sürüm | burada ne işe yaradı |
 |:--|:--|:--|
-| `ollama` | 0.24.0 | yeniden deneme belirlenimciliği ölçümü için `llama3.2:3b` servis ediyor |
+| `ollama` sunucusu | 0.24.0 | Deney kaydı A: `llama3.2:3b` servis etti |
+| `ollama` sunucusu | 0.40.21 | Deney kaydı B: aynı model, `/api/chat` uç noktası |
+| Python standart kütüphanesi | 3.13.13 | B'nin istemcisi (`urllib`) ve Python örneği (`hashlib`, `json`, `random`) |
 
-: Bu sayıların geldiği yığın. Python 3.14.5, Apple Silicon
-{tbl-colwidths="[24,16,60]"}
+: Bu sayıların geldiği yığın. A: Python 3.14.5, Apple Silicon; B ve örnek kod: Python 3.13.13, Apple M5 Max
+{tbl-colwidths="[28,18,54]"}
 
-Bilmeye değer, yukarıda kullanılmadı:
+Bilmeye değer, yukarıda kullanılmayan projeler aşağıda. Asıl önemli ayrım,
+yukarıda anlatılan belirlenimcilik sözleşmesini dayatan dayanıklı yürütme
+motorları ile dayatmayan düz görev kuyrukları arasında.
 
 | proje | sürüm | ne zaman başvurursunuz |
 |:--|:--|:--|
-| `temporalio` | 1.35.0 | tekrar oynatmalı dayanıklı yürütme; bu bölümde anlatılan belirlenimcilik sözleşmesi onunki |
-| `restate-sdk` | 1.2.0 | dayanıklı yürütme; tekrar ve kayıt semantiğini kendi belgesinden doğrulayın |
-| `dbos` | 3.4.0 | zaten bir Postgres işletiyorsanız, Postgres destekli dayanıklı iş akışları |
-| `prefect` | 3.9.1 | yeniden denemeler ve gözlemlenebilirlikle iş akışı düzenleme; ajanlardan çok veri hatlarına yakın |
-| `celery` | 5.6.3 | kuyruk destekli işçilere ihtiyacınız varsa ve fazlasına yoksa, köklü Python görev kuyruğu |
-| `rq` | 3.0.0 | Celery işin gerektirdiğinden fazlaysa, Redis üzerinde daha küçük bir kuyruk |
-| `ray` | 2.59.0 | ajan makineler arasına yayıldığında dağıtık yürütme |
+| `temporalio` | 1.38.0 | tekrar oynatmalı dayanıklı yürütme; bu bölümde anlatılan belirlenimcilik sözleşmesi onunki |
+| `restate-sdk` | 1.6.0 | dayanıklı yürütme; tekrar ve kayıt semantiğini kendi belgesinden doğrulayın |
+| `dbos` | 3.9.0 | zaten bir Postgres işletiyorsanız, Postgres destekli dayanıklı iş akışları |
+| `prefect` | 3.9.8 | yeniden denemeler ve gözlemlenebilirlikle iş akışı düzenleme; ajanlardan çok veri işlem hatlarına yakın |
+| `celery` | 5.7.0 | kuyruk destekli işçilere ihtiyacınız varsa ve fazlasına yoksa, köklü Python görev kuyruğu |
+| `rq` | 3.1.0 | Celery işin gerektirdiğinden fazlaysa, Redis üzerinde daha küçük bir kuyruk |
+| `ray` | 2.61.0 | ajan makineler arasına yayıldığında dağıtık yürütme |
 
-: Daha geniş ekosistem; sürümler 3 Kasım 2026'da PyPI'de kontrol edildi. Motorları tekrar oynatma semantiği, kalıcı kayıt, işlem sınırı, işletim maliyeti ve destek durumuna göre karşılaştırın {tbl-colwidths="[22,14,64]"}
+: Daha geniş ekosistem; sürümler 20 Aralık 2026'da PyPI'de kontrol edildi. Motorları tekrar oynatma semantiği, kalıcı kayıt, işlem sınırı, işletim maliyeti ve destek durumuna göre karşılaştırın {tbl-colwidths="[22,14,64]"}
+
+Kısa bir seçim rehberi:
+
+- **Adımlarınız zaten idempotent ve işler kısa mı?** Bir görev kuyruğu
+  (`celery`, `rq`) ve bir işlem kaydı tablosu yeter.
+- **Koşular saatler sürüyor, insan onayı bekliyor ya da çökmeden sonra kaldığı
+  yerden sürmesi gerekiyor mu?** Dayanıklı bir motor düşünün, ama belirlenimcilik
+  sözleşmesini ve etkinliklerin yine idempotent olması gerektiğini kabul
+  ederek.
+- **Hangisini seçerseniz seçin,** `istek_kimligi`'nin üretimi, saklanması ve
+  servisin tekrarı tanıması sizin kodunuzda kalır.
 
 ## Lab: bir adımı güvenle yeniden denenebilir kılın {#sec-dagitim-lab}
 
-En az bir yan etkili aracı olan bir ajan alın. Yoksa bir dosyaya ekleme yapan bir
-`send_email` yeter — amaç yinelemeyi *görmek*. Bu yerel ve zararsız yan etki
-yalnızca çift yazmayı görünür kılar, uzak bir e-posta teslimini temsil etmez;
-gerçek bir alıcının idempotency davranışını ayrı bir test olarak tasarlayın.
+En az bir yan etkili aracı olan bir ajan alın. Yoksa ortak akıştaki
+`iade_talebi_ac`'ın bir SQLite tablosuna satır yazan sahte bir sürümü yeter;
+amaç yinelemeyi *görmek*. Bu yerel ve zararsız yan etki yalnızca çift yazmayı
+görünür kılar, gerçek bir servisin davranışını temsil etmez. Gerçek bir
+alıcının idempotency davranışını ayrı bir test olarak tasarlayın.
 
-### Adım 1 — yinelemeyi yeniden üretin
+### Adım 1: yinelemeyi yeniden üretin
 
-Ajanı çalıştırın, işçiyi yan etki kalıcılaştıktan sonra ama sonuç kaydedilmeden
-önce öldürün ve yeniden başlatın. Etkileri sayın. Muhtemelen birden fazla
-alırsınız; kaç tane olacağı kuyruğun ya da motorun yeniden deneme ayarına,
-sonucun nasıl kaydedildiğine ve dosyanın ne zaman diske yazıldığına bağlı —
-sonucu kullandığınız yeniden deneme politikasıyla ilişkilendirin. Bunu bilerek
+Ajanı çalıştırın. İşçiyi talep satırı kalıcılaştıktan sonra ama sonuç işlem
+kaydına yazılmadan önce öldürün ve yeniden başlatın. Talep satırlarını sayın.
+Muhtemelen birden fazla bulursunuz; kaç tane olacağı kuyruğun ya da motorun
+yeniden deneme ayarına ve sonucun nasıl kaydedildiğine bağlıdır. Sonucu
+kullandığınız yeniden deneme politikasıyla ilişkilendirin. Bunu bilerek
 gerçekleştiremiyorsanız, kazara gerçekleşmeyeceğini iddia edemezsiniz.
 
-### Adım 2 — kendi yeniden deneme belirlenimciliğinizi ölçün
+### Adım 2: yeniden üretim belirlenimciliğinizi ölçün
 
-Modelinizden üretim sıcaklığınızda aynı araç çağrısını on kez isteyin. Farklı
-argüman kümelerini sayın. Sonra bilerek eksik belirtilmiş bir görevle tekrarlayın.
-Her argümanın doğru ve yetkili olup olmadığını da ayrı etiketleyin: çeşitlilik
-doğruluğu ya da güvenli araç seçimini ölçmez. İki sayı arasındaki fark,
-prompt'unuzun sizi ne kadar koruduğuna dair bir ilk işarettir; on tekrar yalnızca
-bir başlangıç ölçümüdür, üretim riski için daha geniş bir görev kümesi gerekir.
+Modelinizden üretim sıcaklığınızda aynı araç çağrısını on kez isteyin (Deney
+kaydı B'nin tasarımı). Farklı argüman kümelerini sayın. Sonra bilerek eksik
+belirtilmiş bir görevle tekrarlayın. Her argümanın doğru ve yetkili olup
+olmadığını da ayrı etiketleyin: çeşitlilik doğruluğu ya da güvenli araç
+seçimini ölçmez. B'deki “Paket teslim edilemedi” gibi kayıtla çelişen
+nedenleri ayrıca sayın. On tekrar yalnızca bir başlangıç ölçümüdür; üretim
+riski için daha geniş bir görev kümesi gerekir.
 
-### Adım 3 — doğru yerden bir idempotency anahtarı ekleyin
+### Adım 3: anahtarı niyetten üretin
 
-Argümanlar üzerinden değil; kalıcı oturum kimliği, mantıksal adım kimliği ve bir
-adım birden çok yan etkili araç çağırıyorsa o adım içindeki etki kimliği
-üzerinden anahtarlayın. Aynı eylemin yeniden denemesinde anahtarı yeniden
-kullanın, farklı eylemlere farklı anahtar verin. Adım 1'i tekrarlayın. İkinci yürütme, eylemi yeniden yapmadan ilk sonucu
-döndürmeli.
+Anahtarı argümanlardan değil, kullanıcının onayından üretin ve ilk denemeden
+önce işlem kaydına yazın. Aynı niyetin yeniden denemesinde anahtarı yeniden
+kullanın, farklı niyetlere farklı anahtar verin. Adım 1'i tekrarlayın: ikinci
+yürütme yeni satır açmadan ilk `talep_no`'yu döndürmeli. Sonra **yeni niyet
+testini** ayrıca koşun: aynı siparişteki ikinci ürün için yeni bir onay, yeni
+bir anahtar ve ikinci bir talep satırı beklenir.
 
-### Adım 4 — anahtarı ve etkiyi tek bir işleme koyun
+### Adım 4: anahtarı ve kaydı tek bir işleme koyun
 
-Bir dosyaya ekleme bir veri tabanı işlemine katılamaz; bu yüzden bu adım için sahte
-`send_email`'in, idempotency kayıtlarını tutan aynı veri tabanına (SQLite yeter)
-bir satır eklemesini sağlayın ve ikisini tek bir işlemde yazın. Gerçek bir uzak
-çağrı için bunun yerine yukarıda anlatılan outbox'ı kullanın.
-Sonra adım 1'i, işçiyi bir kez commit'ten *önce*, bir kez de commit'ten *sonra*
-öldürerek yeniden koşun: ilkinde ne kayıt ne etki, ikincisinde ikisi birden
-bulunmalı. İkisi aynı işlemdeyse aralarında kalıcı bir ara durum gözlenmemeli;
-gözleniyorsa ya da yineleme geri geliyorsa yazma atomik değildi — bu adımın
-amacı da o hatayı açığa çıkarmak. Uzak çağrı için outbox'ı ve alıcı tarafında
-tekilleştirmeyi ayrı sınayın.
+Sahte `iade_talebi_ac`'ın talep satırını, idempotency kaydını tutan aynı veri
+tabanına (SQLite yeter) eklemesini sağlayın ve ikisini tek bir işlemde yazın.
+Sonra Adım 1'i, işçiyi bir kez commit'ten *önce*, bir kez de commit'ten
+*sonra* öldürerek yeniden koşun. İlkinde ne kayıt ne talep, ikincisinde ikisi
+birden bulunmalı. Aralarında kalıcı bir ara durum gözleniyorsa ya da yineleme
+geri geliyorsa yazma atomik değildi; bu adımın amacı da o hatayı açığa
+çıkarmak. Müşteri bildirimi gibi uzak bir çağrı için outbox'ı ve alıcı
+tarafında tekilleştirmeyi ayrı sınayın.
 
-### Adım 5 — telafi tablosunu yazın
+### Adım 5: zaman aşımından sonra önce sorgulayın
 
-Yan etkili her araç, telafi eylemi ve telafinin gerçek bir geri alma olup olmadığına
-dair bir not. Tabloyu ekibinizle paylaşın. Telafisi olmayan satırları etki ve
-yetki düzeyine göre sınıflandırın: yüksek riskli ya da geri alınamaz etkiler
-için insan onayı, çift kontrol ya da sıkı bir araç sınırından uygun olanı
-seçin; düşük riskli olanlarda otomatik bir politika yetebilir. Bu, mühendislik
-dışından biriyle konuşulması gereken bir konu.
+`talep_sorgula(istek_kimligi)`'yı yazın ve üç durumunu sınayın: `yok`,
+`isleniyor`, `acildi`. Ajanın müşteriye “talebiniz açıldı” cümlesini yalnızca
+`acildi` sonrasında kurduğunu doğrulayın. Saklama penceresini bilerek kısa
+tutup (örneğin bir dakika) pencere dolduktan sonra gelen bir yeniden denemenin
+ne yaptığını gözleyin.
 
-### Adım 6 — üç tavanı koyun ve her birine çarpın
+### Adım 6: telafi tablosunu yazın
 
-Adım, token, wall-clock süresi. Her tavana ayrı ayrı çarpan bir görev yazın — bir
-döngü, pahalı bir koşu, takılan bir araç — ve ajanın durduğunu, hangi tavana
-çarptığını raporladığını ve sonucun başarıdan ayırt edilebilir olduğunu
-doğrulayın. Ajanın durması dış etkinin durduğu anlamına gelmez: uzak bir araç
-isteği zaman aşımından sonra da tamamlanabilir. Ajanın durumunu ve dış aracın
-son durumunu birlikte kontrol edin; iptal yanıtını ve sonradan gelen etkiyi
-uzlaştırın.
+Yan etkili her araç, telafi eylemi ve telafinin gerçek bir geri alma olup
+olmadığına dair bir not. Tabloyu ekibinizle paylaşın. Telafisi olmayan
+satırları etki ve yetki düzeyine göre sınıflandırın: yüksek riskli ya da geri
+alınamaz etkiler için insan onayı, çift kontrol ya da sıkı bir araç sınırından
+uygun olanı seçin; düşük riskli olanlarda otomatik bir politika yetebilir. Bu,
+mühendislik dışından biriyle konuşulması gereken bir konu.
+
+### Adım 7: üç tavanı koyun ve her birine çarpın
+
+Adım, token ve süre. Her tavana ayrı ayrı çarpan bir görev yazın (bir döngü,
+pahalı bir koşu, takılan bir araç) ve ajanın durduğunu, hangi tavana çarptığını
+raporladığını ve sonucun başarıdan ayırt edilebildiğini doğrulayın. Ajanın
+durması dış etkinin durduğu anlamına gelmez: uzak bir araç isteği zaman
+aşımından sonra da tamamlanabilir. Ajanın durumunu ve dış aracın son durumunu
+birlikte kontrol edin; iptal yanıtını ve sonradan gelen etkiyi uzlaştırın.
 
 ### Neyi teslim edeceksiniz
 
-Anahtardan önceki ve sonraki yineleme sayısı; aynı anahtarın farklı argümanla
-geldiği çatışma deneyinin sonucu; commit öncesi ve sonrası çökme sonuçları;
-açık ve belirsiz bir görev için farklı argüman sayılarınız ve doğruluk
-etiketleri; tam geri alma ve kısmi telafi sütunlarıyla telafi tablosu; ve üç
-tavanın her birinin ateşlendiğine ve raporlandığına dair izler.
+- Anahtardan önceki ve sonraki talep satırı sayısı; aynı niyet ve yeni niyet
+  testlerinin sonucu.
+- Aynı anahtarın farklı argümanla geldiği çatışma deneyinin sonucu.
+- Commit öncesi ve sonrası çökme sonuçları.
+- `talep_sorgula`'nın üç durumu ve saklama penceresi dolduktan sonraki
+  davranış.
+- Açık ve belirsiz bir görev için farklı argüman sayılarınız ve doğruluk
+  etiketleri.
+- Tam geri alma ve kısmi telafi sütunlarıyla telafi tablosu.
+- Üç tavanın her birinin ateşlendiğine ve raporlandığına dair izler.
 
 ## Alıştırmalar {#sec-dagitim-alistirmalar}
 
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor.
+
 1. **Yinelemeyi zorlayın.** Bir işçiyi, bir araç yürütülmesiyle sonucunun
-   kaydedilmesi arasında öldürün. Etkileri sayın. Sonra bir idempotency anahtarı
-   ekleyin ve alıcının (ya da yerel etkinin) anahtarı tanıdığını doğrulayarak
-   sayının bire döndüğünü gösterin.
+   kaydedilmesi arasında öldürün. Etkileri sayın. Sonra niyet başına bir
+   idempotency anahtarı ekleyin ve alıcının (ya da yerel etkinin) anahtarı
+   tanıdığını doğrulayın. **Teslim:** önceki ve sonraki sayımlar ve çökmeyi
+   tetikleyen betik. **Başarı ölçütü:** anahtardan sonra aynı niyet için tek
+   etki var ve bu, çökme noktası değiştirildiğinde de korunuyor.
 
 2. **Belirlenimcilik sayınız.** Üretim modelinizden üretim sıcaklığınızda aynı
    araç çağrısını on kez isteyin ve farklı argüman kümelerini sayın. Bilerek
-   belirsiz bir talimatla tekrarlayın. İkisini de raporlayın.
+   belirsiz bir talimatla tekrarlayın. **Teslim:** iki tablo, Deney kaydı A ve B
+   biçiminde. **Başarı ölçütü:** her tabloda koşul (sıcaklık, seed, sunucu
+   sürümü, tarih) yazılı; serbest metin alanları ile kimlik taşıyan alanlar ayrı
+   sayılmış.
 
-3. **Telafi tablosu.** Üzerinde çalıştığınız bir sistemdeki yan etkili her araç
-   için bir satır: araç, telafisi ve telafinin gerçek bir geri alma olup olmadığı. Bunun yerine
-   onay kapısına ihtiyaç duyan satırları belirleyin.
+3. **Aynı anahtar, farklı içerik.** Bu bölümdeki `IadeServisi`'ne eşzamanlılık
+   ekleyin: aynı `istek_kimligi` ile iki istek aynı anda gelirse biri yazsın,
+   öbürü `isleniyor` görsün. Sonra şu soruyu kodla cevaplayın: aynı anahtarla
+   bu kez farklı bir `neden` (ya da farklı bir sipariş kodu) geldi; önceki
+   `talep_no`'yu döndürür müsünüz? **Teslim:** değiştirilmiş kod ve beş test:
+   aynı anahtar aynı içerik, aynı anahtar farklı içerik, yeni anahtar aynı
+   içerik, eşzamanlı aynı anahtar, zaman aşımı sonrası yeniden deneme.
+   **Başarı ölçütü:** içerik uyuşmazlığı açıkça reddediliyor; yeni niyet yeni
+   anahtar gerektiriyor; her testte talep sayısı beklenen değerde.
 
-4. **Atomiklik.** Idempotency kaydınızın, koruduğu etkiyle birlikte commit edilip
-   edilmediğini öğrenin. Etki uzak bir çağrıysa edilemez; o zaman outbox'ı uygulayın
-   ve yinelemenin artık sizin işleminizle engellenmek yerine alıcının anahtarıyla
-   soğurulduğunu gösterin. Her hâlükârda yinelemeye yol açan işlem sıralamasını
-   (interleaving) kurgulayın ve bunun sizin trafiğinizde ne kadar olası olduğunu
-   söyleyin.
+4. **Önce sorgula politikası.** `talep_sorgula`'yı ve “sorgula, bekle, aynı
+   anahtarla yeniden dene, devret” karar tablosunu yazın. **Teslim:** karar
+   tablosu ve her satırı sınayan bir test. **Başarı ölçütü:** müşteriye giden
+   mesaj yalnızca `acildi` durumunda “açıldı” diyor; deneme bütçesi dolunca
+   vaka `insana_aktar` ile devrediliyor ve devirde `istek_kimligi` görünüyor.
 
-5. **Üç tavanın üçüne de çarpın.** Sırasıyla adımı, token'ı ve wall-clock süresini
-   tüketen üç görev yazın. Her birinin ajanı durdurduğunu ve üçünün log (kütük) kayıtlarınızda
-   ayırt edilebilir olduğunu doğrulayın.
+5. **Telafi tablosu.** Üzerinde çalıştığınız bir sistemdeki yan etkili her
+   araç için bir satır: araç, telafisi ve telafinin gerçek bir geri alma olup
+   olmadığı. **Teslim:** tablo ve onay kapısına ihtiyaç duyan satırların
+   listesi. **Başarı ölçütü:** “tam geri alma” sütunu “hayır” olan her satır ya
+   bir onay kapısına ya da gerekçeli bir istisnaya bağlanmış.
 
-6. **Durum kararı, fiyatlandırılmış.** Yirmi turluk bir konuşma için toplam
+6. **Atomiklik.** Idempotency kaydınızın, koruduğu etkiyle birlikte commit
+   edilip edilmediğini öğrenin. Etki uzak bir çağrıysa edilemez; o zaman
+   outbox'ı uygulayın ve yinelemenin artık alıcının anahtarıyla soğurulduğunu
+   gösterin. **Teslim:** yinelemeye yol açan işlem sıralaması (interleaving),
+   bu sıralamayı yeniden üreten bir test ve trafiğinizde ne kadar olası
+   olduğuna dair bir paragraf. **Başarı ölçütü:** test outbox'tan önce kırmızı,
+   sonra yeşil; alıcı anahtarı tanımıyorsa kalan risk açıkça yazılmış.
+
+7. **Üç tavanın üçüne de çarpın.** Sırasıyla adımı, token'ı ve süreyi tüketen
+   üç görev yazın. **Teslim:** üç görev ve log (kütük) kayıtları. **Başarı
+   ölçütü:** her biri ajanı durduruyor, üçü kayıtlarda ayırt edilebiliyor ve
+   hiçbiri başarı olarak raporlanmıyor.
+
+8. **Durum kararı, fiyatlandırılmış.** Yirmi turluk bir konuşma için toplam
    prompt token'larını hesaplayın ve @sec-servis'in aritmetiğiyle gecikmeye ve
    maliyete çevirin. Modele aynı token dizisi gönderiliyorsa bu sayı istemcide
    tutulan geçmişte de oturum deposunda da aynı çıkar; özetleme, kırpma ya da
    önbellek kullanıyorsanız yeniden hesaplayın. Sonra farklı olanı
-   fiyatlandırın: deponun her turdaki
-   gecikmesi, yeni bir dağıtımda kaybolanlar ve geçmişini düzenleyebilen bir
-   istemcinin neler yapabileceği. Sonra hangisini seçeceğinizi ve nedenini söyleyin.
+   fiyatlandırın: deponun her turdaki gecikmesi, yeni bir dağıtımda
+   kaybolanlar ve geçmişini düzenleyebilen bir istemcinin neler yapabileceği.
+   **Teslim:** hesap ve bir paragraflık karar. **Başarı ölçütü:** karar, token
+   faturasını saklama yerine bağlamıyor ve işlem kaydının yerini ayrıca
+   söylüyor.
 
-7. **İptali ölçün.** Koşan bir ajana bir iptal gönderin ve işin gerçekten
+9. **İptali ölçün.** Koşan bir ajana bir iptal gönderin. İşin gerçekten
    durmasının ne kadar sürdüğünü ve o sırada sürmekte olan araç çağrısının
-   tamamlanıp tamamlanmadığını ölçün. Adımlar arasında bayrağı kontrol eden hiçbir şey yoksa
-   iptaliniz yok demektir.
+   tamamlanıp tamamlanmadığını ölçün. **Teslim:** on denemenin durma süreleri ve
+   sonuçları. **Başarı ölçütü:** her denemede araç çağrısının son durumu (oldu /
+   olmadı / belirsiz) servis tarafından doğrulanmış. Adımlar arasında bayrağı
+   kontrol eden hiçbir şey yoksa iptaliniz yok demektir.
 
-8. **Kanaryayı boyutlandırın.** Tanıdığınız bir ajan için, SLI'ı kesin biçimde
-   belirtilmiş bir SLO yazın ve aylık hata bütçesini hesaplayın. Sonra %5'lik bir
-   kanaryanın günde kaç koşu gördüğünü ve başarısızlık taban oranınızla kaç
-   başarısızlık beklemesi gerektiğini hesaplayın. Sonra anlamlı saydığınız bir
-   kötüleşme, kabul ettiğiniz yanlış alarm olasılığı ve hedef güç için gereken
-   örneklem süresini belirtin: bir sürüm ne kadar daha kötü olmalı ki bir günlük
-   kanarya trafiği farkı görebilsin?
+10. **Kanaryayı boyutlandırın.** Tanıdığınız bir ajan için, SLI'ı kesin
+    biçimde belirtilmiş bir SLO yazın ve aylık hata bütçesini hesaplayın.
+    %5'lik bir kanaryanın günde kaç konuşma gördüğünü ve başarısızlık taban
+    oranınızla kaç başarısızlık beklemesi gerektiğini hesaplayın. **Teslim:**
+    hesap ve anlamlı saydığınız bir kötüleşme için gereken örneklem süresi.
+    **Başarı ölçütü:** anlamlılık düzeyi, hedef güç ve kötüleşmenin büyüklüğü
+    açıkça yazılı; “bir sürüm ne kadar daha kötü olmalı ki bir günlük kanarya
+    trafiği farkı görebilsin?” sorusu bir sayıyla cevaplanmış.
+
+11. **Denemeleri tek işlemde birleştirin.** Bir iade talebinin bütün
+    denemelerini (yazmalar, sorgular, yeniden denemeler) izde aynı
+    `istek_kimligi` özniteliğiyle ilişkilendirin. Bu, @sec-gozlemlenebilirlik'ün
+    span tasarımına hazırlıktır. **Teslim:** açılıştaki kopuşu yeniden üreten bir
+    koşunun izi. **Başarı ölçütü:** izden tek bir sorguyla “bu niyet için kaç
+    deneme yapıldı, kaç talep açıldı?” sorusu cevaplanabiliyor ve cevap 1
+    talep.
 
 ## Daha derine {#sec-dagitim-derinlesme}
 
 Okumadan önce: sisteminizde, etkisinin iki kez gerçekleşmesini en son
-isteyeceğiniz aracı seçin ve bugün bunu engelleyen bir şey olup olmadığını öğrenin.
-O cevap, bunlardan hangisine önce ihtiyacınız olduğuna karar veriyor.
+isteyeceğiniz aracı seçin ve bugün bunu engelleyen bir şey olup olmadığını
+öğrenin. O cevap, aşağıdakilerden hangisine önce ihtiyacınız olduğuna karar
+veriyor.
 
-Bu bölüm çoğunlukla operasyon (sistem işletimi) pratiğine dayanıyor: ana
-dayanakları AWS, Stripe ve Temporal'ın uygulama belgeleri ile Google SRE
-kitabı. İlk tablo bu uygulama kaynakları ve onları uygulayan motorlar; her
-birini doğruladığı iddianın yanında okuyun. İkincisi, batch değişmezliği için
-bölümün atıf verdiği araştırma kaynağı.
+**İlk önce bunlar**
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) | bu bölümün savunduğu anahtar, kayıt ve işlem sınırı için kalıcı istek kimliği ve anlamsal eşdeğerlik üzerine bir uygulama yazısı |
-| [Stripe's idempotent requests](https://docs.stripe.com/api/idempotent_requests) | aynı tasarım, yayına alınmış açık bir API olarak — çoğu insanın fazla kısa ayarladığı saklama penceresi dâhil |
-| [Handling Overload](https://sre.google/sre-book/handling-overload/) | istemci tarafı yeniden deneme bütçesi; başarısız işlerin yeniden denemelerinin bir kesintiye dönüşmesini engelleyen şey |
-| [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) | Google SRE kitabının SLI ve SLO bölümü; oradaki hata bütçesi, @sec-dagitim-surum'daki geri alma tetikleyicisidir |
-| [Temporal's workflow determinism rules](https://docs.temporal.io/workflow-definition) | tekrar oynatma sözleşmesi kesin biçimde ifade edilmiş; herhangi bir dayanıklı motoru benimsedikten sonra değil, önce okuyun |
-| [`temporalio/sdk-python`](https://github.com/temporalio/sdk-python) | iş akışı/etkinlik ayrımı kodda; LLM çağrısının hangi tarafa düşmesi gerektiğini gösteren ayrım bu |
-| [`restate`](https://github.com/restatedev/restate) / [`dbos-transact-py`](https://github.com/dbos-inc/dbos-transact-py) | dayanıklılığa iki farklı yaklaşım; Temporal'ın sözleşmesiyle karşılaştırmak için yararlı |
-| [The saga pattern](https://microservices.io/patterns/data/saga.html) | adlandırılmış bir örüntü olarak telafi; yukarıdaki telafi tablosunun yalnızca işaret ettiği arıza kipleriyle |
-| [`celery`](https://github.com/celery/celery) / [`ray`](https://github.com/ray-project/ray) | adımlar zaten idempotentken, dayanıklılık olmadan kuyruk destekli biçim |
+- **[Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)**
+  · AWS Builders' Library · makale · orta. İstemcinin sağladığı istek
+  belirteci, kaydın etkiyle atomik yazılması ve “anlamca eşdeğer yanıt” fikri.
+  Aynı belirteçle farklı parametre gelmesini nasıl ele aldığına bakın.
+- **[Idempotent requests](https://docs.stripe.com/api/idempotent_requests)**
+  · Stripe · dokümantasyon · başlangıç. Aynı tasarım, yayına alınmış açık bir
+  API olarak. Anahtarın kim tarafından üretildiğini, saklama süresini ve v1 ile
+  v2 arasındaki farkı bulun.
+- **[Activity Definition: idempotency](https://docs.temporal.io/activity-definition)**
+  · Temporal · dokümantasyon · orta. Etkinliklerin neden birden fazla kez
+  yürütülebileceği ve yazma yapan etkinliklerin neden idempotent olması
+  gerektiği. Ardından [Workflow Definition](https://docs.temporal.io/workflow-definition)
+  sayfasındaki belirlenimcilik kurallarını okuyun; dayanıklı bir motoru
+  benimsedikten sonra değil, önce.
 
-: Bu bölümün ötesi {tbl-colwidths="[42,58]"}
+**Uygulama yapmak isteyenler için**
+
+- **[Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html)**
+  ve **[Saga](https://microservices.io/patterns/data/saga.html)** · Chris
+  Richardson, microservices.io · kalıp kataloğu · orta. Bu bölümdeki iki
+  kalıbın kısa tanımları ve bilinen arıza kipleri.
+- **[The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)**
+  · IETF HTTPAPI çalışma grubu · standart taslağı · ileri. `istek_kimligi`
+  fikrinin HTTP düzeyindeki karşılığı; hata durumlarını ve eşzamanlı
+  istekleri nasıl ele aldığına bakın.
+- **[Handling Overload](https://sre.google/sre-book/handling-overload/)** ve
+  **[Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)**
+  · Google SRE kitabı [@beyer2016sre] · kitap bölümü · orta. İstemci tarafı
+  yeniden deneme bütçesi ile SLI, SLO ve hata bütçesi; ikincisindeki hata
+  bütçesi, @sec-dagitim-surum'daki geri alma tetikleyicisinin kaynağı.
+- **[`temporalio/sdk-python`](https://github.com/temporalio/sdk-python)** ·
+  Temporal · kod deposu · orta. İş akışı ve etkinlik ayrımı kodda; LLM
+  çağrısının hangi tarafa düşmesi gerektiğini gösteren ayrım bu.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Sagas](https://doi.org/10.1145/38713.38742)** · Garcia-Molina ve Salem ·
+  makale (SIGMOD 1987) · ileri [@garciamolina1987sagas]. Telafi eylemleriyle
+  uzun süren işlemler fikrinin kaynağı. Bir saganın hangi adımlarının telafi
+  edilebilir olması gerektiğine bakın.
+- **[Idempotence Is Not a Medical Condition](https://doi.org/10.1145/2181796.2187821)**
+  · Pat Helland · makale (ACM Queue, 2012) · orta [@helland2012idempotence].
+  Dağıtık sistemlerde mesajların neden tekrar edeceğini ve idempotency'nin
+  neden bir uygulama sorumluluğu olduğunu tartışıyor.
+- **[Defeating Nondeterminism in LLM Inference](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/)**
+  · Horace He ve Thinking Machines Lab · araştırma yazısı · ileri
+  [@he2025nondeterminism]. Sıcaklık 0'ın batchlenmiş çıkarımda neden
+  belirlenimci olmadığı ve batch değişmez çekirdeklerin bedeli.
+
+**Bu bölümdeki iddiaların diğer kaynakları.**
 
 | konu | kaynak |
 |:--|:--|
 | sıcaklık 0'ın batchlenmiş çıkarımda neden belirlenimci olmadığı | @he2025nondeterminism |
+| hiç görülmemiş değerlerin sayısını kestiren Chao1 | @chao1984nonparametric |
+| telafi eylemleriyle uzun işlemler (saga) | @garciamolina1987sagas |
+| yeniden deneme bütçesi, SLO ve hata bütçesi | @beyer2016sre |
+| yönetilen ajan çalışma zamanları | [AgentCore Runtime belgesi](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agents-tools-runtime.html) ve Google Cloud Agent Runtime belgesi (20 Aralık 2026'da kontrol edildi) |
+| dayanıklı motorlar | [`restate`](https://github.com/restatedev/restate), [`dbos-transact-py`](https://github.com/dbos-inc/dbos-transact-py), [`celery`](https://github.com/celery/celery), [`ray`](https://github.com/ray-project/ray) |
 
-: Birincil kaynak {tbl-colwidths="[46,54]"}
+: Birincil kaynaklar {tbl-colwidths="[46,54]"}
 
 ## Akılda kalması gerekenler {#sec-dagitim-ozet}
 
-- **Bir ajan döngüsü bir istek işleyicisi değildir.** Dakikalar sürebilir;
-  yürütme tavanı olan bir platform onu, bazı araçlar zaten çalıştıktan sonra,
-  koşunun ortasında öldürebilir. Görev bir isteğin güvenli ömrünü aşıyorsa
-  kalıcı bir iş kaydı, ilerleme bildirimi, iptal ve bir dead-letter queue
-  sağlayın — hâlâ eklemesi ucuzken.
+- **Zaman aşımı bir sonuç değildir, bir belirsizliktir.** İstek ulaşmamış,
+  servis yazıp yanıt kaybolmuş ya da servis hâlâ çalışıyor olabilir. Ajan bu
+  üçünü ayırt edemez; müşteriye ne “açıldı” ne “açılamadı” der. Önce
+  `talep_sorgula(istek_kimligi)` ile sorar, `yok` ise aynı anahtarla yeniden
+  dener.
+- **Anahtar niyet başına bir kez üretilir, deneme başına değil.** Kullanıcı
+  onayladığında üretilir, ilk denemeden önce kalıcı işlem kaydına yazılır ve
+  bütün denemelerde aynı kalır. Her denemede yeni anahtar, hiç anahtar
+  olmamasıyla aynı sonucu verir. Yeni bir niyet yeni anahtar ister.
+- **Servis sözleşmesinin dört kuralı var.** İlk anahtar yazar; aynı anahtar ve
+  aynı içerik ilk `talep_no`'yu döndürür; aynı anahtar ve farklı içerik
+  `ANAHTAR_UYUSMAZLIGI` alır; sorgu `yok`, `isleniyor` ya da `acildi` der.
+  Kayıt ile anahtar aynı işlemde yazılır.
+- **Anahtar modelin çıktısından türetilemez.** Aynı görevle yeniden çağrılan
+  model farklı argümanlar önerdi: A'da 0,7 sıcaklıkta sekiz üretimde beş
+  alıcı, B'de görev başına dört ya da beş iade nedeni. Bunlar model çıktısı
+  ölçümleridir; hiçbir öneri yürütülmedi ve dış etki ölçülmedi. Argüman özeti
+  anahtar olamaz, ama anahtarın yanında parmak izi olarak gereklidir.
+- **Sıcaklık 0 varyans azaltmadır, idempotency değil.** İki ölçümde de sıcaklık
+  0 değerleri sabit tuttu ve bir kez yanlış olanı her seferinde aynı biçimde
+  yanlış üretti. Batch değişmezliği olmayan sunucularda bu bile garanti
+  değildir.
+- **Dayanıklı yürütme belirlenimcilik ister ve pencereyi kapatmaz.** Tekrar
+  oynatma iş akışı kodunu baştan koşar; saatler, rastgele kimlikler ve
+  doğrudan API çağrıları onu bozar. LLM ve araç çağrıları kaydedilen adımlara
+  aittir. Etki ile tamamlanma kaydı arasındaki pencerede bir adım yeniden
+  koşabilir; araçlar yine de idempotent olmalıdır.
+- **Uzak etkiler için outbox, alıcı için anahtar.** Talep satırı, anahtar ve
+  gönderilecek bildirim tek işlemde yazılır; yayıcı en az bir kez gönderir.
+  Alıcı anahtarı tanımıyorsa “en az bir kez” “arada bir iki kez” demektir.
+  Saklama penceresi en uzun yeniden denemeden uzun olmalı.
+- **Telafi tablosunu yayından önce yazın.** Talep iptal edilebilir, ama giden
+  bildirim kalır; e-posta geri alınamaz; para iadesi ancak yeni bir işlemle
+  dengelenir ve bu yüzden ajan aracı değildir. Tam geri alma olmayan yerde
+  denetim daha erkene, onay kapısına taşınır.
+- **Üç tavanı da koyun ve birine çarpmayı bir sonuç sayın.** Adım, token ve
+  süre tavanları farklı arızaları yakalar. Süre tavanı bir yazmanın ortasında
+  dolarsa ajan durur ama etki olmuş olabilir; işlem kaydından sorgulayın.
+- **Bir değişikliği sürümlenmiş bir yayın olarak ve önce bir dilime açın.**
+  Kanaryanın istatistiksel gücünü önceden hesaplayın: ayda 40.000 konuşmalık
+  varsayımla %5'lik dilim iki katlık bir bozulmayı ancak aylar içinde görür.
+  Gölge ajanın yazma yetkisini teknik olarak kaldırın. Geri alma kodu geri
+  getirir, açılmış talepleri değil.
 
-- **Konuşmanın nerede yaşadığı öncelikle bir operasyon ve güven kararıdır.**
-  Süreç içinde tutmak çok örnekli dağıtımda bir kullanıcıyı tek bir örneğe
-  sabitliyor ve yeniden başlatmada oturumları kaybettirebiliyor. Oturum deposu
-  çoğu durumda varsayılan; gecikmesi her turun üzerinde. İstemcide tutulan
-  geçmiş sunucuyu durumsuz yapıyor ve istemcinin onu düzenlemesine izin veriyor.
-  Konuşmanın maliyetini depolandığı yere göre değil, modele gerçekten gönderilen
-  token'lara göre hesaplayın; tüm geçmiş her turda gönderiliyorsa prompt
-  token'ları her turda büyüyor — @sec-servis'in aritmetiği.
+Bölümün başındaki müşteriye dönün. Bağlantı koptuğunda ajanın elinde bir
+`ZAMAN_ASIMI` ve kalıcı kayıtta bir `istek_kimligi` vardı. Sorgu `IT-3107`'yi
+buldu; müşteri tek bir talep numarası aldı ve destek ekibi itirazı bir kez
+inceledi. Ama bunu bildiğimiz için bakmamız gereken yerlere baktık: işlem
+kaydına ve servisin cevabına. Üretimde bir müşteri “iki bildirim aldım”
+dediğinde bu bilgiyi nereden bulacaksınız? Hangi denemenin hangi span'de
+olduğunu, sorgunun ne döndürdüğünü ve kaç talebin açıldığını tek bir izde
+görmek, @sec-gozlemlenebilirlik'ün konusu. Orada `istek_kimligi` bir öznitelik
+olarak denemeleri birbirine bağlayacak; süre, token ve nihai durum (talep var
+mı?) ise ayrı alanlarda tutulacak.
 
-- **Tekrar oynatmalı dayanıklı yürütme, iş akışı kodunuza belirlenimcilik
-  dayatır.** Tekrar oynatma işlevi yeniden koşuyor ve tamamlanmış adımlar için
-  kaydedilmiş sonuçları döndürüyor; dolayısıyla iş akışı kodunun içindeki
-  saatler, rastgele kimlikler ve doğrudan API çağrıları bunu bozuyor. LLM ve
-  uzak araç çağrıları, sonucu kaydedilen *adımlara* aittir. Dış etki ile
-  tamamlanma kaydı arasındaki pencerede bir adım yeniden koşabilir; dolayısıyla
-  araçların yine de idempotent olması gerekir.
-
-- **Bir adımı yeniden denemek, bir isteği yeniden denemek değildir.**
-  @sec-gecit'nin yeniden deneme problemi yükün katlanmasıydı; buradaki ise
-  yineleme. Aynı adımı yeniden üretmek aynı eylemi vermeyebilir de: *bilmesi
-  gerekene haber ver* dendiğinde yerel bir model 0,7 sıcaklıkta **sekiz bağımsız
-  üretimde beş farklı alıcı adresi** üretti.
-
-- **Sıcaklık 0 varyans azaltmadır, idempotency değil.** Bu yerel ölçümde
-  sıcaklık 0'da sekiz üretimin tamamı bayt bayt aynıydı — belirlenimci biçimde
-  bir adres uyduran koşu dâhil. Yeniden üretilebilir, doğru demek değildir;
-  birçok barındırılan API sıcaklık 0'da bit bit aynı çıktıyı vaat etmiyor.
-
-- **Idempotency anahtarını kalıcı iş ve eylem kimliğinden üretin, modelin
-  payload'undan değil.** Araç argümanlarının hash'i anahtar olarak tam da
-  ihtiyaç duyulduğunda başarısız oluyor — beş argüman kümesi, beş hash, beş
-  e-posta — ama anahtarın yanında saklanan bir parmak izi olarak, aynı anahtarın
-  farklı içerikle geldiğini yakalar. Gönderim niyetini yerel bir outbox ile
-  atomik olarak kaydedin; outbox uzak etkiyle atomik değildir, uzak alıcıda
-  tekilleştirme ya da uzlaştırma gerekir. Saklama penceresi en uzun yeniden
-  denemenizden uzun olsun.
-
-- **Telafi tablosunu aracı yayına almadan önce yazın.** Telafi zamanı geri
-  almaz; iş etkisini dengeler. Bir kayıt silinebilir, bir ödeme iade
-  edilebilir, bir rezervasyon iptal edilebilir; gönderilmiş bir mesajı silmek
-  okunmuş olmasını geri almaz ve gönderilmiş bir e-postaya ancak bir düzeltme
-  gönderilebilir. [Tam geri alma olmayan yerde denetim daha erkene
-  taşınır]{.hl} — etki düzeyine göre bir onay, bir yetki sınırı ya da bir
-  doğrulama — ve bu, mühendisliğin dışından biri için de bir karardır.
-
-- **Üç tavanı da koyun, çünkü her biri ötekilerin bazı arızalarına kör.** Bir
-  adım tavanı takılan bir aracı durdurmaz; bir zaman aşımı maliyeti kendisi
-  sınırlamaz; bir token tavanı aynı dosyayı okuyan bir döngüyü geç durdurur.
-  Birine çarpmak ayrı bir "tamamlanmadı" *sonucudur*: cevapta, izde ve
-  değerlendirmede görünmeli; cevabın doğruluğu ayrıca raporlanmalı.
-
-- **Bir değişikliği tek bir sürümlenmiş yayın olarak ve önce bir dilime açarak
-  yayına alın.** Kod, prompt'lar, sabitlenmiş model, araç tanımları ve ayarlar
-  her izde tek bir sürüm kimliğini paylaşır; gerçek model ve araç sürümleri de
-  kaydedilir. Örneklem gücü önceden düşünülmüş bir kanarya kötü bozulan bir
-  sürümü yakalar ama küçük bir gerilemeyi kaçırabilir; gölge bir ajanın gerçek
-  yan etkili araçlara erişimi teknik olarak engellenmelidir; geri alma ise kodu
-  geri getirir, kötü sürümün çoktan yarattığı etkileri değil.
+*Bu bölümün İngilizce sürümü: [Chapter 33 — Deployment Topologies and Reliability](../../en/chapters/33-deployment-reliability.html).*
