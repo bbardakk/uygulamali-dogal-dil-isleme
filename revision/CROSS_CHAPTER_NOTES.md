@@ -191,6 +191,16 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - **Bölüm 18.** "hiç devreye girdiği görülmeyen bir kaçış kapısına dedektör denemez" cümlesi 11.11 sınırlar kutusunda aynen var.
 - **Bölüm 18 suffix.** Bkz. Doğrulama.
 
+### 12 · Metin Sınıflandırma
+
+- **Bölüm 1:** 12. bölüme atıf yapan sayılar tutarlı: %93,68; 8,79 macro-F1 farkı; 0,08 puan, $p = 0{,}97$; 142 kat (süre oranı); 2.000 belgelik altörneklemde yaklaşık 5 puanlık güç sınırı (12. bölüm 5,3 diyor). 1. bölümdeki kargo yönlendirme örneği 12.11'de ve bölüm açılışında kullanılıyor; sipariş kodu örneği 13. bölüme geçişte anılıyor. Değişiklik gerekmez.
+- **Bölüm 4:** 43. satırdaki "lider tablosu" ifadesi düzeltildi. 4. bölümün aktardığı 142 kat ve 500–1.000 etiket sayıları değişmedi.
+- **Bölüm 10, Ek F:** 12.x numaraları değişmedi (llm 12.8, dengesizlik 12.3); dış ekler geçerli.
+- **Yeni çapa:** `#sec-siniflandirma-cok-sinif` (12.11). Başka bölümler çok sınıflı karar ya da "eminsen gönder, değilsen insana" düzenine bağlanmak isterse bu çapayı kullanabilir.
+- **Bölüm 13:** 12'nin kapanışı 13'ü "kelime aralıkları ve token düzeyinde etiket" diye tanıtıyor ve 1. bölümün sipariş kodu sorusunu anıyor. 13'ün açılışı (@sec-siniflandirma "her belge için tek bir soru") bununla uyumlu.
+- **Bölüm 18 ve 35:** `make check-suffixes` bu iki dosyadaki ekler yüzünden kırmızı (yukarıda).
+- **Koordinatör için:** `mikolov2018advances` tanımlı ama atıf almıyor (check-links notu, bu bölüme ait değil).
+
 ### 14 · Özetleme
 
 - **Bölüm 5:** "*çok zayıf* dediği bantta" cümlesi aynen korundu (14.8).

@@ -310,6 +310,28 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **20 yorumluk kesit ölçülmedi.** Kesitteki sayılar beklenen değer; gerçek okuma sırasıyla ölçülecekse yorum düzeyinde sıra gerekir.
 - **Adlandırma deneyi çalıştırılmadı.** Adlandırma kısmındaki LLM deneyi hâlâ çalıştırılmamış bir tasarım; sınırlar kutusunda yazıyor.
 
+### 12 · Metin Sınıflandırma
+
+- **make check:** zincir `check-suffixes` adımında Hata 1 ile durdu. Hatalar yalnız başka bölümlere ait:
+  - `tr/chapters/18-cozumleme.qmd:1893: @sec-neden-nlp'nin → 'in`
+  - `tr/chapters/35-uretim-degerlendirme.qmd: @sec-llm-degerlendirme'deydi` (elle denetlenecek)
+
+  **12. bölüme ait satır yok.** Zincirdeki öteki denetimler geçti: glossary-check, renumber-chapters, check-links (yalnız uncited `mikolov2018advances` notu; bu bölüme ait değil), check-glossary-use, check-ojs (618 hücre), check-themes, check-tables, check-markdown.
+- **qa_chapter.py 12:** `status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=10 exercises=True deeper_links=10 deeper_groups=3 takeaways=True en_link=True svg=3 domain_hits=0 todo=0 dash_per_1k=0.9 not_but_per_1k=0.4`. Özgün değerler: dash 7,3, not_but 1,9, domain 1.
+- **Sandbox render** (`quarto render chapters/12-siniflandirma.qmd`, iki kez): başarılı.
+  - Uyarılar yalnız tek dosya render'ında çözülemeyen başka bölüm çapalarıyla ilgili (karsilastirma, kumeleme-konu, transformerlar, moe, promptlama, cozumleme, etiket-denetimi, neden-nlp, dizi-etiketleme). `check-links` bunların tam kitapta çözüldüğünü doğruluyor.
+  - "Citation not found" yok. Bölüm içi bütün çapraz başvurular çözüldü.
+  - Bölüm numaraları 12.1–12.18. Sandbox silindi.
+- **SVG XML ayrıştırma:** render edilmiş sayfadaki 3 SVG `xml.etree` ile hatasız.
+- **Ekler:** `check-suffixes` bu dosya için temiz. Dış ekler de geçerli: Ek F `@sec-siniflandirma-dengesizlik'te` (12.3) ve 10. bölüm `@sec-siniflandirma-llm'de` (12.8).
+
+**Bekleyen / doğrulanamayan.**
+
+- Bölümün tam kitap render'ı (`quarto render tr`) ana depoda çalıştırılmadı; kural gereği yalnız sandbox'ta tek dosya render edildi.
+- Kalibrasyon bölümündeki "ECE'nin gürültü payı yaklaşık yarım puan" kaba hesabı ölçülmüş bir aralık değil; metin bunu söylüyor. Simülasyon ya da bootstrap aralığı hâlâ yok.
+- `mmBERT` araç tablosunda atıfsız anılıyor (`en/references.bib`'de girdisi yok). İngilizce kaynakçaya eklenmesi önerilir.
+- Bölüm hâlâ uzun (4450 satır). Uzama kapalı kutular, iki yeni kod bloğu, genişletilmiş araçlar ve §9 biçimli mülakattan geliyor; ana metin kısa yol kutusuyla iki katmana ayrıldı.
+
 ### 14 · Özetleme
 
 - **make check:** `make -k check` son koşuda tamamen temiz: glossary-check, check-numbering, check-links ("all cross-references, citations and chapter links resolve"), check-glossary-use (324 kutu), check-ojs (604 hücre, isim çakışması yok), check-themes, check-tables, check-markdown, check-suffixes (0 hata; elle bakılacak tek madde 35. bölümün `'deydi` eki, bu bölüme ait değil). Ara koşularda görülen ch10/ch12/ch35 kırmızıları başka editörlerin dosyalarındaydı ve son koşuda kalmadı.

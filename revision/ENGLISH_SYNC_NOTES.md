@@ -239,6 +239,27 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - lift (yoğunlaşma oranı, lift)
 - UMAP
 
+### 12 · Metin Sınıflandırma
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| `#sec-classification` açılış | Çoğunluk kuralının doğruluğunu ve beklenen kayıpla karar vermeyi baştan tahmin etmek | 1. bölümün kargo mesajı; %30 olasılık, 5'e 1 maliyet → 1,5'e karşı 0,7 | Destek hattı kurgusal, ölçümler ürün yorumları | yok (aritmetik) | — |
+| kurulum (12.1) | Karışıklık matrisinden ölçü hesaplamak | Kod 1 (hep memnun ve tf-idf+LR) | 93,68 / 48,37 ve 92,57 / 76,21 | yok | Kod 1 standart kütüphaneyle çalışır |
+| metrikler (12.2) | Eşik değişince matris hücrelerini izlemek | Eşik aracında TP/FP/FN/TN | 19 eşik satırının TP/FP/FN değerleri | yok (tablodan türetildi) | OJS eşik aracı, mobilde sınandı |
+| maliyetler (12.5) | Eşiği maliyet oranından türetmek ve kalibrasyon şartını görmek | Kod 2 (q* = 1/6); maliyet eğrisi FP + r·FN | Izgara minimumları (r = 1 → 0,25; r = 2 → 0,15 …) | yok | OJS maliyet eğrisi |
+| yeni 12.11 (TR `#sec-siniflandirma-cok-sinif`; EN'de karşılığı yok) | İkili düzenin çok sınıfa taşınması | kargo/hasar/iade/fatura yönlendirmesi | Eşik → sınıf başına karar ve "insana gönder" kuralı | yok | — |
+| araçlar (12.12) | Yeni proje için araç seçimi | 9 araçlık tablo, sürümler 20.12.2026 | Sürüm tarihi | PyPI sürümleri | — |
+| mülakat | §9 biçimi, 10 soru | 6, 7 ve 10. sorular yeni | Huyen 7.2/7.3 soru numaraları | yok | — |
+| özet | Sonuç tablosunda ölçüm kümesi sütunu | test / 2.000 altörneklem / zamanlama | 10.000 test ile 2.000 altörneklem tek sıralamada birleştirilmez | yok | — |
+
+**Sözlük önerileri.** - **reliability diagram** · güvenilirlik diyagramı. Bölümde 7 kez geçiyor, glossary.csv'de yok.
+- **Platt scaling** · Platt ölçeklemesi. CSV'de yalnız notlarda geçiyor.
+- **paired bootstrap** · eşleştirilmiş bootstrap. LLM ve kesişim kısımlarının ana istatistik aracı.
+- **SMOTE** · sentetik azınlık aşırı örneklemesi.
+- **learning curve** · öğrenme eğrisi.
+- **conformal prediction** · konformal tahmin (araç tablosunda `mapie`).
+- **oracle (test-tuned upper bound)** · oracle; test üzerinde ayarlanmış, yalnız pişmanlık ölçmeye yarayan üst sınır.
+
 ### 14 · Özetleme
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
