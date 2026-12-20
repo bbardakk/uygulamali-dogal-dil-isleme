@@ -15,10 +15,10 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 4 · Temel NLP | 11–16 | REVISED | Altısı da kaydedildi |
 | 5 · LLM uygulamaları | 17–22 | REVISED | Altısı da kaydedildi; 19–22 kütüphane derlemi K1–K10 |
 | 6 · Ajanlar | 23–30 | REVISED | Sekizi de kaydedildi; oda ayırma vakası, RZ numaraları CROSS notlarında |
-| 7 · Üretim | 31–38 | IN_PROGRESS | 31–34, 36, 37 kaydedildi; 35 ve 38 çalışıyor |
-| 8 · Bitirme | 39 | IN_PROGRESS | Bölüm editörü çalışıyor |
+| 7 · Üretim | 31–38 | REVISED | Sekizi de kaydedildi; 35'in ön kayıtlı yeniden koşusu ve 36'nın deney kaydı `revision/deneyler/` altında |
+| 8 · Bitirme | 39 | REVISED | Kaydedildi (48b78ac); KB-1/KB-2 kabul vakaları, maliyet sayıları 38 ile aynı |
 | 9 · Ekler | A–F | VALIDATED | Altısı da kaydedildi |
-| 10 · Global tutarlılık | Tüm kitap | IN_PROGRESS | Bib denetimi, 22 rubrik bağlantısı, 18 onay göndermesi, 28 K5 uyumu, 33 anahtarları; ⚡ ve sözlük listesi 35/38/39'u bekliyor |
+| 10 · Global tutarlılık | Tüm kitap | COMPLETED | Bib denetimi; 22 rubrik bağlantısı, 18 onay göndermesi, 28 K5 uyumu, 33 anahtarları, Ek D araç adları, 35 kabul kontrolü, 36/37 `para_iadesi_oner`, 34 KB-2 sıralı okuma; ⚡ işaretleri (39/39); birleşik sözlük önerileri ENGLISH_SYNC_NOTES sonunda; ana sayfa Güncellemeler notu |
 | 11 · Final doğrulama | Build, bağlantı, tarayıcı | IN_PROGRESS | İki ara tam render ve tarama yapıldı (VALIDATION_REPORT); son render bütün bölümler bitince |
 
 ## Bölümler
@@ -75,7 +75,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 
 | Sayfa | Dosya | Durum | Değişiklik özeti |
 |---|---|---|---|
-| Ana sayfa | `tr/index.qmd` | REVISED | Yeni hedef kitle ve lede; önerilen tanıtım; ortak vaka; üç katmanlı ön koşul; 'Önce sezgi, sonra formül'; defter deposu bağlantısı; 'aracına da'; mülakat/alıştırma vaadi. Güncellemeler kısmı ve ⚡ işaretleri Faz 10'da |
+| Ana sayfa | `tr/index.qmd` | REVISED | Yeni hedef kitle ve lede; önerilen tanıtım; ortak vaka; üç katmanlı ön koşul; 'Önce sezgi, sonra formül'; defter deposu bağlantısı; 'aracına da'; mülakat/alıştırma vaadi. Faz 10'da ⚡ işaretleri bölümlerdeki OJS hücrelerinden yeniden hesaplandı (39/39) ve Güncellemeler kısmına 2026-12 Türkçe revizyon satırı eklendi |
 | Önsöz | `tr/preface.qmd` | REVISED | Kitle ve ders kökeni ayrıldı; ön koşul üç katman; iki söz yeniden yazıldı; kısa okuma yolu ve bölüm sonu yapısı; ortak vaka; sayı türleri (ölçüm/alıntı/temsilî) |
 | Künye | `tr/cite.qmd` | REVISED | Revizyon satırı (yeni etiket/DOI/ISBN yazılmadı); yazar notu; ölçüm iddiası temsilî değerleri kapsayacak biçimde düzeltildi |
 | Kitap ayarı | `tr/_quarto.yml` | REVISED | Alt başlık; `tr/references.bib` kaynakçaya eklendi |
