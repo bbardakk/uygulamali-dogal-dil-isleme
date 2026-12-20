@@ -36,7 +36,18 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 
 ## Global doğrulama
 
-(Faz 10–11'de doldurulur.)
+(Faz 10–11'de tamamlanır. Ara sonuçlar tarihleriyle aşağıda.)
+
+### Ara tam render ve tarayıcı taraması (20 Aralık 2026, koordinatör)
+
+- **Tam render.** `quarto render tr` (Quarto 1.11.9), scratchpad'teki temiz bir kopyada çalıştırıldı. Kopya, 26. bölümün kaydedildiği 424b421 commit'inden `git archive` ile alındı. 49 dosya, çıkış kodu 0, süre 72 sn. İki Citeproc uyarısı ("citation 1/5 not found") 20. bölümün o anki eski sürümünden geliyordu; yeni 20'de düzyazıdaki `@1`/`@5` giderildi. HTML'de çözülmemiş çapraz bağlantı (`?@…`) yok.
+- **375 px taraması.** Ölçütler: sayfa yatay taşması, `.observablehq--error` sayısı, bekleyen OJS hücresi ve konsol hatası. Şekil, kod, tablo ve formül kutularının dışında sağ kenarı aşan öğe de arandı. Taranan sayfalar: ana sayfa, önsöz, künye, 01–19, 21–26 ve Ek A–F.
+  - Hiçbir sayfada sayfa taşması, OJS hatası ya da konsol hatası çıkmadı.
+  - 17. bölümde OJS'nin gerçekten çalıştığı ayrıca doğrulandı: 21 hücre, 9 girdi, bekleyen hücre yok.
+  - Ana sayfadaki token şeridi ekranın dışına uzanıyor, ama sayfa taşmıyor (dekoratif, kırpılıyor).
+  - 23. bölümde bir şekil kendi kaydırma kutusunda 640 px kalıyor; bu bilerek yapılmış.
+- **Şekil okunurluğu.** 760 birimlik şekiller 375 px'te yaklaşık 0,4 ölçeğe iniyor ve içlerindeki yazılar 5–6 px kalıyordu. eafc7be ile şekiller viewBox genişliğinin %80'inin altına inmiyor ve kendi kutularında kaydırılıyor. 5. ve 19. bölümde ölçüldü: şekil 608 px, sayfa taşması 0, OJS ve konsol hatası 0.
+- **Henüz yapılmayanlar.** 27–39. bölümler bu taramaya girmedi. Koyu tema bu taramada açılmadı; bölüm editörleri kendi bölümlerinde denetledi. Son tam render ve tarama, bütün bölümler bitince Faz 11'de yinelenecek.
 
 <!-- AUTO:BEGIN bolumler -->
 ### 01 · NLP: Neden ve Neden Şimdi
