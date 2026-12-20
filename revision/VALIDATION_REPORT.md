@@ -49,6 +49,15 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Şekil okunurluğu.** 760 birimlik şekiller 375 px'te yaklaşık 0,4 ölçeğe iniyor ve içlerindeki yazılar 5–6 px kalıyordu. eafc7be ile şekiller viewBox genişliğinin %80'inin altına inmiyor ve kendi kutularında kaydırılıyor. 5. ve 19. bölümde ölçüldü: şekil 608 px, sayfa taşması 0, OJS ve konsol hatası 0.
 - **Henüz yapılmayanlar.** 27–39. bölümler bu taramaya girmedi. Koyu tema bu taramada açılmadı; bölüm editörleri kendi bölümlerinde denetledi. Son tam render ve tarama, bütün bölümler bitince Faz 11'de yinelenecek.
 
+### Ara tam render ve tarama 2 (20 Aralık 2026, koordinatör)
+
+- **Tam render.** 4179b9a commit'inden (`git archive`, bölüm 22 kaydı) temiz kopyada `quarto render tr`: 49 dosya, çıkış kodu 0, süre 95 sn, uyarı yok.
+- **375 px, 27–34.** 27, 28, 29, 30, 31, 32, 33 ve 34'te sayfa taşması, OJS hatası ve konsol hatası yok. OJS bloklarının sayısı bölüm başına 9–14.
+- **Koyu tema, 49 sayfa.** Quarto'nun tema düğmesiyle koyu temaya geçildi. Bütün sayfalar 375 px'lik iframe'lerde sırayla yüklendi. Her sayfada koyu sınıfı uygulanıyor ve OJS hatası yok. Koyu zeminde koyu SVG yazısı ya da büyük açık kutu arandı. İframe'de 02, 04, 07 ve 12 işaretlendi, ama gerçek sekmede sayfa baştan sona kaydırılarak (bütün OJS grafikleri çizildikten sonra) yeniden sayıldığında dördünde de sıfır çıktı. İşaretler, tema sınıfı uygulanmadan çizilen grafiklerden kaynaklanan iframe yan etkisiydi. 29'daki şekil koyu temada ekran görüntüsüyle de kontrol edildi.
+- **Düzeltme: ilk ara taramanın kaçırdığı taşma.** Aynı taramada 07 (500 px), 11 (514 px), 18 (383 px), Kaynakça (833 px) ve Ek F (902 px) 375 px'te sayfayı genişletiyordu. İlk ara tarama bu sayfaları temiz göstermişti; o ölçüm yanlıştı. Neden, satır içi koddaki ve bağlantılardaki uzun dizgiler: `torch.nn.functional.scaled_dot_product_attention`, JSON örnekleri, Hugging Face ve USENIX URL'leri. Tema satır içi koda `white-space: pre` veriyor. 6309cf2 ile `tr-styles.html`'e dar ekran kuralı eklendi. Kural canlı sayfalara enjekte edilerek beş sayfanın da 375 px'e indiği doğrulandı. Son render'da yeniden ölçülecek.
+- **Henüz yapılmayanlar.** 35, 38 ve 39 bu render'a girmedi. 36 ve 37 render'dan sonra kaydedildi. Son render ve son tarama Faz 11'de yapılacak.
+
+
 <!-- AUTO:BEGIN bolumler -->
 ### 01 · NLP: Neden ve Neden Şimdi
 
