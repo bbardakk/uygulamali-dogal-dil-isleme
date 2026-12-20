@@ -91,6 +91,20 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - **7. bölüm:** mülakat 8. soru `@sec-attention-maliyeti`'ye atıf yapıyor (KV önbelleği aritmetiği).
 - **Ek A ve Ek B:** `check-suffixes` hataları bu bölüme ait değil; ilgili editöre.
 
+### Ek A · Ortam Kurulumu
+
+- **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.
+- **README.** `pip install -r requirements.txt  # sadece Python'lu bölümler için` yanıltıcı: o dosya kitabı derler, bölüm kodunu kurmaz.
+- **Bölüm 7.** Colab rozetleriyle ilgili bir TODO var. Karar "sınanmadan rozet yok" olmalı.
+- **`tr/index.qmd` 181.** "1–5. ve 8. bölümlerin" ifadesi 8. bölüm için "alt kelime kısmının" diye daraltılabilir (isteğe bağlı).
+- **Bölüm 31.** KV önbelleği açıklaması için Ek A @sec-servis'e gönderiyor.
+
+### Ek B · Matematik Hatırlatıcısı
+
+- Bölüm 2, 3, 6 ve 19'a kosinüs, koşullu olasılık ve logaritma için alt çapa eklenirse bu ekin yönlendirme tablosu oraya bağlanabilir.
+- Bölüm 5 $\eta$'yı etiket gürültüsü oranı olarak kullanıyor. Gösterim tablosu bunu ayrı satırda veriyor; bölümün kendisinde değişiklik gerekmiyor.
+- Bölüm 7'deki `içti` örneği (0,42 / 0,50 / 0,08) bu ekin açılışında kullanılıyor. Bölüm 7'de bu sayılar değişirse açılış da güncellenmeli.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 - Kitap genelinde `echo: false` OJS hücrelerinde de kod kopyalama düğmesi görünüyor (Bölüm 01'de de var). Tema ya da `_quarto.yml` düzeyinde bir iş.
@@ -111,4 +125,14 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - **Bölüm 36:** Ek E, `#sec-ajan-guvenligi-lab`'in yetkili, yerel, sahte araçlı düzenek koşulunu anıyor; bu koşul korunmalı.
 - **Bölüm 16:** Ek E şu çapalara gönderme yapıyor: `sec-turkce-nlp-oruntu`, `sec-turkce-nlp-normalizasyon`, `sec-turkce-nlp-lab`.
 - **Başka editörlerin dosyaları:** `a-kurulum.qmd` ve `b-matematik.qmd`'de 16 ek bulgusu (`check-suffixes`) var. Bölüm 08'de kaynakçada olmayan `@penedo2025fineweb2`, Bölüm 03'te iç içe liste sorunu var.
+
+### Ek F · Türkçe NLP Veri Kümeleri ve Araçları
+
+- **Bölüm 16, satır 1524.** `https://tdd.ai/` bağlantısı ölü; bir alan adı satış sayfasına yönleniyor. `https://github.com/tdd-ai` ile değiştirilmeli ya da "alan adı ölü" diye işaretlenmeli.
+- **Bölüm 16, 1377 ve Bölüm 13, 2200.** `zeyrek` 0.1.3 yazıyor; güncel sürüm 1.1.0 (18.12.2026), Rust çekirdekli ve Python ≥3.11 istiyor.
+  - Bölümlerin ölçümü 0.1.3 ile yapıldıysa sürüm doğru kalabilir.
+  - Ancak "saf Python" nitelemesi artık yalnız eski sürüm için geçerli.
+- **Bölüm 2.** `zemberek-python` 0.2.3 kullanıyor. Bu, Zemberek 0.17.1'in aktarımı; Zemberek 0.22.0'a ulaştı. Bölüm 2'nin yöntem notunda bu fark belirtilebilir.
+- **Bölüm 13.** `@sec-dizi-etiketleme-denetim` ve `-encoder` çapaları bu ekten çağrılıyor; korunmalı.
+- **Ek A** `@sec-turkce-kaynaklar-derlemler`'e, `datasets` betik hatasının çözümü için bağlanıyor.
 <!-- AUTO:END raporlar -->

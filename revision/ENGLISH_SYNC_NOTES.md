@@ -15,6 +15,8 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 | `tr/_quarto.yml` | Kaynakçaya `tr/references.bib` eklendi; alt başlık "Token'lardan Ajanlara — örneklerle doğal dil işleme" | İngilizce `_quarto.yml` değişmedi. EN alt başlığı da hedef kitle kararına göre gözden geçirilmeli ("for engineers and statisticians" → yeni kitle). |
 | `tr/references.bib` (yeni) | Yalnız TR'de atıf yapılan girdiler | İngilizce baskı bu girdileri kullanacaksa `en/references.bib`'e taşınmalı. |
 | `en/appendices/glossary.csv` | Değiştirilmedi | Bölüm raporlarındaki terim önerileri aşağıda toplanıyor. |
+| `tr/_includes/tr-styles.html` (yeni) | Dar ekranda tablo ve blok formül taşmasını önleyen küçük CSS; tema SCSS'leri değişmedi | EN'de de aynı taşma varsa aynı kurallar `en/_includes/` altına eklenebilir. |
+| `requirements-chapters.txt` (kök, değiştirilmedi) | Ek A, dosyanın olduğu gibi kurulamadığını belgeledi: 31. satırdaki `ollama==0.24.0` PyPI paketi değil, ollama sunucusunun sürümü (PyPI'da en yeni `ollama` 0.6.5). Ek A'ya bu satırı ayıklayan `grep -v '^ollama=='` adımı kondu. | İki baskıyı birden etkilediği için dokunulmadı. Öneri: satırı yorum yapmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltildikten sonra Ek A'daki uyarı kutusu sadeleştirilebilir; EN Appendix A aynı dosyayı kurduğu için aynı uyarı orada da gerekli. |
 
 ## Bölümler
 
@@ -171,6 +173,33 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - **YaRN** (konum ölçekleme yöntemi): manzara tablosu ve mülakat 8. soru.
 - **grouped-query attention (GQA)** (gruplanmış sorgu attention'ı): sözlükte yok; 7. bölümle ortak.
 
+### Ek A · Ortam Kurulumu
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| A `#sec-kurulum-yerel` | Dosya olduğu gibi kurulmuyor; `ollama` satırı sunucu sürümü | `grep -v '^ollama=='` adımı | EN Appendix A aynı dosyayı kuruyor; aynı uyarı ya da dosya düzeltmesi gerekli | yok | `pip install -r` denemesi |
+| A `#sec-kurulum-yollar` | Dört yol: ilk deneme yeri, disk ve başarı işaretiyle | yol tablosu, ilk kontrol `2` | Yalnız tarayıcı yolunun hiçbir kurulum istemediği | disk ~0,5 GB (arm64) | tablo |
+| A `#sec-kurulum-colab` | Defter, CI, yerel çalıştırma ve Colab ayrı iddialar | dört sütunlu defter tablosu | Sınanmadan rozet yok | EN defterleri için CI ve yerel durum ayrıca | tablo |
+| A `#sec-kurulum-butce` | Disk, çalışma belleği ve bağlam belleği ayrı | `qwen2.5:7b`, `num_ctx` 4k/16k/32k → 4,6/5,2/5,7 GB | Dosya sabitken bellek bağlamla büyüyor | aynı ölçüm dilden bağımsız; doğrudan alınabilir | tablo |
+| A `#sec-kurulum-yardim` | Hata → neden → ilk kontrol → paylaşmayın | on satırlık tablo | "Paylaşmayın" sütunu | yok | tablo |
+
+**Sözlük önerileri.** - Yok. Sözlükte bulunan terimler, ör. ince ayar ve KV önbelleği, sözlükteki biçimle yazıldı.
+- "Sanal ortam" (virtual environment) sözlükte yok. Genel bir Python terimi olduğu ve ilk geçişte parantez içinde açıklandığı için eklenmesini önermiyorum.
+
+### Ek B · Matematik Hatırlatıcısı
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| B `#sec-matematik-yonlendirme` | Okur takıldığı ifadeden maddeye ve geri bölüme gider | dokuz satırlık tablo | İfade → soru → madde → bölüm sırası | yok | tablo |
+| B `#sec-matematik-kosinus` | Kosinüs yalnız yöne bakar; sıfır vektör tanımsız | (1,2), (2,4), (2,1) | Aynı yön, farklı uzunluk = 1 | yok, dilden bağımsız | SVG 1 + kod |
+| B `#sec-matematik-agirlikli` | Ağırlıklı ortalama uçların dışına çıkamaz | 2 ve 8; 5 ve 6,5; 9,5 için negatif ağırlık | Attention çıktısıyla bağ | yok | SVG 2 + kod |
+| B `#sec-matematik-softmax` | Eşit puan → eşit pay; sıcaklık dağılımı düzleştirir | 0,5 / 0,5; 0,475 / 0,525 | Araçtaki varsayılan SVG 2'ye bağlanıyor | yok | OJS aracı |
+| B `#sec-matematik-cikarim` | Aynı doğruluk, farklı kanıt (McNemar) | b=0, c=6 → 0,031; b=4, c=10 → 0,18 | Uyuşmazlıkların yönü | yok | kod |
+| B `#sec-gosterim` | Bir sembolün her anlamı ayrı satırda | $n$, $K$, $\theta$, $\eta$, $V$ | $\eta$'nın Bölüm 5'teki ikinci anlamı EN'de de var mı, kontrol | yok | tablo |
+
+**Sözlük önerileri.** - Yok. Kullanılan terimler sözlükte var: kosinüs benzerliği, düzleştirme, perplexity ◆, gradyan inişi.
+- "Ağırlıklı ortalama", "koşullu olasılık" ve "güven aralığı" genel matematik terimleri; sözlüğe eklenmesini önermiyorum.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -239,4 +268,17 @@ gateway (geçit), minimum detectable effect (saptanabilir en küçük fark), gol
 | `#sec-ders-plani-onkosul` | Ders ve kitap ön koşullarının ayrılması; GPU ifadesi | MPS notu | EN'deki “all run on one laptop … GPU not required” cümlesi de Ek A ile hizalanmalı | — | — |
 
 **Sözlük önerileri.** - trajectory (var). Yeni: golden set, minimum detectable effect, sandbox ◆ (yalıtılmış ortam). Ayrıntı ve iki not kuralı: `revision/progress/Ek-C.md`, E bölümü.
+
+### Ek F · Türkçe NLP Veri Kümeleri ve Araçları
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| F `#sec-turkce-kaynaklar-gorev` | Görevden kaynağa ve ilk denetime | 7 katlanmış kutu | Başlık = görev → ilk eylem | WikiANN 13,06% (dilden bağımsız; aynı) | kod |
+| F `#sec-turkce-kaynaklar-derlemler` | `datasets` ≥4 betikli kümeleri yüklemiyor; doğrudan dosya | XL-Sum ve SQuAD-TR adresleri | Hata mesajı ve çözüm | dosya boyutları | HEAD denetimi |
+| F `#sec-turkce-kaynaklar-olcutler` | Puanlayıcıyı elle sınamak; ASCII'li minimal çift kusuru gizler | aşı/açı → 1,0 | İki tarafı da hedef dilin harfini taşıyan çift seçmek | EN için anlamsız; Türkçeye özgü | kod |
+| F `#sec-turkce-kaynaklar-olcutler` | TDD ölü; 2024 sonrası LLM benchmark'ları | TurkishMMLU, TR-MMLU, Cetvel, TurkBench | Üretken görevli süitle başlamak | yok | tablo |
+| F `#sec-turkce-kaynaklar-kayit` | Sayfa, lisans, indirme ve bakım ayrı gözlemler | 21 satırlık kayıt | Dört işlemin ayrılığı | EN'de aynı kaynaklar için yeniden denetlenmeli | tablo |
+
+**Sözlük önerileri.** - Yok. "Gövdeleyici" (stemmer), "biçimbilimsel çözümleme" ve "bağlamda seçim" (disambiguation) metinde ilk geçişte açıklanıyor.
+- Ek C'nin raporu sözlükte "morfolojik çözümleme" satırının olmadığını not etmiş. Bu ek başlıkta "biçimbilimsel" kullanıyor, çünkü özgün başlık öyleydi. Sözlük kararı verilince iki biçimden biri seçilmeli.
 <!-- AUTO:END bolumler -->

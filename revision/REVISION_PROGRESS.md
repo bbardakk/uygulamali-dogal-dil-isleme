@@ -64,12 +64,12 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 37 | Korkuluklar ve İnsan Gözetimi | `37-korkuluklar-gozetim.qmd` | 1147 | NOT_STARTED | | | | | | | |
 | 38 | Yönetişim, Uyum ve FinOps | `38-yonetisim-finops.qmd` | 1007 | NOT_STARTED | | | | | | | |
 | 39 | Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak | `39-vaka-calismasi.qmd` | 781 | NOT_STARTED | | | | | | | |
-| Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | NOT_STARTED | | | | | | | |
-| Ek B | Matematik Hatırlatıcısı | `b-matematik.qmd` | 237 | NOT_STARTED | | | | | | | |
+| Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | VALIDATED | [rapor](progress/Ek-A.md) | 511 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
+| Ek B | Matematik Hatırlatıcısı | `b-matematik.qmd` | 237 | VALIDATED | [rapor](progress/Ek-B.md) | 1029 satır · mülakat 0 · kaynak 7 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | Ek C | Sözlük · Glossary (TR ↔ EN) | `c-sozluk.qmd` | 391 | VALIDATED | [rapor](progress/Ek-C.md) | 696 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=1, svg_err=0 | rapora bkz. | rapora bkz. |
 | Ek D | Bitirme Projesi Görev Tanımı ve Değerlendirme Ölçütleri | `d-bitirme-projesi.qmd` | 262 | VALIDATED | [rapor](progress/Ek-D.md) | 597 satır · mülakat 0 · kaynak 0 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | Ek E | Ders Planı ve Hafta Haritası | `e-ders-plani.qmd` | 185 | VALIDATED | [rapor](progress/Ek-E.md) | 337 satır · mülakat 0 · kaynak 0 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| Ek F | Türkçe NLP Veri Kümeleri ve Araçları | `f-turkce-kaynaklar.qmd` | 176 | NOT_STARTED | | | | | | | |
+| Ek F | Türkçe NLP Veri Kümeleri ve Araçları | `f-turkce-kaynaklar.qmd` | 176 | VALIDATED | [rapor](progress/Ek-F.md) | 510 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 
 ## Giriş sayfaları
 

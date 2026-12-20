@@ -27,6 +27,7 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Bölüm 06:** Editör, Jurafsky & Martin SLP3 3. bölümün herkese açık PDF'ini bir kez onay almadan `curl` ile indirdi ve açmadan sildi; bir WebFetch denemesi de PDF'i araç çıktı klasörüne kaydetti. Bu dosyalardan içerik alınmadı. Sonraki editörlere dosya indirmemeleri hatırlatıldı.
 - **Bölüm 04:** Uzun bağımlılık cümlesi ("Paket mağazadan geçen hafta yola çıkmasına rağmen gecikti") UDPipe 2 çevrimiçi hizmetiyle çözümlendi (kurgusal cümle; kişisel veri yok).
 - **Bölüm 08:** Tokenizer sayımları için `tiktoken`, `tokenizers` ve `sentencepiece` proje venv'ine kuruldu. `tiktoken` ilk kullanımda cl100k_base (1,68 MB) ve o200k_base (3,61 MB) sözlük dosyalarını OpenAI'nin herkese açık deposundan indirdi. Model ağırlığı ve PyTorch indirilmedi; ücretli API kullanılmadı.
+- **Ek A / Ek F:** Kurulum ölçümleri için makinede zaten kurulu olan ollama (0.40.21) ve 6 Aralık 2026'dan beri yerelde duran `qwen3.5:9b` modeli kullanıldı; yeni model indirilmedi. Defter deposunun paketleri geçici bir ortama kuruldu (~0,6 GB), iş bitince silindi. WikiANN ve 20 Newsgroups verileri makinedeki mevcut önbellekten okundu (önbellekte bugün oluşturulmuş dosya yok).
 - **Kitap geneli (mobil):** Dar ekranda tablo ve uzun formül taşması `tr/_includes/tr-styles.html` ile çözüldü (tema dosyaları İngilizceyle aynı kalmak zorunda). Tarayıcıda 375 px'te Faz 11'de yeniden doğrulanacak.
 
 ## Bölüm doğrulamaları
@@ -239,6 +240,34 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
   - pip paketleri scratchpad venv'ine: tiktoken 0.13.0, tokenizers 0.22.2, sentencepiece 0.2.2.
   - Model ağırlığı indirilmedi, PyTorch kurulmadı.
 
+### Ek A · Ortam Kurulumu
+
+- `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
+- `qa_chapter.py Ek-A`: status_box False, method_note True, en_link True, todo 0, dash_per_1k 1,9.
+- Sandbox render (`quarto render appendices/a-kurulum.qmd`, Quarto 1.11.9): çıkış 0. Yalnız tek dosya render'ında beklenen dosyalar arası crossref uyarıları çıktı. `check-links` bunların çözüldüğünü doğruluyor. Sandbox silindi.
+- SVG: yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- Colab hiçbir defter için sınanmadı.
+- Windows, Linux, WSL2 ve NVIDIA komutları sınanmadı; kaynakları belgeler ve paket dizini.
+- `torch`, `sentence-transformers` ve `umap-learn` kurulmadı. `torch` için yalnız indirme boyutu (0,11 GB, macOS arm64) var.
+- 01, 03, 04 ve 05 defterleri yerelde çalıştırılmadı.
+- Bellek önerileri (8 / 16 / 20 / 24 GB) yazarın deneyimi. Yalnız `qwen2.5:7b` yeniden ölçüldü.
+- Kitabın kendi ollama sürümü (0.24.0) ile bu ekin sınandığı sürüm (0.40.21) farklı.
+
+### Ek B · Matematik Hatırlatıcısı
+
+- `make check`: çıkış 0. Bu dosyaya ait satır yok.
+- `qa_chapter.py Ek-B`: status_box False, method_note True, svg 2, deeper_links 7, deeper_groups 3, takeaways True, en_link True, todo 0, dash_per_1k 0,1.
+- Sandbox render (Quarto 1.11.9): çıkış 0. Yalnız tek dosya render'ında beklenen dosyalar arası crossref uyarıları çıktı; atıf uyarısı yok. Sandbox silindi.
+- SVG XML ayrıştırma: 2/2 başarılı (`xml.etree.ElementTree`).
+
+**Bekleyen / doğrulanamayan.**
+
+- SVG'ler koyu temada ayrıca ekran görüntüsüyle denetlenmedi. Renkler yalnız tema sınıflarından geliyor.
+- Telefon genişliğinde OJS aracının yerleşimi elle denenmedi.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 - `make glossary-check`: “c-sozluk.qmd is up to date (239 terms)”. Üretilen bölge değişmedi.
@@ -301,4 +330,29 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 
 - Lab önerilerinin (bölüm sonu lab'ları) bir haftaya sığıp sığmadığı denenmedi. Metin bu yüzden “kısaltılmalı” diyor.
 - Çizelge yalnız açık temada ve masaüstü genişliğinde ölçüldü. Koyu tema sınıf tabanlı renklerle çalışıyor ama gözle bakılmadı.
+
+### Ek F · Türkçe NLP Veri Kümeleri ve Araçları
+
+- `make check`: çıkış 0. Bu dosyaya ait satır yok.
+- `qa_chapter.py Ek-F`: status_box False, method_note True, en_link True, todo 0, dash_per_1k 0,2.
+- Sandbox render (Quarto 1.11.9): çıkış 0.
+  - Yalnız tek dosya render'ında beklenen dosyalar arası crossref uyarıları çıktı.
+  - Atıf uyarısı yok; yeni beş anahtar çözülüyor.
+  - Sandbox silindi.
+- SVG: yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Benchmark'lar**
+  - TR-MMLU'nun verisinin nerede olduğu ve lisansı doğrulanamadı.
+  - TurkishMMLU'nun tam verisi yazarlara e-postayla isteniyor.
+  - Cetvel ve `turkish-bert` depolarında lisans dosyası yok.
+  - TurkBench lisansı denetlenmedi.
+- **Araçlar ve veriler**
+  - Zemberek (Java) ve `zemberek-python` kurulmadı.
+  - UD Turkish BOUN indirilmedi.
+  - Model ağırlıkları indirilmedi.
+- **Yöntem sınırları**
+  - TURNA'nın kullanım sınırı Hub üstverisinden değil, kart metninden okundu.
+  - HTTP 200 yalnız sayfanın açıldığını gösteriyor; indirme ve lisans ayrı işlemler.
 <!-- AUTO:END bolumler -->
