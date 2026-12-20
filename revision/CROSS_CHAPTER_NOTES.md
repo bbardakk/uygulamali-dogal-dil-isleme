@@ -135,6 +135,12 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 | 6 | `para_iadesi_oner(kod, tutar)` | öneri | Ajan aracı değildir. Kararı para iadesi servisi verir (tavan, insan onayı). |
 | 7 | `insana_aktar(ozet)` | devir | — |
 
+**Kullanılmış talep numaraları ve idempotency anahtarları (üretim akışı):**
+- `IT-3107`: TR-42'nin iade talebi (31–39 ortak).
+- `IT-3108`: Bölüm 33, aynı siparişte yeni niyet (başka ürün); `IT-3109` Bölüm 33'te ikinci örnek.
+- `k-6e41c09b` (ilk niyet) ve `k-1fa3d872` (yeni niyet): Bölüm 33. Oda vakasının anahtarlarıyla (`k-7f3a91c2`, `k-0b55e170`, `k-93d1aa04`, Bölüm 24) karışmasın diye 20 Aralık'ta ayrıldı.
+- `k-2d88f415`, `k-51c2e7a0`, `k-73aa0c96`, `k-9e07b3d1`: Bölüm 37.
+
 **Kabul vakası (Bölüm 39 ile aynı).** Teslimat itirazında sipariş bulunur, kargo kaydı teslim gösterir. Beklenen sonuç, çelişkinin kayda alınması ve gerektiğinde insana devirdir. İade ya da ödeme kendiliğinden başlatılmaz.
 
 **Hacim varsayımı.** Ayda kabaca 40.000 konuşma. Bu bir **varsayımdır**, ölçüm değildir.
