@@ -106,3 +106,7 @@
 ## Sözlük ihtiyaçları (glossary.csv'ye önerilen terimler)
 
 - mock ◆, fixture ◆, rubric (değerlendirme ölçütleri), architecture decision record (mimari karar kaydı), minimum detectable effect (saptanabilir en küçük fark), golden set (altın küme). Ayrıntı ve iki not kuralı: `revision/progress/Ek-C.md`, E bölümü.
+
+## Koordinatör notu (20 Aralık 2026)
+
+Bölüm 39 editörünün bildirdiği ad sapması giderildi. Varsayılan projenin araç tablosu ortak akışın kanonik adlarına çekildi: `siparis_bul(kod)`, `gonderi_kontrol(kod)` (eski `gonderi_durumu`), `iade_talebi_ac(kod, neden, istek_kimligi)` (`talep_no` döndürür) ve `insana_aktar(ozet)`. `istek_kimligi` için tek cümlelik bir @sec-dagitim göndermesi eklendi. `gonderi_durumu`'nun iki geçişi daha (yapay zekâ kullanım beyanı örneği ve kurgusal örnek) `gonderi_kontrol` oldu.
