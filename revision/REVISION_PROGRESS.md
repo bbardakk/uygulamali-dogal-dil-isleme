@@ -19,7 +19,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 8 · Bitirme | 39 | REVISED | Kaydedildi (48b78ac); KB-1/KB-2 kabul vakaları, maliyet sayıları 38 ile aynı |
 | 9 · Ekler | A–F | VALIDATED | Altısı da kaydedildi |
 | 10 · Global tutarlılık | Tüm kitap | COMPLETED | Bib denetimi; 22 rubrik bağlantısı, 18 onay göndermesi, 28 K5 uyumu, 33 anahtarları, Ek D araç adları, 35 kabul kontrolü, 36/37 `para_iadesi_oner`, 34 KB-2 sıralı okuma; ⚡ işaretleri (39/39); birleşik sözlük önerileri ENGLISH_SYNC_NOTES sonunda; ana sayfa Güncellemeler notu |
-| 11 · Final doğrulama | Build, bağlantı, tarayıcı | IN_PROGRESS | İki ara tam render ve tarama yapıldı (VALIDATION_REPORT); son render bütün bölümler bitince |
+| 11 · Final doğrulama | Build, bağlantı, tarayıcı | VALIDATED | 620f528'de `make check` (çıkış 0) ve temiz kopyada `quarto render tr` (49 HTML, uyarı yok); 49 sayfa 375 px + koyu temada tarandı. Son taramada ana sayfanın içeriğinin gizli kaldığı bulundu ve düzeltildi (yayındaki sitede de var). Ayrıntı VALIDATION_REPORT “Son tam render ve tarama” |
 
 ## Bölümler
 

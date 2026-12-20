@@ -28,7 +28,7 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Bölüm 04:** Uzun bağımlılık cümlesi ("Paket mağazadan geçen hafta yola çıkmasına rağmen gecikti") UDPipe 2 çevrimiçi hizmetiyle çözümlendi (kurgusal cümle; kişisel veri yok).
 - **Bölüm 08:** Tokenizer sayımları için `tiktoken`, `tokenizers` ve `sentencepiece` proje venv'ine kuruldu. `tiktoken` ilk kullanımda cl100k_base (1,68 MB) ve o200k_base (3,61 MB) sözlük dosyalarını OpenAI'nin herkese açık deposundan indirdi. Model ağırlığı ve PyTorch indirilmedi; ücretli API kullanılmadı.
 - **Ek A / Ek F:** Kurulum ölçümleri için makinede zaten kurulu olan ollama (0.40.21) ve 6 Aralık 2026'dan beri yerelde duran `qwen3.5:9b` modeli kullanıldı; yeni model indirilmedi. Defter deposunun paketleri geçici bir ortama kuruldu (~0,6 GB), iş bitince silindi. WikiANN ve 20 Newsgroups verileri makinedeki mevcut önbellekten okundu (önbellekte bugün oluşturulmuş dosya yok).
-- **Kitap geneli (mobil):** Dar ekranda tablo ve uzun formül taşması `tr/_includes/tr-styles.html` ile çözüldü (tema dosyaları İngilizceyle aynı kalmak zorunda). Tarayıcıda 375 px'te Faz 11'de yeniden doğrulanacak.
+- **Kitap geneli (mobil):** Dar ekranda tablo ve uzun formül taşması `tr/_includes/tr-styles.html` ile çözüldü (tema dosyaları İngilizceyle aynı kalmak zorunda). Tarayıcıda 375 px'te Faz 11'de yeniden doğrulandı (aşağıda “Son tam render ve tarama”).
 
 ## Bölüm doğrulamaları
 
@@ -36,7 +36,7 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 
 ## Global doğrulama
 
-(Faz 10–11'de tamamlanır. Ara sonuçlar tarihleriyle aşağıda.)
+(İki ara tarama ve Faz 11'deki son tarama tarihleriyle aşağıda.)
 
 ### Ara tam render ve tarayıcı taraması (20 Aralık 2026, koordinatör)
 
@@ -57,6 +57,24 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Düzeltme: ilk ara taramanın kaçırdığı taşma.** Aynı taramada 07 (500 px), 11 (514 px), 18 (383 px), Kaynakça (833 px) ve Ek F (902 px) 375 px'te sayfayı genişletiyordu. İlk ara tarama bu sayfaları temiz göstermişti; o ölçüm yanlıştı. Neden, satır içi koddaki ve bağlantılardaki uzun dizgiler: `torch.nn.functional.scaled_dot_product_attention`, JSON örnekleri, Hugging Face ve USENIX URL'leri. Tema satır içi koda `white-space: pre` veriyor. 6309cf2 ile `tr-styles.html`'e dar ekran kuralı eklendi. Kural canlı sayfalara enjekte edilerek beş sayfanın da 375 px'e indiği doğrulandı. Son render'da yeniden ölçülecek.
 - **Henüz yapılmayanlar.** 35, 38 ve 39 bu render'a girmedi. 36 ve 37 render'dan sonra kaydedildi. Son render ve son tarama Faz 11'de yapılacak.
 
+
+### Son tam render ve tarama (20 Aralık 2026, koordinatör, Faz 11)
+
+Bütün bölümler kaydedildikten sonra, son commit'te (620f528) yapıldı.
+
+- **`make check` (tam hedef, `make -k` değil).** Çıkış kodu 0. glossary-check (239 terim; `c-glossary.qmd` ve `c-sozluk.qmd` güncel), check-numbering, check-links (bütün çapraz bağlantılar, atıflar ve bölüm bağlantıları çözülüyor), check-glossary-use (428 terim açıklaması, hepsi çözülüyor), check-ojs (777 hücre ayrışıyor, 611 adlı hücre, yineleme yok), check-themes (iki stil dosyası İngilizceyle aynı), check-tables, check-markdown, check-suffixes (0 ek sorunu). `check-links --strict` tek uyarı veriyor: `mikolov2018advances` tanımlı ama atıf yok. Girdi iki baskının ortak `en/references.bib` dosyasında ve revizyondan önce de vardı; dokunulmadı.
+- **Tam render.** 620f528'den `git archive` ile alınan temiz kopyada `quarto render tr` (Quarto 1.11.9): 49 HTML, çıkış kodu 0, 78 sn, günlükte uyarı yok. HTML'de çözülmemiş çapraz bağlantı (`?@sec`, `?@fig`, `?@tbl`) yok.
+- **375 px + koyu tema, 49 sayfanın tamamı.** Sayfalar 375 px'lik iframe'lerde koyu temayla sırayla yüklendi ve sonuna kadar kaydırıldı. Ölçütler: sayfa yatay taşması, koyu tema sınıfı, `.observablehq--error`, koyu zeminde zeminle aynı parlaklıkta SVG yazısı ve yeni olarak gizli kalan içerik (yüksekliği 2 px'ten az olup 300 karakterden uzun metin taşıyan öğe). Sonuç: 49 sayfada taşma yok, 49'unda koyu tema uygulanıyor, 732 OJS çıktısında hata yok, gizli içerik yok. İframe ölçümü 02, 04 ve 07'de koyu SVG yazısı işaretledi; aynı sayfalar gerçek sekmede ve daha uzun beklemeyle yeniden ölçüldüğünde sayı 0. Grafik renkleri sayfa yüklenirken okunduğu için kısa beklemeli iframe ölçümü yanlış alarm veriyor (ara tarama 2'deki gözlemle aynı).
+- **Kod bloklarının toplu yeniden koşusu.** 620f528'deki bütün TR bölüm ve eklerindeki ```` ```python ```` blokları (42 dosyada 212 blok) proje venv'inde (Python 3.13.13) bölüm sırasıyla, her dosya kendi ad alanında çalıştırıldı; çıktı, hemen ardından gelen ```` ```text ```` bloğuyla karşılaştırıldı. Model ya da veri indirmesi gerektiren dört dosya atlandı (08: `transformers`; 13 ve Ek F: `datasets`; 32: `urlopen`; 35 blok). 02'deki `fetch_20newsgroups` makinedeki önbellekten okundu; 03'teki GloVe ve text8 `~/gensim-data` önbelleğinden yüklendi (gensim'in kendi `information.json` güncellemesi dışında indirme yok). 21'deki bilet bloğu, kodun istediği gibi Türkçe harfleri kapsayan bir yazı tipiyle (macOS'taki Arial Unicode, geçici kopya) çalıştırıldı. Sonuç, çalışan 38 dosyadaki 177 blok için:
+  - **131 blok birebir eşleşti**; 19 blok hatasız çalıştı ama çıktı iddiası taşımıyor.
+  - **8 fark.** 03'teki 6 blok hesabı gösteriyor, tablodaki çıktıyı basan satırlar kitapta yazılı değil (özgün baskının deseni; blok boş çıktı veriyor, sayı uyuşmazlığı yok). 04'teki 1 blok veri yüklenemediği için boş. Ek A'daki 1 blok kurulu sürümleri basıyor (3.14.5/2.5.2/3.0.5/1.9.0 yerine bu makinede 3.13.13/2.5.5/3.1.2/1.10.0); Ek A bu satırı ölçüm ortamı olarak veriyor.
+  - **19 hata.** 15'i çıktı iddiası olmayan parçalar: önceki bölümün verisine (`df`, `test`, `clf`, `y`), metinde tanımlanan nesnelere ya da kurulu olmayan paketlere (27'de `pydantic`, `fastmcp`) dayanıyor. Çıktı iddiası taşıyan 4'ü özgün ölçümler: 04'te Türkçe ürün yorumları parquet'i (veri indirme izni yok; 04 raporunda yazılı), 14'te XL-Sum dosyası, 03'te tanımı sonraki yeniden üretim bloğunda olan `sents` (özgün baskıda da aynı sıra).
+  - Koşucu ilk turda ```` ``` python ```` (boşluklu) çitleri atlıyordu; 12 ve 14 düzeltilmiş koşucuyla yeniden çalıştırıldı ve bu bloklar (14'te `TurkishTokenizer` / `OnEkTokenizer`) eşleşti.
+- **Konsol.** Ana sayfa ve 34–39 iframe'lerde yüklendi, `error`, `unhandledrejection` ve `console.error` dinlendi; hiçbiri gelmedi. Sekmenin kendi konsolunda da hata yok. Dinleyici sayfa betiklerinden hemen sonra takıldığı için çok erken bir hata kaçmış olabilir.
+- **Tıklama denemesi.** Bölüm 39'daki KB-1/KB-2 aracında bir tahmin düğmesine basıldı; adımlar açıldı, KB seçicileri ve araç düğmeleri göründü, hata yok, sayfa 375 px'te taşmıyor.
+- **Bulunan ve düzeltilen hata: ana sayfanın içeriği hiç görünmüyordu.** `# Hoş geldiniz {.unnumbered .visually-hidden}` başlığının sınıfını Pandoc bölüm sarmalayıcısına (`section.level1`) da veriyor. Ana sayfanın bütün içeriği (hero, içindekiler, “Bu kitap nasıl çalışır”, Güncellemeler) 1×1 px'lik gizli bir kutudaydı; okur yalnız başlık bloğunu ve altbilgiyi görüyordu. Yayındaki sitede (Quarto 1.10.18) de durum aynı; İngilizce ana sayfada da (`#welcome`). 620f528 ile `tr/_includes/tr-styles.html`'e bu bölümü görünür kılan bir kural eklendi; `h1` ekran okuyucular için gizli kaldı, `index.qmd`'nin başlık ve çapa yapısı değişmedi. İçerik görünür olunca iki sorun daha çıktı ve aynı commit'te düzeltildi: “Ek D — Bitirme Projesi …” çapraz bağlantısı (`white-space: nowrap`) sayfayı 375 px'te 534 px'e genişletiyordu; Güncellemeler tablosunda tarih sütunu %42 genişlikteydi (şimdi %12).
+- **Önceki taramalar hakkında düzeltme.** Ara tarama 1 ve 2 ana sayfayı temiz saydı. Ölçüt yalnız taşmaydı ve içerik gizli olduğu için taşma da yoktu; sayfanın görünmediği fark edilmedi. Faz 1'de yazılan ana sayfa metni ilk kez bu taramada okur gözüyle görüldü ve baştan sona okundu.
+- **Yapılmayanlar.** Açık tema 375 px'te bu turda ayrıca taranmadı (yerleşim temadan bağımsız; açık tema ara tarama 1'de 01–26 için tarandı). OJS araçlarının etkileşimi bu turda yalnız Bölüm 39'da elle denendi; diğerleri için bölüm raporlarındaki tarayıcı denemelerine dayanılıyor, bazı bölümlerde yalnız kod düzeyinde denetim var (bölüm bölümlerinde yazılı). Ekran okuyucuyla gerçek erişilebilirlik testi yapılmadı. Kaynakta denetlenen: `viewBox`'lı 111 statik SVG'nin hepsinde `role="img"` ve `aria-label` var.
 
 <!-- AUTO:BEGIN bolumler -->
 ### 01 · NLP: Neden ve Neden Şimdi
