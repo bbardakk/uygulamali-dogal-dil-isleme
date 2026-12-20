@@ -14,7 +14,7 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 |---|---|---|
 | `tr/_quarto.yml` | Kaynakçaya `tr/references.bib` eklendi; alt başlık "Token'lardan Ajanlara — örneklerle doğal dil işleme" | İngilizce `_quarto.yml` değişmedi. EN alt başlığı da hedef kitle kararına göre gözden geçirilmeli ("for engineers and statisticians" → yeni kitle). |
 | `tr/references.bib` (yeni) | Yalnız TR'de atıf yapılan girdiler | İngilizce baskı bu girdileri kullanacaksa `en/references.bib`'e taşınmalı. |
-| `en/appendices/glossary.csv` | Değiştirilmedi | Bölüm raporlarındaki terim önerileri aşağıda toplanıyor. |
+| `en/appendices/glossary.csv` | Değiştirilmedi | Bölüm raporlarındaki terim önerileri dosyanın sonundaki “Sözlük önerileri (birleşik liste)” kısmında toplanıyor. |
 | `tr/_includes/tr-styles.html` (yeni) | Dar ekranda tablo ve blok formül taşmasını önleyen küçük CSS; tema SCSS'leri değişmedi | EN'de de aynı taşma varsa aynı kurallar `en/_includes/` altına eklenebilir. |
 | `tr/_includes/tr-styles.html` (kopyalama düğmesi) | `echo: false` hücrelerinde gizli kodun yanında kalan "Panoya Kopyala" düğmesi `:has()` seçicisiyle gizlendi; kutu içi `pre` taşması için `min-width: 0` | Aynı Quarto ayarı (`code-copy: true`) EN'de de var; aynı kurallar EN'e eklenebilir. |
 | `tr/_includes/tr-styles.html` (şekil ölçeği) | Dar ekranda `.anlp-fig` SVG'leri küçük bir betikle kaydırma kutusuna alınıyor; en küçük genişlik viewBox'ın %80'i, "Şekli yana kaydırabilirsiniz →" ipucu | EN şekilleri de 760 birim ve aynı temayı kullanıyor; 375 px'te aynı okunmazlık EN'de de var. Kurallar ve betik `en/_includes/` altına ipucu metni İngilizceye çevrilerek eklenebilir. |
@@ -943,3 +943,292 @@ gateway (geçit), minimum detectable effect (saptanabilir en küçük fark), gol
 **Sözlük önerileri.** - Yok. "Gövdeleyici" (stemmer), "biçimbilimsel çözümleme" ve "bağlamda seçim" (disambiguation) metinde ilk geçişte açıklanıyor.
 - Ek C'nin raporu sözlükte "morfolojik çözümleme" satırının olmadığını not etmiş. Bu ek başlıkta "biçimbilimsel" kullanıyor, çünkü özgün başlık öyleydi. Sözlük kararı verilince iki biçimden biri seçilmeli.
 <!-- AUTO:END bolumler -->
+
+## Sözlük önerileri (birleşik liste)
+
+`en/appendices/glossary.csv` iki baskının ortak dosyası olduğu için bu revizyonda
+değiştirilmedi. Aşağıdaki liste bölüm raporlarının (`revision/progress/NN.md`)
+“Sözlük ihtiyaçları” kısımlarından `revision/tools/glossary_suggestions.py` ile
+derlendi. Karşılıklar bölüm editörlerinin önerisidir; koordinatör yalnız
+yinelenenleri birleştirdi ve yarım kalan açıklamaları kısalttı. Son sütundaki
+“var”, İngilizce terimin sözlükte zaten bulunduğunu gösterir; o satırlarda yalnız
+Türkçe karşılığın tutarlılığına bakılmalı.
+
+**Önce karar verilmesi gerekenler**
+
+- **handoff.** Sözlükte `handoff | handoff ◆`. Türkçe düzyazı “devir / insana
+  devretmek” kullanıyor (EDITORIAL_DECISIONS, aktarma–devir kararı). Öneri:
+  Türkçe sütun “devir (handoff)”.
+- **escalation.** Sözlükte “aktarma”; Türkçe baskı da isteği daha güçlü bir
+  modele aktarmak için bunu kullanıyor. Araç adı `insana_aktar` kod uyumu için
+  değişmedi; metinde insana geçiş “devir” diye anlatılıyor. Sözlüğün notuna bu
+  ayrım yazılabilir.
+- **handle.** İki ayrı anlam: Bölüm 27'de MCP sunucusunun ürettiği kimlik
+  (İngilizce kalıyor), Bölüm 37'de kişisel verinin yerine konan belirteç
+  (“tutamak”). Sözlüğe girecekse iki ayrı satır gerekir.
+- **success@k / hit@k.** Bölüm 19 ve 29 “hedef-isabeti@k (success@k)” kullanıyor;
+  İngilizce 19 “target-document hit@k” diyor. Sözlükte iki adın birlikte yer
+  alması, iki baskının aynı ölçüyü andığını gösterir.
+- **faithfulness.** Sözlükte iki satır var (“kaynağa sadakat”, “akıl yürütme
+  sadakati”); Türkçe bölümler bunlara uyuyor, yeni satır gerekmez.
+- **McNemar test.** 04, 10 ve 22 aynı karşılığı (“McNemar testi”) kullanıyor;
+  tek satır yeter.
+
+| İngilizce | Önerilen Türkçe | Bölüm | glossary.csv'de |
+|---|---|---|---|
+| anisotropy | anizotropi | 03 | var |
+| subword (character n-gram) | alt kelime (karakter n-gramı) | 03 | var |
+| shifted PMI | kaydırılmış PMI | 03 | yok |
+| paired bootstrap | eşleştirilmiş bootstrap | 04, 12 | yok |
+| McNemar test | McNemar testi | 04, 10, 22 | yok |
+| learning curve | öğrenme eğrisi | 04, 12 | yok |
+| dependency parsing | bağımlılık çözümlemesi | 04 | yok |
+| class weighting (class_weight) | sınıf ağırlıklandırması | 04 | yok |
+| micro / weighted averaging | mikro / ağırlıklı ortalama | 04 | yok |
+| casefolding | büyük-küçük harften bağımsız eşleştirme (casefolding) | 04 | yok |
+| softmax | softmax | 06 | yok |
+| surprisal | beklenmediklik (surprisal) | 06 | yok |
+| Kneser-Ney smoothing | Kneser-Ney düzleştirmesi | 06 | yok |
+| add-one / Laplace smoothing | bir ekleme (Laplace) düzleştirmesi | 06 | yok |
+| cross-entropy | çapraz entropi | 06 | yok |
+| teacher forcing | öğretmen zorlaması | 06 | yok |
+| logit | logit (skor) | 06 | yok |
+| bits per byte | bayt başına bit | 06 | yok |
+| continuation count | devam sayımı | 06 | yok |
+| dropout | dropout | 06 | yok |
+| n-gram | n-gram | 06 | var |
+| hapax (legomenon) | tek geçen kelime (hapax) | 06 | yok |
+| ensemble | topluluk (ensemble) | 06 | yok |
+| recurrent neural network (RNN) | tekrarlayan sinir ağı | 06 | yok |
+| vanishing / exploding gradient | kaybolan / patlayan gradyan | 06 | yok |
+| out-of-vocabulary / `<unk>` | sözlük dışı kelime | 06 | var |
+| post-training | eğitim sonrası | 09 | yok |
+| reward hacking | ödül istismarı | 09 | yok |
+| KL divergence | KL ıraksaması | 09 | yok |
+| policy (RL) | politika / policy | 09 | yok |
+| advantage (RL) | avantaj | 09 | yok |
+| test-time compute | test anında hesaplama | 10 | yok |
+| reasoning model | akıl yürüten model | 10 | yok |
+| self-consistency | öz tutarlılık (self-consistency) | 10 | yok |
+| majority voting | çoğunluk oylaması | 10 | yok |
+| best-of-N | N içinden en iyi (best-of-N) | 10 | yok |
+| outcome reward model / process reward model | sonuç ödül modeli / süreç ödül modeli | 10 | yok |
+| pass@k | pass@k (k denemede en az bir doğru) | 10 | yok |
+| Wilson interval | Wilson aralığı | 10, 22 | yok |
+| knee point | dirsek noktası | 10 | yok |
+| bootstrap (resampling) | bootstrap (yeniden örnekleme) | 10 | yok |
+| reliability diagram | güvenilirlik diyagramı | 12 | yok |
+| Platt scaling | Platt ölçeklemesi | 12 | var |
+| SMOTE | sentetik azınlık aşırı örneklemesi | 12 | yok |
+| conformal prediction | konformal tahmin (araç tablosunda mapie) | 12 | yok |
+| oracle (test-tuned upper bound) | oracle | 12 | yok |
+| word alignment | kelime hizalaması | 15 | yok |
+| encoder–decoder | kodlayıcı–kod çözücü | 15 | yok |
+| greedy decoding | greedy (açgözlü) kod çözme | 15 | yok |
+| length penalty | uzunluk cezası | 15 | yok |
+| quality estimation | kalite kestirimi | 15 | yok |
+| critical error | kritik (anlam) hatası | 15 | yok |
+| sentence-level vs corpus-level BLEU | cümle düzeyi / derlem düzeyi BLEU | 15 | yok |
+| discordance rate / discordant pairs | ayrışma oranı / uyumsuz çiftler | 22 | yok |
+| paired design | eşleştirilmiş tasarım | 22 | yok |
+| cluster bootstrap | kümelenmiş bootstrap | 22 | yok |
+| rubric | rubrik (maddeye özgü evet/hayır kontrol listesi) | 22 | yok |
+| self-preference bias | kendini kayırma yanlılığı | 22 | yok |
+| idempotency key | idempotency anahtarı | 24 | yok |
+| dry run | deneme çalıştırması (dry run) | 24 | yok |
+| approval gate | onay kapısı | 24, 37 | yok |
+| working memory | çalışma belleği | 26 | yok |
+| episodic memory | epizodik bellek | 26 | yok |
+| semantic memory | anlamsal bellek | 26 | yok |
+| procedural memory | prosedürel bellek | 26 | yok |
+| validity interval | geçerlilik aralığı | 26 | yok |
+| bi-temporal | çift zamanlı | 26 | yok |
+| checkpoint | kontrol noktası (checkpoint) | 26 | yok |
+| time to live (TTL) | TTL (geçerlilik süresi) | 26 | yok |
+| explicit consent | açık rıza | 26 | yok |
+| data minimisation | veri en aza indirme | 26 | yok |
+| right to erasure | silme hakkı (unutulma hakkı) | 26 | yok |
+| MCP / Model Context Protocol | İngilizce kalır | 27 | yok |
+| host | host (ana uygulama) | 27 | yok |
+| client | istemci | 27 | yok |
+| server (MCP) | sunucu | 27 | yok |
+| primitive | İngilizce kalır | 27 | yok |
+| elicitation | İngilizce kalır | 27 | yok |
+| handle | İngilizce kalır | 27 | yok |
+| confused deputy | şaşkın vekil (confused deputy) | 27, 28, 36 | yok |
+| tool poisoning | araç zehirleme | 27 | yok |
+| tool shadowing | araç gölgeleme | 27 | yok |
+| rug pull | İngilizce kalır | 27 | yok |
+| stateless | durumsuz | 27 | yok |
+| multi round-trip request (MRTR) | çok turlu istek | 27 | yok |
+| A2A / Agent2Agent | İngilizce kalır | 27 | yok |
+| critical path | kritik yol | 28 | yok |
+| elapsed time / wall-clock time | geçen süre (başlangıçtan sonuca kadar geçen süre) | 28 | yok |
+| total compute / total token consumption | toplam hesap tüketimi | 28 | yok |
+| fan-out | paralel dağılım | 28 | yok |
+| orchestrator-worker / supervisor | merkez ve uçlar | 28 | yok |
+| delegation | görevlendirme | 28 | yok |
+| single writer | tek yazar | 28 | yok |
+| optimistic concurrency | iyimser eşzamanlılık | 28 | yok |
+| saga (pattern) | saga örüntüsü | 28 | yok |
+| event sourcing | olay kaynaklama | 28 | yok |
+| lost update | kayıp güncelleme | 28 | yok |
+| race condition | yarış koşulu | 28 | yok |
+| backpressure | geri basınç | 28 | yok |
+| poison message | zehirli mesaj | 28 | yok |
+| multi-agent debate | çok ajanlı tartışma | 28 | yok |
+| two-hop / multi-hop question | iki adımlı / çok adımlı soru | 29 | yok |
+| bridge entity | köprü varlık | 29 | yok |
+| query decomposition | sorgu ayrıştırma | 29 | yok |
+| router | yönlendirici | 29 | yok |
+| agentic RAG | ajan tabanlı RAG | 29 | yok |
+| query rewriting | sorgu yeniden yazma | 29 | yok |
+| aggregation | toplama | 29 | yok |
+| final state | son durum (nihai durum) | 30 | yok |
+| process violation | süreç ihlali | 30 | yok |
+| gold trajectory | altın sıra | 30 | yok |
+| evidence coverage | kanıt kapsaması | 30 | yok |
+| termination rate | sonlanma oranı | 30 | yok |
+| cost per correct answer | doğru cevap başına maliyet | 30 | yok |
+| fault injection | hata enjeksiyonu | 30 | yok |
+| time per output token (TPOT) / inter-token latency | token aralığı | 31 | yok |
+| arithmetic intensity | aritmetik yoğunluk | 31 | yok |
+| chunked prefill | parçalı prefill | 31 | yok |
+| prefill/decode disaggregation | prefill/decode ayrıştırması | 31 | yok |
+| prefix cache / cache eviction | ön ek önbelleği / önbellekten çıkarma (tahliye) | 31 | yok |
+| grouped-query attention (GQA) | gruplanmış sorgu attention'ı | 31 | yok |
+| PagedAttention / paged KV cache | sayfalı KV belleği | 31 | yok |
+| observability | gözlemlenebilirlik | 34 | yok |
+| trace | iz | 34 | yok |
+| instrumentation | ölçüm düzeneği | 34 | yok |
+| semantic conventions | anlamsal uzlaşımlar | 34 | yok |
+| context propagation | bağlamın yayılması | 34 | yok |
+| exporter | dışa aktarıcı | 34 | yok |
+| baggage | baggage (bağlamla taşınan anahtar–değer çiftleri) | 34 | yok |
+| span processor | span işlemcisi | 34 | yok |
+| head sampling / tail sampling | baş örneklemesi / kuyruk örneklemesi | 34 | yok |
+| redaction | maskeleme | 34 | yok |
+| data residency | veri yerleşimi | 34 | yok |
+| cardinality | kardinalite | 34 | yok |
+| Resource (OTel) | Resource | 34 | yok |
+| noise floor | gürültü tabanı | 35 | yok |
+| golden set | altın küme | 35 | yok |
+| evaluation gate | değerlendirme kapısı | 35 | yok |
+| canary release | kanarya sürümü | 35 | yok |
+| shadow deployment | gölge dağıtım | 35 | yok |
+| A/B test | A/B testi | 35 | yok |
+| pre-registration | ön kayıt | 35 | yok |
+| minimum detectable effect (MDE) | saptanabilir en küçük etki | 35 | yok |
+| sample ratio mismatch (SRM) | örneklem oranı uyumsuzluğu | 35 | yok |
+| paired test | eşleştirilmiş test | 35 | yok |
+| least privilege | en az yetki | 36 | yok |
+| lethal trifecta | ölümcül üçlü | 36 | yok |
+| exfiltration | veri sızdırma | 36 | yok |
+| adaptive attack | uyarlamalı saldırı | 36 | yok |
+| red teaming | kırmızı takım | 36 | yok |
+| allowlist | izin listesi | 36 | yok |
+| excessive agency | aşırı yetki | 36 | yok |
+| indirect prompt injection | dolaylı prompt enjeksiyonu | 36 | yok |
+| information-flow control | bilgi akış denetimi | 36 | yok |
+| instruction hierarchy | talimat hiyerarşisi | 36 | yok |
+| jailbreak | jailbreak | 36 | yok |
+| sandbox | sandbox (yalıtılmış ortam) | 36 | yok |
+| threat modeling | tehdit modelleme | 36 | yok |
+| automation bias | otomasyon yanlılığı | 37 | yok |
+| pseudonymisation | takma adlandırma | 37, 38 | yok |
+| kill switch | acil durdurma düğmesi | 37 | yok |
+| handle (token) | tutamak | 37 | yok |
+| audit log | denetim kaydı | 38 | yok |
+| data controller / data processor | veri sorumlusu / veri işleyen | 38 | yok |
+| cross-border transfer | yurt dışına aktarım | 38 | yok |
+| standard contractual clauses | standart sözleşme | 38 | yok |
+| unit economics | birim ekonomisi | 38 | yok |
+| DPIA (data protection impact assessment) | veri koruma etki değerlendirmesi | 38 | yok |
+| regulatory sandbox | düzenleyici kum havuzu | 38 | yok |
+| handoff (to a human) | devir (insana) | 38 | var |
+
+_170 terim; 6 tanesi sözlükte zaten var._
+
+**Tabloya girmeyen notlar** (bölüm raporlarında terim–karşılık biçiminde yazılmamış ya da karar notu olan maddeler):
+
+- 01: Yok. Kullanılan 8 gloss terimi glossary.csv'de mevcut: baseline, fine-tuning, large language model, prompt, language model, pretraining, hallucination, prompt injection
+- 02: Zorunlu yok; kullanılan 8 terim sözlükte mevcut
+- 02: İsteğe bağlı adaylar: belge-terim matrisi (document-term matrix), L2 normalleştirme (L2 normalization). Şimdilik metinde parantezle tanımlı
+- 05: Yeni terim önerisi yok. Kullanılan iki ek terim (label noise, out-of-fold prediction) glossary.csv'de zaten var
+- 05: İsteğe bağlı ileride değerlendirilebilecekler: aspect-level annotation (yön düzeyinde etiketleme) ve rule of three (üç kuralı). Metinde yalnızca satır içinde açıklandılar, gloss kutusu kullanılmadı
+- 07: Yeni terim önerisi yok. Kullanılan bütün kenar notu terimleri en/appendices/glossary.csv'de var
+- 07: Yeni eklenen kenar notları: self-attention, multi-head attention, feed-forward network (FFN), prefill / decode
+- 07: Bölümde toplam 10 kenar notu var (bütçenin üst sınırı). Liste: self-attention, multi-head attention, residual connection, layer normalization, feed-forward network, positional encoding, causal mask, KV cache, prefill, mi
+- 07: Önerilen tek not: glossary.csv'de puan (attention score) için TR karşılığı açıkça puan olarak yazılırsa, bölümler arası skor/puan tutarlılığı sağlanır
+- 08: byte fallback (bayt geri dönüşü): sözlükte olmayan karakteri UTF-8 baytlarıyla yazmak. Mülakat 2. soru, gövde
+- 08: snapshot (Common Crawl) (anlık görüntü): bölümde sık geçiyor, sözlükte yok
+- 08: same-content token ratio / tokenizer parity (aynı içerik oranı): dil karşılaştırmasının ana ölçüsü
+- 08: YaRN (konum ölçekleme yöntemi): manzara tablosu ve mülakat 8. soru
+- 08: grouped-query attention (GQA) (gruplanmış sorgu attention'ı): sözlükte yok; 7. bölümle ortak
+- 09: Bölümün terim bütçesi 10/10 dolu olduğu için bunlar bölümde sözlük kutusu almadı; ilk geçtikleri yerde metin içinde tanımlandılar
+- 11: near-duplicate (yakın kopya)
+- 11: Jaccard similarity (Jaccard benzerliği)
+- 11: locality-sensitive hashing / LSH (yere duyarlı karma)
+- 11: union-find (birleşim-bul)
+- 11: inertia (atalet)
+- 11: adjusted Rand index / ARI (düzeltilmiş Rand indeksi)
+- 11: c-TF-IDF
+- 11: topic coherence / NPMI (konu tutarlılığı)
+- 11: topic model (konu modeli; LDA, NMF)
+- 11: triage (triyaj)
+- 11: lift (yoğunlaşma oranı, lift)
+- 11: UMAP
+- 13: Bölümde 10 terim kutusu var (sınır dolu): NER, token classification, BIO, CRF, Viterbi, span-level F1, gazetteer, nested entity, relation extraction, entity linking
+- 13: Kutu açılamayan ama sözlüğe önerilen terimler
+- 13: constrained decoding (kısıtlı kod çözme)
+- 13: subword alignment (alt kelime hizalaması)
+- 13: hallucinated field rate (uydurulan alan oranı): metinde karşılığı olmayan, boş kalması gereken alanların doldurulma oranı
+- 14: Yok. Kullanılan 8 terim kutusunun hepsi glossary.csv'de mevcut (ROUGE, faithfulness (to source), extractive summarization, abstractive summarization, coverage / density, lead-3, hallucination, LLM-as-judge)
+- 15: Yeni terim önerileri
+- 15: MQM (Multidimensional Quality Metrics)
+- 15: Bölümdeki 8 kenar notu (bütçe 10): BLEU, chrF, COMET, beam search, benchmark contamination, back-translation, translate-train, translate-test. Hepsi glossary.csv'de var; check-glossary-use temiz
+- 16: locale / yerel ayar: dil ve bölgeye bağlı biçim ve harf eşleme kuralları; str.lower() yerelden bağımsız
+- 16: combining character / birleşen işaret: kendi başına yer kaplamayan, önceki harfe eklenen işaret (U+0307)
+- 16: case folding / büyük-küçük harf katlama: karşılaştırma için harf ayrımını kaldırma; casefold() yerele duyarlı değil
+- 16: morphological disambiguation / morfolojik belirsizlik giderme: olası çözümlemelerden bağlama uygun olanı seçmek
+- 16: morphological analysis / morfolojik çözümleme: glossary'de yok, eklenmesi önerilir
+- 17: Gerekmedi: kullanılan 8 terim glossary.csv'de var. Öneri (isteğe bağlı): paired comparison / eşleştirilmiş karşılaştırma ve label bias / etiket yanlılığı terimleri birden çok bölümde (12, 17, 18, 22) geçiyor; sözlüğe ekl
+- 18: logit (logit): softmax'tan önceki ham puan. Bölümde sık geçiyor, glossary'de yok
+- 18: softmax (softmax), greedy decoding (açgözlü kod çözme), top-p / nucleus sampling (top-p / çekirdek örnekleme): glossary'de yok. softmax 6. ve 7. bölümde, greedy 6. bölümde de geçiyor; top-p yalnız bu bölümde
+- 18: grammar-aligned decoding (gramerle hizalanmış kod çözme)
+- 18: fabricated field rate (uydurulan alan oranı): 1. ve 18. bölümde kullanılıyor; tanım için paydaya dikkat
+- 18: incremental parsing (artımlı ayrıştırma) ve streaming (akış)
+- 18: JSON mode (JSON kipi) / strict schema adherence (şemaya sıkı uyum): ayrım 18.4'te
+- 19: Yeni terim yok. Üç yeni sözlük kutusu (BM25, stemming, vector database) en/appendices/glossary.csv'deki mevcut girdileri kullanıyor
+- 19: İsteğe bağlı öneri: hedef-isabeti@k (success@k) metinde sık geçiyor; ileride sözlüğe eklenebilir (success@k → hedef-isabeti@k)
+- 20: Bu bölümde 9 terim kutusu var: chunk, cross-encoder, recall-k, grounding, abstention, prompt-injection, lost-in-the-middle, prompt-caching, faithfulness. Hepsi mevcut sözlük terimleri
+- 20: scripts/tr-terms.sh faithfulness slug'ını NOT IN GLOSSARY diye işaretliyor, çünkü sözlükteki ad faithfulness (to source). Bölüm 14 ve 22 de aynı gloss-faithfulness slug'ını kullanıyor. Kitap genelinde bir slug eşlemesi y
+- 20: Önerilen yeni terimler
+- 21: Gerekmedi: kullanılan 8 terimin hepsi glossary.csv'de var. İsteğe bağlı öneri: coverage / kapsama (çekimserlikle birlikte 18, 21, 22'de geçiyor) ve character error rate (CER) / karakter hata oranı (15 ve 21) sözlüğe ekle
+- 23: Yok. Eklenen iki terim kutusu (tool call → araç çağrısı, idempotency) glossary.csv'de mevcut
+- 23: İsteğe bağlı aday: onay kapısı (approval gate) bölümde terim kutusu olmadan kullanılıyor; 24 ve 37 de kullanıyorsa ortak terim olabilir
+- 24: Bu bölümde yeni terim eklenmedi
+- 24: İki yeni terim kutusu sözlükte zaten var olan terimleri kullanıyor: araç çağrısı (tool call) ve kısıtlı kod çözme (constrained decoding). Bölümde toplam altı kutu var
+- 24: Öneri, ertelenmiş karar uyarınca yalnızca not olarak
+- 25: Yeni terim gerekmedi. Eklenen üç kutunun terimleri glossary.csv'de var: context window, prompt caching, lost in the middle
+- 25: İsteğe bağlı öneriler
+- 25: pinned context / sabitlenmiş bağlam (25 ve 26'da geçebilir)
+- 25: needle-in-a-haystack (NIAH) / samanlıkta iğne (20, 22 ve 25'te geçiyor)
+- 27: Bölümdeki dört terim kutusu sözlükte zaten var olan terimleri kullanıyor: araç şeması (tool schema), idempotency, prompt enjeksiyonu (prompt injection), kademeli açılım (progressive disclosure)
+- 27: Sözlükte olmayan, bu bölümde geçen terimler. Ertelenmiş karar uyarınca yalnız not olarak
+- 30: Yeni terim kutuları sözlükte var olan terimleri kullanıyor: idempotency, trajectory, step cap (adım bütçesi), LLM-as-judge (LLM hakemi), position bias (konum yanlılığı), benchmark contamination (benchmark bulaşması). Top
+- 30: Öneri, ertelenmiş karar uyarınca yalnızca not olarak
+- 31: goodput → DistServe ile birlikte gelecekte gerekebilir
+- 32: semantic cache / anlamsal önbellek: gelen isteğe embedding benzerliğiyle en yakın saklı isteğin yanıtını döndüren önbellek; eşik tek başına yanlış isabeti önlemez
+- 32: exact-match cache / tam eşleşmeli önbellek: bayt bayt aynı istek için saklı yanıtı döndüren önbellek; anahtar model sürümü, parametreler, kiracı, yetki ve veri sürümünü kapsamalı
+- 32: virtual key / sanal anahtar: gerçek sağlayıcı anahtarına eşlenen, takım ya da servis başına sınır taşıyan kimlik bilgisi
+- 32: retry budget / yeniden deneme bütçesi: yeniden denemelerin trafiğe oranına konan tavan (örnek: %10)
+- 32: circuit breaker / devre kesici: arıza eşiği aşılınca bir bağımlılığa istek göndermeyi soğuma süresi boyunca durduran düzenek
+- 37: Bu bölümde sözlüğe yeni terim eklenmedi. Altı terim kutusu mevcut terimleri kullanıyor: korkuluk, precision, recall, sağlama toplamı, idempotency, taban oran
+- 37: Öneriler, yalnız not olarak
+- 39: ADR / mimari karar kaydı (architecture decision record)
+- 39: golden path (desteklenen standart yol)
+- 39: ajan kayıt defteri (agent registry)
+- 39: pre-mortem
+- 39: choke point / tek geçiş noktası
+- 39: kabul vakası (acceptance case), isteğe bağlı
