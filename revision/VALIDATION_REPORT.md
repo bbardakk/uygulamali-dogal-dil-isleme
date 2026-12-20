@@ -63,6 +63,30 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Defterin Colab'da çalışması** doğrulanmadı (yerelde de çalıştırılmadı; içerik okundu).
 - **Defterin anlatımı** hâlâ ürün yorumları üzerine kurulu. TR-42 kural örneği defterde yok; ayrı depoda ileride eklenebilir.
 
+### 02 · Veri Olarak Metin: Token'lar, Normalleştirme, Zipf
+
+- **`make check` hedefleri tek tek çalıştırıldı.**
+  - glossary-check, check-numbering, check-links, check-glossary-use, check-ojs, check-themes, check-tables, check-markdown: hepsi exit 0.
+  - check-suffixes exit 1, ama yalnız `tr/appendices/b-matematik.qmd:321` yüzünden; 02 dosyasına ait satır 0.
+  - Bir ara check-links Bölüm 8'deki `@penedo2025fineweb2` yüzünden kırmızıydı; son çalıştırmada yeşil.
+- **`qa_chapter.py 02`:** status_box=False, method_note, short_path, goals, sezgi, exercises ve takeaways True; mulakat_q=12, deeper_groups=3, deeper_links=18, en_link=True, svg=2, domain_hits=0, todo=0, dash_per_1k=0,4, not_but_per_1k=0,5.
+- **Sandbox render** (quarto 1.11.9, son düzenlemelerden sonra yeni sandbox): exit 0, citation uyarısı yok.
+  - 46 “Unable to resolve crossref” uyarısının hepsi başka bölümlere ait çapalar (tek dosya render'ının beklenen sonucu; `sec-metin-veri-bpe/-baytlar` Bölüm 8'de tanımlı).
+  - Tarayıcı denetimi (bir önceki render'da; OJS kodu sonradan değişmedi): OJS hata kutusu 0, araç 4.
+- **SVG XML ayrıştırma:** 2 SVG, 0 hata.
+- **Çapalar:**
+  - Özgün dosyadaki 26 açık çapanın hepsi render çıktısında var.
+  - Başlığı değişen bölümlerin eski otomatik id'leri boş span olarak eklendi ve çıktıda doğrulandı: `problem-tek-cümlede`, `adım-sözlük-sadece-bir-dizindir`, `adım-one-hot-vektör-olarak-kelime-ve-neden-yetmediği`, `adım-belge-one-hotlarının-toplamıdır`, `adım-belgeleri-kosinüs-benzerliği-ile-karşılaştırmak`.
+  - Kalan eski otomatik id'ler kapalı kutu başlıklarıydı; Quarto bunlara id vermiyor. Eski SVG marker id'leri (`geo-a/b/c`, `pl-a`) tema kuralı gereği `ch02-` önekiyle yeniden adlandırıldı. tr/ ve en/ içinde bu id'lere bağlantı yok.
+  - Defterin bağlandığı 12 çapa da var. Yedisi açık id (`sec-metin-veri-tokenlar`, `-normallestirme`, `-kelime-siniri`, `-zipf`, `-heaps`, `-vektorler`, `-sinirlar`), beşi otomatik ya da span id (`bütün-bunların-hâlâ-bir-önemi-var-mı`, `bunlar-gerçekte-nerede-çalışıyor`, `sezgi-kontrolleri`, `mülakat-soruları`, `alıştırmalar`).
+- Sandbox silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Defter (ayrı depo) güncellenmedi.** Okundu, yerelde çalıştırılmadı; yapılacaklar aşağıda.
+- **Dar ekran kontrolü:** yalnız SVG/OJS genişliği ve kod yorumları için yapıldı. Uzun tabloların telefonda yatay kaydırma isteyip istemediği gözle denetlenmedi.
+- **Uzunluk:** bölüm 584 satır uzadı. Kısaltma gerekirse ilk aday “Bunlar gerçekte nerede çalışıyor” içindeki hashing/shingle paragraflarıdır.
+
 ### 03 · Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler
 
 - **make check:** Kendi dosyama ait satır yok. Hedefler tek tek koşturuldu:

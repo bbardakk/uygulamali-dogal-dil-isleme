@@ -32,6 +32,20 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 
 **Sözlük önerileri.** - Yok. Kullanılan 8 gloss terimi glossary.csv'de mevcut: baseline, fine-tuning, large language model, prompt, language model, pretraining, hallucination, prompt injection.
 
+### 02 · Veri Olarak Metin: Token'lar, Normalleştirme, Zipf
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 02 · açılış + #sec-metin-veri-vektorler | Üç kısa mesajı elle vektöre çevirip kosinüsle karşılaştırmak | d1 `paket yine gecikti`, d2 `paket bugün geldi`, d3 `otobüs yine gecikti` | d1 sözcük düzeyinde d3'e d2'den daha yakın (yanlış alarm); d2–d3 kosinüsü 0 | EN üç mesajla IDF, norm, kosinüs (sk / yalın / ham) yeniden hesaplanmalı | Altı adım SVG + matris OJS (mod, L2, odak, merhaba) |
+| 02 · #sec-metin-veri-vektorler (IDF) | Yalın IDF ile sklearn IDF'i ayırmak; `smooth_idf=False` tuzağı | df=1: 1,0986 / 1,6931; df=2: 0,4055 / 1,2877 (n=3) | Aynı n ve df ile sayılar dilden bağımsız | Yok (n=3 aynı kalırsa) | IDF eğrisi OJS iki çizgiyle |
+| 02 · #sec-metin-veri-tokenlar | Kimlik kodunu bozan kuralı bulmak | `TR-42`, İSTANBUL `lower()` | Varsayılan `token_pattern` kodu ikiye böler; kodu koruyan kalıp | EN'de İ/ı sorunu yok; yalnız kod bölünmesi aktarılır | Tokenizasyon OJS (kalıp × küçük harf) |
+| 02 · #sec-metin-veri-sinirlar | Kelime torbasının üç kör noktası kodla | kalite/fiyat, teslimat kaydı olumsuzlaması, kargom/paketim | Tekli kosinüs 1,0 → ikili 0,25; eş anlamlı çift 0 | EN cümlelerle yeniden çalıştırılmalı | Kod çıktıları |
+| 02 · #sec-metin-veri-heaps | Heaps parametrelerini okumak | ~50.000 tür, 2^0,58 ≈ 1,5 | IIR değerleri (K 30–100, β ≈ 0,5; RCV1 44/0,49) | Yok | `polyfit` kodu kapalı kutuda |
+| 02 · #sec-metin-veri-mulakat | 12 soru, §9 biçimi | TR-42 arama, e-ticaret yardım merkezi | Yeni sorular 1, 9, 11 | Yok | — |
+
+**Sözlük önerileri.** - Zorunlu yok; kullanılan 8 terim sözlükte mevcut.
+- İsteğe bağlı adaylar: “belge-terim matrisi” (document-term matrix), “L2 normalleştirme” (L2 normalization). Şimdilik metinde parantezle tanımlı.
+
 ### 03 · Embedding'ler (Kelime Temsilleri): Koordinat Olarak Kelimeler
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
