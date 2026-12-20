@@ -715,6 +715,36 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - 23–27 eşzamanlı revize ediliyor; aşağıdaki bağımlılıklarda bir sayı değişirse 28'deki karşılığı güncellenmeli.
 - OpenAI Agents SDK ve LangChain belge sayfalarının içeriği yalnızca başlık isteğiyle doğrulandı; sayfa başlıkları ileride değişebilir.
 
+### 31 · Servis ve Çıkarım Altyapısı
+
+- **make check** (`make` ilk hatada durduğu için hedefler tek tek de çalıştırıldı). Bu dosyaya ait satır **yok**.
+  - `check-links`: 14 sorun, hepsi başka dosyalarda:
+    - 32'de olmayan `sec-gecit-*` çapaları ve 2 bib anahtarı (`gu2025auditing`, `schroeder2025vcache`);
+    - 10'da ve 33'te `sec-gecit-*` başvuruları.
+
+    32 şu an revize ediliyor.
+  - `check-suffixes`: yalnız 35'te `'deydi` elle kontrol uyarısı.
+  - `check-glossary-use`, `check-ojs`, `check-themes`, `check-tables`, `check-markdown`: temiz. Benim dosyamda `(@sec-servis-ttft)` satır başına düşüp örnek liste işaretine dönüşmüştü; satır yeniden kırıldı.
+- **QA (`qa_chapter.py 31`):** status_box=False, method_note, short_path, goals, sezgi, mulakat_q=10, exercises, deeper_links=10, deeper_groups=3, takeaways, en_link, svg=1, domain_hits=0, todo=0, dash_per_1k=0,5, not_but_per_1k=1,1.
+- **Çapalar:** özgün dosyadaki bütün `{#sec-…}` çapaları yeni dosyada var (`comm` farkı boş). Gloss sayısı 7 (2 yeni), her terim bir kez işaretli. Kod ve OJS hücrelerinde `@sec-` yok.
+- **Sandbox render** (quarto, `mktemp` sandbox; her düzenlemeden sonra yeniden): başarılı.
+  - Uyarıların tamamı, tek dosya render'ında başka bölümlere giden `@sec-…` başvuruları (gecit, yonetisim, gozlemlenebilirlik, attention-maliyeti, moe, dagitim vb.). `check-links` bunların kitapta çözüldüğünü doğruluyor.
+  - Atıf uyarısı yok.
+- **SVG:** `ElementTree` ile ayrıştı.
+- **Tarayıcı** (sandbox `_book`, yerel sunucu):
+  - 375 px'te `scrollWidth = 375`, sayfa düzeyinde yatay taşma yok.
+  - SVG karar gereği %80 genişlikte (608 px) kutusu içinde kayıyor.
+  - Display denklemler sayfayı taşırmıyor; MathJax kutusu gerekirse kendi içinde kayıyor. İlk ölçümde 600 px'e taşan gecikme formülü bölündü, KV ve maliyet formülleri kısaltıldı.
+  - Koyu ve açık temada araç doğru: Plot arka planı saydam, eksen ve legend `--fig-*` renklerini izliyor.
+  - `observablehq--error` yok, konsol hatası yok.
+  - Görünüm desktop'a döndürüldü, sunucu kapatıldı, sandbox silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- **TR-42 sayıları temsilîdir.** Token sayıları ve süreler kaba modelden hesaplandı, ölçülmedi. Metin ve tablo başlığı bunu söylüyor. 32, 34 ve 38 aynı sayıları kullanacaksa bu tablo esas alınmalı.
+- **Ölçülmeyenler.** Yük altında kuyruk, eşzamanlı batch, gerçek GPU ve sağlayıcı önbelleğinin tahliye davranışı ölçülmedi. Yöntem notunda ve sınırlar kutularında yazıyor.
+- **Kopyala düğmesi.** `echo: false` OJS hücrelerinde dar ekranda görünür kalıyor. Kitap genelinde ortak; tema işi.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

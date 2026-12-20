@@ -500,6 +500,25 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **29:** 29'daki “@sec-cok-ajanli'in okuma ağırlıklı durumu, yani fan-out” göndermesi geçerli (28.2'de fan-out adı geçiyor). 28'in kapanış paragrafı 29'a bağımsız / bağımlı alt sorular üzerinden geçiyor.
 - **30, 33, 34, 36:** 30 ve 36'nın 28'e göndermeleri (dağıtık izler, handoff'lar) geçerli. 28, 33'teki `-yeniden-deneme` çapasına parantez içinde gönderiyor.
 
+### 31 · Servis ve Çıkarım Altyapısı
+
+- **TR-42 çağrı tablosu (temsilî; 32, 34, 38 için).** Ortak ön ek 1.200 token. Adım numaraları ortak akıştaki numaralardır: 1, 2, 3, 4, 7. Kabul vakasında iade ya da para iadesi kendiliğinden başlamadığı için 5 (`iade_talebi_ac`) ve 6 (`para_iadesi_oner`) bu konuşmada yok. Ayda 40.000 konuşma ortak notlardaki hacim varsayımıyla aynı.
+
+  | adım | çağrı | girdi | çıktı | ağır basan |
+  |---|---|--:|--:|---|
+  | 1 | yönlendirme `teslimat_itirazi` | 250 | 4 | prefill |
+  | 2 | `siparis_bul("TR-42")` | 1.250 | 20 | prefill |
+  | 3 | `gonderi_kontrol("TR-42")` | 1.400 | 20 | prefill |
+  | 4 | yanıt taslağı | 1.560 | 180 | decode |
+  | 7 | `insana_aktar(ozet)` | 1.760 | 120 | ikisi yakın |
+
+  Toplam 6.220 girdi / 344 çıktı token'ı (≈ 18:1). Konuşma sonunda ≈ 1.800 token bağlam, fp16'da ≈ 0,19 GiB KV.
+- **Bölüm 34.** 31.2 ve mülakat 6, kuyruk, prefill ve decode'un ayrı span'ler olarak izlendiğini 34'e bırakıyor. 31.5, önbellek isabet metriğini (rota başına önbellekten karşılanan prompt token payı) 34'e bırakıyor.
+- **Bölüm 38.** 31.6, ayda kabaca 40.000 TR-42 konuşmasını *varsayım* olarak anıyor ve aylık faturayı 38'e bırakıyor. 38 başka bir sayı seçerse 31.6'daki cümle güncellenmeli.
+- **Bölüm 32.** Bölüm sonu geçişi şunu söylüyor: “hangi istek hangi modele, takım harcaması nasıl sınırlanır, sağlayıcı yavaşlarsa ne olur”. 32'nin açılış sorusuyla uyumlu olmalı.
+- **Bölüm 07.** KV önbelleği gloss'u 07'de de var. 31'deki gloss aynı `#gloss-kv-cache` sözlük girdisine bağlanıyor ve `check-glossary-use` geçiyor.
+- **Bölüm 33.** Mülakat 9'da SLO'nun zaman aşımı ve yeniden denemeye bağlanması @sec-dagitim'e bırakıldı.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

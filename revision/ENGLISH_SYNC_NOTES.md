@@ -593,6 +593,28 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - poison message → zehirli mesaj
 - multi-agent debate → çok ajanlı tartışma
 
+### 31 · Servis ve Çıkarım Altyapısı
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-serving` | TTFT, üretim hızı ve KV belleğini ayrı sayılar olarak görmek | İki asistan (5 s bekleyip akıcı / hemen başlayıp duraklayan) | Aynı çare iki belirtiye uymaz | Yok | Yok |
+| Yarılar / `#sec-serving-halves` | İlk token'ı bir kez sayan kaba gecikme modeli | TTFT + (n − 1)/v_decode; 2,48 s, %92 | Darboğaz evrensel kural değil, koşula bağlı eğilim | Yok (mevcut ölçüm) | Yeniden kurulan SVG (zaman + KV + ölçekli çubuk) |
+| TTFT / `#sec-serving-ttft` | TTFT'nin kuyruk ve ağı içerdiğini; ajan çağrılarını prefill/decode diye ayırmak | TR-42 tablosu (temsilî) | Araç çağrısı prefill, taslak decode ağırlıklı | EN'de gerçek iz ile ölçülebilir | Tablo |
+| KV / `#sec-serving-kv` | Sezgi → küçük örnek → formül | Oyuncak model 32 değer/token; `kv_bayt` | KV head ≠ query head (14 vs 42 GiB) | Yok | Python bloğu |
+| Batchleme / `#sec-serving-batching` | Parçalı prefill ve ayrıştırma | Sarathi-Serve, DistServe | İşlem hacmi kazancı gecikmeyle birlikte raporlanır | Yok | Yok |
+| Önbellek / `#sec-serving-cache` | Hangi çubuğun kısaldığını tahmin etmek | OJS aracı (kuyruk kaydırıcısı yeni) | Önbellek yalnız TTFT'yi kısaltır | Yok | OJS aracı |
+| Kollar / `#sec-serving-levers` | Belirtiye göre ilk deney | Dört belirti → iki asistan | Spekülatif kod çözme decode'a yardım eder | Yok | Tablo |
+| Mülakat / `#sec-serving-interview` | §9 biçiminde 10 soru | Soru 1 (iki asistan), Soru 6 (p95 TTFT) | Şirket atfı yok | Yok | Yok |
+
+**Sözlük önerileri.** - **time per output token (TPOT) / inter-token latency** → “token aralığı”. Metinde tanımlı, gloss yok.
+- **arithmetic intensity** → “aritmetik yoğunluk”.
+- **chunked prefill** → “parçalı prefill”.
+- **prefill/decode disaggregation** → “prefill/decode ayrıştırması”.
+- **prefix cache / cache eviction** → “ön ek önbelleği / önbellekten çıkarma (tahliye)”.
+- **grouped-query attention (GQA)** → “gruplanmış sorgu attention'ı”. Metinde İngilizce bırakıldı.
+- **PagedAttention / paged KV cache** → “sayfalı KV belleği”.
+- **goodput** → DistServe ile birlikte gelecekte gerekebilir.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

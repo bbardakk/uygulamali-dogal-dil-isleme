@@ -55,7 +55,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 28 | Çok Ajanlı Örüntüler | `28-cok-ajanli.qmd` | 983 | VALIDATED | [rapor](progress/28.md) | 2090 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 29 | Ajan Tabanlı RAG | `29-ajan-rag.qmd` | 883 | NOT_STARTED | | | | | | | |
 | 30 | Ajanları Değerlendirmek | `30-ajan-degerlendirme.qmd` | 944 | NOT_STARTED | | | | | | | |
-| 31 | Servis ve Çıkarım Altyapısı | `31-servis.qmd` | 1318 | NOT_STARTED | | | | | | | |
+| 31 | Servis ve Çıkarım Altyapısı | `31-servis.qmd` | 1318 | VALIDATED | [rapor](progress/31.md) | 2052 satır · mülakat 10 · kaynak 10 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 32 | Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim | `32-gecit.qmd` | 1215 | NOT_STARTED | | | | | | | |
 | 33 | Dağıtım Topolojileri ve Güvenilirlik | `33-dagitim-guvenilirlik.qmd` | 1074 | NOT_STARTED | | | | | | | |
 | 34 | Ajanlar için Gözlemlenebilirlik | `34-gozlemlenebilirlik.qmd` | 1066 | NOT_STARTED | | | | | | | |
