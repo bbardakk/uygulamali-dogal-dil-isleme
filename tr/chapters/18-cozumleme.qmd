@@ -1,132 +1,373 @@
 # Kod Çözme ve Yapılandırılmış Çıktı {#sec-cozumleme}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 18. bölüm](../../en/chapters/18-decoding-structured-output.html).
-Ölçümler @sec-karsilastirma ve @sec-siniflandirma ile aynı Türkçe ürün yorumu
-derleminde, dengeli bir örneklem üzerinde yapıldı; böylece doğruluk %50'lik bir
-tabana göre okunuyor. İki model bilerek kullanıldı — `qwen3.5:9b` ve
-`llama3.2:3b` — çünkü @sec-cozumleme-kisitli'ün bulgusuna göre kısıtlı
-kod çözme (constrained decoding: üretimi bir gramerin ya da şemanın
-kurallarıyla sınırlamak) birinde neredeyse hiçbir şey kazandırmıyor, diğerinde
-ise çok şey kazandırıyor. Yazılım: `ollama` 0.24.0, Python 3.14.5. Aşağıdaki
-etkileşimli örnekleme aracı tümüyle çalışır durumda.
+**“İki bilet istiyorum.”** Bir etkinlik sitesinin sohbet asistanı bu mesajı
+satış sistemine aktarmak için tek alanlı bir kayıt üretti: `{"adet": 20}`.
+Kayıt düzgün biçimli. Ayrıştırıcı onu kabul etti ve satış sistemi yirmi
+bileti sepete eklemek üzere. Hangi kontrol hâlâ eksik?
 
-**Deney kurulumu.** Bu bölümün geri kalanı, koşularla ilgili iki noktaya
-dayanıyor; koşuları nerede tekrarlarsanız tekrarlayın, bu ikisini aynı tutmaya
-dikkat edin. Birincisi, model etiketi tek başına dosyanın niceleme biçimini ve
-digest'ini göstermez. Bu makinede bugün kurulu dosyalar `ollama show`'a göre
-Q4_K_M nicelemeli (kimlikler `6488c96fa5fa` ve `a80c4f17acd5`), ama koşunun
-aynı dosyalarla yapıldığı kaydedilmedi. Niceleme logit'leri ve olasılıkları
-etkileyebileceği için @sec-cozumleme-logprob'teki kalibrasyon sayılarını
-kullanılan model dosyası ve üretim ayarlarıyla birlikte yorumlayın. İkincisi,
-aşağıdaki her gecikme rakamı bir dizüstü bilgisayardaki tek bir koşudan
-geliyor. Isınma, yük ve önbellek hem saniyeleri hem oranları etkileyebilir; bu
-yüzden ikisini de yalnızca keşifsel gözlem olarak okuyun. Gecikmeyi
-karşılaştırmak için her şema ve kipte tekrarlı ölçüm, ısınma koşulları ve bir
-dağılım özeti gerekir.
+Makul bir ilk tahmin şu olur: "Model dikkatsiz davrandı. Sıcaklığı sıfıra
+çekeriz, çıktıyı da bir JSON ayrıştırıcısından geçiririz." İki önlem de bu
+hatayı yakalamaz. Ayrıştırıcı yalnız biçime bakar. Sıcaklık ise 20'nin ne
+sıklıkla seçildiğini değiştirir; modelin en olası devamı 20 ise sıfır
+sıcaklık onu her seferinde 20 yapar.
+
+Aynı mesajla yapılan üç ayrı çalıştırmanın üç farklı kusurlu çıktı verdiğini
+düşünelim:
+
+```text
+1)  {"adet": 2
+2)  {"adet": "iki"}
+3)  {"adet": 20}
+```
+
+Birincisi yarım kaldı: akış kesilmiş, kapanış parantezi hiç gelmemiş.
+İkincisi geçerli bir JSON, ama `adet` alanı sayı yerine metin taşıyor; satış
+sistemi bununla toplam tutarı hesaplayamaz. Üçüncüsü en sinsi olanı:
+söz dizimi doğru, tip doğru, değer yanlış. Her biri farklı bir testte
+yakalanır:
+
+| Test | Sorduğu soru | Yakaladığı çıktı |
+|:--|:--|:--|
+| **Söz dizimi** | Metin eksiksiz bir JSON belgesi mi? | 1 |
+| **Alan tipi** | `adet` gerçekten bir tam sayı mı? | 2 |
+| **Alan doğruluğu** | Değer müşterinin mesajıyla ve iş kurallarıyla uyuşuyor mu? | 3 |
+
+: Üç kusurlu çıktı, üç ayrı test {tbl-colwidths="[20,54,26]"}
+
+Çoğu sistem ilk testi yapar, bir kısmı ikincisini de. Üçüncüsü modelin
+dışında, uygulamanın kendi kurallarında yazılmak zorundadır. Bu bölüm üç
+testin hangisinin nerede yapılabileceğini anlatıyor. Önce modelin sıradaki
+token'ı nasıl seçtiğine bakacağız; 20 gibi bir değerin hangi olasılıkla
+seçileceği orada belirleniyor. Sonra modelin yazabileceklerini bir şemayla
+sınırlayacağız; bu, tamamlanan çıktılarda ilk iki hatayı önleyebilir. İki
+modelin dört şemadaki ölçümü bunun gerçekte ne kazandırdığını gösterecek.
+Üçüncü hata için iki araç kalıyor: kaynakla karşılaştıran bir doğrulayıcı ve
+modelin kendi güven sinyali.
+
+Aşağıdaki kısa program üç testi sırayla uyguluyor. Listeye bir çıktı daha
+eklendi: `{"adet": true}`. Çalıştırmadan önce tahmin edin: bu çıktı hangi
+testte elenir?
+
+```python
+import json
+
+mesaj = "İki bilet istiyorum."
+ciktilar = ['{"adet": 2', '{"adet": "iki"}', '{"adet": true}',
+            '{"adet": 20}', '{"adet": 2}']
+
+SAYILAR = {"bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5}  # küçük, temsilî sözlük
+
+def kucult(metin):
+    # str.lower() büyük İ'yi "i" + birleşik nokta yapar; Türkçe için önce değiştir
+    return metin.replace("İ", "i").replace("I", "ı").lower()
+
+def mesajdaki_sayilar(metin):
+    kelimeler = kucult(metin).replace(".", " ").split()
+    return ({SAYILAR[k] for k in kelimeler if k in SAYILAR}
+            | {int(k) for k in kelimeler if k.isdigit()})
+
+for ham in ciktilar:
+    satir = f"{ham:16}  "
+    try:                                        # 1. test: söz dizimi
+        adet = json.loads(ham)["adet"]
+    except json.JSONDecodeError:
+        print(satir + "söz dizimi ✗")
+        continue
+    if type(adet) is not int:                   # 2. test: alan tipi
+        print(satir + "söz dizimi ✓  tip ✗")     # (isinstance, True'yu da int sayar)
+        continue
+    dogru = adet in mesajdaki_sayilar(mesaj)    # 3. test: kaynakla uyum
+    print(satir + f"söz dizimi ✓  tip ✓  değer {'✓' if dogru else '✗'}")
+
+print("isinstance(True, int):", isinstance(True, int))
+print('"İ".lower() == "i":', "İ".lower() == "i")
+```
+
+```text
+{"adet": 2        söz dizimi ✗
+{"adet": "iki"}   söz dizimi ✓  tip ✗
+{"adet": true}    söz dizimi ✓  tip ✗
+{"adet": 20}      söz dizimi ✓  tip ✓  değer ✗
+{"adet": 2}       söz dizimi ✓  tip ✓  değer ✓
+isinstance(True, int): True
+"İ".lower() == "i": False
+```
+
+Testler sırayla çalışıyor; bir testi geçemeyen çıktı için sonrakiler
+denenmiyor. `{"adet": true}` söz diziminden geçti ve tip testinde elendi. Ama
+bu yalnız tip denetimi `type(adet) is int` diye yazıldığı için oldu. Python'da
+`bool`, `int`'in bir alt sınıfıdır; `isinstance(True, int)` doğru döner ve
+`isinstance` ile yazılmış bir denetim bu kaydı bir biletlik sipariş gibi
+geçirirdi. İkinci tuzak Türkçeye özgü: `str.lower()` büyük `İ`'yi düz bir
+`i`'ye çevirmiyor (@sec-turkce-nlp), bu yüzden mesaj önce Türkçe kurala göre
+küçültülüyor.
+
+Üçüncü test bir garanti vermiyor, yalnız bir tutarlılık denetimi yapıyor.
+"İki değil, üç bilet" gibi bir mesaj bu basit kontrolü şaşırtır. Değerlendirme
+sırasında doğru değeri bir insan belirler. Üretimde doğru değer bilinmez;
+yalnız kaynakla tutarlılığı ve iş kurallarını sınayabilirsiniz.
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- yapılandırılmış bir çıktı için söz dizimi, alan tipi ve alan doğruluğu
+  testlerini ayrı ayrı kurmak ve her hatanın hangi testte yakalandığını
+  göstermek;
+- logit'lerden olasılığa geçişi küçük bir örnekte hesaplamak ve sıcaklığın,
+  top-k'nın, top-p'nin ve min-p'nin dağılımı nasıl değiştirdiğini açıklamak;
+- sıcaklık ile şema kısıtını birbirinden ayırmak: birincisinin olasılık
+  kütlesini adaylar arasında taşıdığını, ikincisinin gramere uymayan adayları
+  erişilemez kıldığını, hiçbirinin değerin doğruluğunu sınamadığını göstermek;
+- desteklenen bir şemayla kısıtlı üretimi açıp gerçekten uygulandığını
+  sınamak; kesinti, ret ve uydurulan alanları ayrı ölçmek;
+- etiket logprob'larını sıralama ve çekimserlik için kullanmak, kalibrasyonu
+  ayrıca sınamak ve kapsamı doğrulukla birlikte raporlamak;
+- tekrar döngülerini ve akıştaki yarım çıktıyı, parametreleri rastgele
+  değiştirmek yerine nedenine göre teşhis etmek.
+
+::: {.callout-tip}
+## İlk okuma için kısa yol
+
+Bölümün ana fikrini şu sırayla okuyabilirsiniz:
+
+1. açılıştaki üç çıktı ve üç test;
+2. *Sonraki token nasıl seçilir* başlığında üç adaylı örnek, etkileşimli araç
+   ve *Sıcaklık ile şema kısıtı iki ayrı işlemdir* tablosu;
+3. *Modelin yazabileceklerini nasıl sınırlarız?* başlığında şekil; *Gerçekte
+   ne kazandırıyor* başlığında iki modelin tablosu ve üç bulgu; *Neyi
+   düzeltemez*;
+4. *Araç argümanlarını güvenilir kılmak*;
+5. *Logprob'lar, güven ve çekimserlik* başlığında *Ayırt ediyor*, *Kalibre
+   değil* başlığının ilk iki paragrafı ve çekimserlik tablosu;
+6. *Akış ve artımlı ayrıştırma*.
+
+Kapalı kutular ("İleri ayrıntı", "Bu kısmın sınırları"), beam araması ile
+min-p'nin ayrıntıları ve tekrar cezalarının formülü ikinci okumaya kalabilir.
+Kısıtlı üretimi yayına alacaksanız *Gerçekte ne kazandırıyor* başlığının
+*Bu kısmın sınırları* kutusunu atlamayın; ölçümlerin neyi kanıtlamadığı
+orada yazıyor.
 :::
-
-**Öğrenme hedefleri.** Bu bölümün sonunda:
-
-- her örnekleme parametresinin olasılık dağılımına ne yaptığını
-  açıklayabilirsiniz;
-- desteklenen bir şemayla tamamlanan çıktının biçimini kısıtlayabilir, kesinti
-  ve ret durumlarını ayrıca doğrulayabilirsiniz;
-- etiket logprob'larını (modelin token'lara verdiği log olasılıkları) sıralama,
-  yönlendirme ve çekimserlik için değerlendirebilir, güven yorumunu
-  kalibrasyonla sınayabilirsiniz;
-- tekrarı ve yozlaşmayı (degeneration: metnin kendini tekrar eden ya da
-  anlamsız bir çıktıya kayması) rastgele parametre ayarlamak yerine teşhis
-  edebilirsiniz.
-
-**Neye bakacağız.** Önce örnekleme politikaları: greedy, beam, sıcaklık ve
-top-k / top-p / min-p kesimleri. Sonra greedy'nin neden tekrar döngülerine
-girdiği ve yapı üretmeye başladığınızda alışıldık cezaların neden yanlış araç
-olduğu. Sonra kısıtlı kod çözme; bir gramerin geçersiz çıktıyı düşük olasılıklı
-değil, erişilemez kıldığı yer — iki model ve dört şemada karşılaştırıldı. Bir
-koşulda gözlenen doğruluk farkı 17,3 puan; şema geçerliliği ve görev doğruluğu
-birlikte değiştiği için bu farkın nedenini ayrıca incelemek gerekiyor. Sonra araç
-çağrıları; güçlü modeldeki iyi sonucun bile yetmediği durum. Sonra
-logprob'lar; iyi ayırt eden, kötü kalibre olan ve yine de tek bir eşik
-karşılığında tutulan maddelerde size doğruluk kazandıran şey. Son olarak da
-akış (streaming); yapılandırılmış çıktının istediği her şeyin tersini isteyen
-şey.
-
-## Greedy, beam, sıcaklık, top-k / top-p / min-p {#sec-cozumleme-ornekleme}
-
-Bir dil modelinin ileri geçişi bir **logit** vektörüyle biter — sözlükteki her
-token için bir ham puan. @sec-transformerlar'nin tamamı o vektörü üretmekle
-ilgiliydi. Bu puanlardan çıktı token'larını seçme işine **kod çözme**
-(decoding) diyoruz. Greedy ve beam araması belirlenimci arama yöntemleri;
-sıcaklık ve top-k/top-p ise örnekleme dağılımını belirleyen ayarlar. Bu adımda
-olan şey öğrenme değil, [çıkarım anında sizin kontrol ettiğiniz bir kod çözme
-politikası]{.hl}; model ağırlıklarını değiştirmez. Bu
-politika, çıktının karakterini çoğu insanın beklediğinden fazla değiştiriyor.
-
-- **Sıcaklık** $\tau$, softmax'tan önce logit'leri yeniden ölçekler:
-  $p_i \propto \exp(z_i/\tau)$. Düşük $\tau$ keskinleştirir, yüksek $\tau$
-  düzleştirir.
-- **Top-k** yalnızca en yüksek olasılıklı $k$ token'ı tutar, sonra yeniden
-  normalize eder.
-- **Top-p (nucleus)** token'ları olasılıklarına göre sıralayıp kümülatif
-  kütlesi en az $p$ olan en kısa ön eki tutar; kalan adayları sıfırlayıp
-  tutulanları yeniden normalize eder [@holtzman2020curious].
-
-**Bunların çalışma sırası önemlidir ve insanları asıl şaşırtan kısım da budur.**
-`transformers`'ta (5.x) tek bir kod çözme adımı şunu uygular: ham logit'lere
-tekrar cezası (ve no-repeat n-gram gibi diğer işlemciler), sonra sıcaklık,
-sonra top-k, sonra top-p, sonra min-p, sonra örnekleme. vLLM de önce cezaları
-— tekrar cezasının yanında frequency penalty (geçme sayısıyla büyüyen ceza) ve
-presence penalty (önceden geçen token'a sabit ceza) — ardından sıcaklığı
-uygular; ama min-p'yi top-k ve top-p'den *önce* çalıştırır. llama.cpp'nin varsayılan
-zincirinde ise sıcaklık bütün kesimlerden sonra, *en sonda* gelir. Yani sıra tek
-bir kütüphanenin içinde sabittir, kütüphaneler arasında değil. Sıcaklığın önce
-geldiği sıralamada bundan iki sonuç çıkıyor. Birincisi, sıcaklık top-p'den *önce* çalıştığı için sıcaklığı
-yükseltmek hangi token'ların çekirdeğe (nucleus) gireceğini değiştirir. Yani
-sıcaklığın "yalnızca kontrastı değiştirdiği, sıralamayı asla değiştirmediği"
-yolundaki yaygın iddia, tek başına pozitif bir sıcaklık için doğrudur — logit
-sırası korunur; ama kırpma da yapan bir hatta tutulan token kümesi değişebilir.
-"Argmax aynı kalır" ile "üretilen dağılım aynı kalır" farklı iddialardır. Aşağıdaki etkileşimli araç, çekirdeğe hangi token'ların girip
-çıktığını izlemenizi sağlıyor. İkincisi, cezalar (üç kütüphanenin varsayılan
-zincirinde de) sıcaklıktan *önce* çalıştığı için aynı ceza değeri $\tau =
-0{,}2$'de, $\tau = 1{,}5$'tekinden çok daha sert etki eder: ham logit'e
-toplamsal olarak uygulanan bir $\alpha$ cezası, sıcaklık ölçeklemesinden sonra
-$\alpha/\tau$ olur. İkisini
-birlikte ayarlıyorsanız önce sıcaklığı ayarlayın.
 
 ::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
+## Yöntem ve ortam notu
 
-- Buradaki sıralar belirtilen sürümlerin *varsayılan* zincirleri; llama.cpp'de
-  örnekleyici zinciri ayrıca değiştirilebiliyor. Kullandığınız kütüphaneye,
-  sürümüne ve yapılandırmasına bakın.
-- Deney koşusunun gerçek örnekleyici zincirini kaydedin.
+- **Ölçümler.** Bu bölümdeki ölçümler @sec-karsilastirma ve
+  @sec-siniflandirma ile aynı Türkçe ürün yorumu derleminde, dengeli bir
+  örneklem üzerinde yapıldı; doğruluk %50'lik bir tabana göre okunur. Kısıtlı
+  üretim deneyi 150, logprob ve çekimserlik deneyi 400 yorum kullanıyor.
+- **Modeller.** İki model bilerek kullanıldı: `qwen3.5:9b` ve `llama3.2:3b`.
+  *Gerçekte ne kazandırıyor* başlığındaki bulguya göre kısıtlı kod çözme
+  birinde neredeyse hiçbir şey kazandırmıyor, diğerinde çok şey
+  kazandırıyor. Logprob ölçümü yalnız `qwen3.5:9b` ile yapıldı.
+- **Yazılım.** `ollama` 0.24.0, Python 3.14.5.
+- **Model dosyaları.** Model etiketi tek başına dosyanın niceleme biçimini ve
+  digest'ini göstermez. Bu makinede bugün kurulu dosyalar `ollama show`'a göre
+  Q4_K_M nicelemeli (kimlikler `6488c96fa5fa` ve `a80c4f17acd5`), ama koşunun
+  aynı dosyalarla yapıldığı kaydedilmedi. Niceleme logit'leri ve olasılıkları
+  etkileyebileceği için @sec-cozumleme-logprob'teki kalibrasyon sayılarını
+  kullanılan model dosyası ve üretim ayarlarıyla birlikte yorumlayın.
+- **Gecikme.** Her gecikme rakamı bir dizüstü bilgisayardaki tek bir koşudan
+  geliyor. Isınma, yük ve önbellek hem saniyeleri hem oranları
+  etkileyebilir; ikisini de keşifsel gözlem olarak okuyun. Gecikmeyi
+  karşılaştırmak için her şema ve kipte tekrarlı ölçüm, ısınma koşulları ve
+  bir dağılım özeti gerekir.
+- **Öğretici örnekler.** Bilet ve `TR-42` örnekleri, üç adaylı logit örneği ve
+  etkileşimli aracın logit'leri temsilîdir; ölçüm değildir. Bu örneklerin
+  Python kodu Aralık 2026'da Python 3.13.13 ile (yalnız standart kütüphane)
+  çalıştırıldı ve basılan çıktılar o çalıştırmadan alındı.
 :::
 
-### Keşfedin: sıcaklık, top-k ve top-p
+## Sonraki token nasıl seçilir: greedy, beam, sıcaklık, top-k, top-p, min-p {#sec-cozumleme-ornekleme}
 
-Aşağıdaki araç, *"After the lecture, the students were completely ____"*
-("Dersten sonra öğrenciler tamamen ____") cümlesi için **temsili olarak
-seçilmiş 12 aday ve logit** kullanıyor. Gösterilen olasılıklar tam model
-sözlüğündeki gerçek olasılıklar değil; sıcaklığın, top-k'nın ve top-p'nin bu
-küçük aday kümesindeki etkisini göstermek için.
-Örnek İngilizce, çünkü adayların her biri tek bir token; Türkçede
+Açılıştaki asistan `{"adet": ` yazdı ve sıradaki token'ı seçecek. Bir dil
+modelinin ileri geçişi bu noktada bir **logit** vektörüyle biter: sözlükteki
+her token için bir ham puan. Puanlar herhangi bir gerçek sayı olabilir.
+Softmax onları toplamı 1 olan olasılıklara çevirir:
+
+$$
+p_i = \frac{\exp(z_i)}{\sum_j \exp(z_j)}
+$$
+
+Burada $z_i$, $i$ token'ının logit'i; $p_i$ ise o token'ın sıradaki token
+olma olasılığı. @sec-transformerlar'nin tamamı bu vektörü üretmekle
+ilgiliydi. Bu puanlardan çıktı token'larını seçme işine
+[kod çözme](#gloss-decoding){#term-decoding .term-ref} (decoding) diyoruz. Bu
+adımda öğrenme yok: [kod çözme, çıkarım anında sizin seçtiğiniz bir
+politikadır ve model ağırlıklarını değiştirmez]{.hl}. Yine de çıktının
+karakterini çoğu insanın beklediğinden fazla etkiler.
+
+::: {#gloss-decoding .column-margin .term-gloss}
+**decoding** (kod çözme): modelin her adımdaki puanlarından gerçek token'ları
+seçmek. Öğrenme değil, çıkarım anındaki bir politikadır; aynı model farklı kod
+çözme ayarlarıyla farklı metinler üretir.
+[↩](#term-decoding){.term-back}
+:::
+
+Üç aday üzerinde görelim. Logit'ler temsilî: `2` için 2,0; `20` için 1,2;
+açılış tırnağı `"` için 0,7. Tırnak, `"iki"` gibi bir metin değerinin ilk
+token'ıdır. Kod aynı logit'leri üç sıcaklıkta olasılığa çeviriyor; son üç
+satır, tırnağı yasaklayan bir şema maskesi eklenince ne olduğunu gösteriyor.
+
+```python
+import math
+
+# '{"adet": ' yazıldıktan sonra üç aday ve temsilî logit'leri
+adaylar = {"2": 2.0, "20": 1.2, '"': 0.7}
+
+def olasiliklar(logitler, tau):
+    w = {t: math.exp(z / tau) for t, z in logitler.items()}
+    Z = sum(w.values())
+    return {t: v / Z for t, v in w.items()}
+
+for tau in (0.5, 1.0, 2.0):
+    p = olasiliklar(adaylar, tau)
+    print(f"τ = {tau:<4}", "  ".join(f"{t:>3}: {v:.3f}" for t, v in p.items()))
+
+# şema maskesi: adet tam sayı olmalı, '"' ile başlayan devam yasak
+maskeli = {t: z for t, z in adaylar.items() if t != '"'}
+for tau in (0.5, 1.0, 2.0):
+    p = olasiliklar(maskeli, tau)
+    print(f"maske + τ = {tau:<4}", "  ".join(f"{t:>3}: {v:.3f}" for t, v in p.items()))
+```
+
+```text
+τ = 0.5    2: 0.784   20: 0.158    ": 0.058
+τ = 1.0    2: 0.581   20: 0.261    ": 0.158
+τ = 2.0    2: 0.456   20: 0.306    ": 0.238
+maske + τ = 0.5    2: 0.832   20: 0.168
+maske + τ = 1.0    2: 0.690   20: 0.310
+maske + τ = 2.0    2: 0.599   20: 0.401
+```
+
+Bu tablo üç örnekleme ayarının ne yaptığını görmek için yeterli:
+
+- **[Sıcaklık](#gloss-temperature){#term-temperature .term-ref}** $\tau$, softmax'tan önce logit'leri böler:
+  $p_i \propto \exp(z_i/\tau)$. $\tau < 1$ dağılımı keskinleştirir; τ = 0,5'te
+  `2`'nin payı %78,4'e çıkıyor. $\tau > 1$ düzleştirir; τ = 2'de `20` %30,6,
+  tırnak %23,8 alıyor. Sınır durumları: $\tau \to 0$'da bütün kütle en yüksek
+  logit'e gider (greedy), $\tau \to \infty$'da her aday 1/3 alır. Pozitif bir
+  sıcaklık tek başına sıralamayı değiştirmez; `2` her τ'da en olası aday.
+- **Top-k** yalnız en olası $k$ adayı tutar ve kalanları yeniden normalize
+  eder. $k = 2$ burada `2` ile `20`'yi tutar.
+- **Top-p (nucleus)** adayları olasılığa göre sıralar ve kümülatif kütlesi en
+  az $p$ olan en kısa ön eki tutar [@holtzman2020curious]. τ = 1 ve
+  $p = 0{,}8$'de `2` ile `20` birlikte 0,842 taşıdığı için tırnak kesilir.
+  τ = 2'de aynı iki adayın toplamı 0,762'ye düşer ve tırnak çekirdeğe
+  (nucleus) geri girer.
+
+::: {#gloss-temperature .column-margin .term-gloss}
+**temperature** (sıcaklık): softmax'tan önce logit'lerin bölündüğü pozitif
+sayı. Küçük değer dağılımı keskinleştirir, büyük değer düzleştirir. Tek başına
+adayların sırasını değiştirmez ve hangi adayın geçerli olduğunu bilmez.
+[↩](#term-temperature){.term-back}
+:::
+
+Son gözlem bölümün geri kalanı için önemli. Top-p tırnağı bir sıcaklıkta kesti,
+ötekinde tuttu; çünkü yalnız olasılık sırasına bakıyor ve hangi adayın şemaya
+uyduğunu bilmiyor. Çıktının son üç satırı başka bir işlemi gösteriyor: maske
+tırnağın payını her sıcaklıkta sıfırlıyor. `20`'nin payını ise hiçbir
+sıcaklıkta sıfırlamıyor; τ = 2'de %40,1'e çıkıyor. Maskenin mekanizmasını
+@sec-cozumleme-kisitli'te açacağız.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: işlemlerin sırası kütüphaneden kütüphaneye değişir
+
+`transformers`'ta (5.x) tek bir kod çözme adımı şunu uygular: ham logit'lere
+tekrar cezası ve no-repeat n-gram gibi diğer işlemciler, sonra sıcaklık,
+top-k, top-p, min-p ve en son örnekleme. vLLM de önce cezaları, ardından
+sıcaklığı uygular; cezalar arasında tekrar cezasının yanında frequency
+penalty (geçme sayısıyla büyüyen ceza) ve presence penalty (önceden geçen
+token'a sabit ceza) da var. Ama vLLM min-p'yi top-k ve top-p'den *önce*
+çalıştırır. llama.cpp'nin varsayılan zincirinde ise sıcaklık bütün
+kesimlerden sonra, *en sonda* gelir. Sıra tek bir kütüphanenin içinde
+sabittir, kütüphaneler arasında değil.
+
+Sıcaklığın kesimlerden önce geldiği sıralamada bundan iki sonuç çıkar.
+Birincisi, sıcaklığı yükseltmek hangi token'ların çekirdeğe gireceğini
+değiştirir; yukarıda τ = 2'de tırnağın top-p 0,8 çekirdeğine geri girmesi
+bunun küçük bir örneği. "Sıcaklık yalnız kontrastı değiştirir, sıralamayı
+değiştirmez" iddiası tek başına pozitif bir sıcaklık için doğrudur; kırpma da
+yapan bir işlem hattında tutulan token kümesi değişebilir. "Argmax aynı
+kalır" ile "üretilen dağılım aynı kalır" farklı iddialardır.
+
+İkincisi, cezalar üç kütüphanenin varsayılan zincirinde de sıcaklıktan önce
+çalıştığı için aynı ceza değeri $\tau = 0{,}2$'de, $\tau = 1{,}5$'tekinden çok
+daha sert etki eder. Ham logit'e toplamsal olarak uygulanan bir $\alpha$
+cezası, sıcaklık ölçeklemesinden sonra $\alpha/\tau$ olur. İkisini birlikte
+ayarlıyorsanız önce sıcaklığı ayarlayın.
+
+Buradaki sıralar belirtilen sürümlerin *varsayılan* zincirleri; llama.cpp'de
+örnekleyici zinciri ayrıca değiştirilebiliyor. Kullandığınız kütüphaneye,
+sürüme ve yapılandırmaya bakın ve deney koşusunun gerçek örnekleyici
+zincirini kaydedin.
+:::
+
+### Kendiniz deneyin: olasılık kütlesi nereye gidiyor?
+
+Aşağıdaki araç aynı hesabı on iki aday üzerinde yapıyor ve iki senaryo
+sunuyor. **Bilet** senaryosu açılıştaki `{"adet": ` adımı. İlk üç adayın
+logit'leri yukarıdaki örnekle aynı; dokuz aday daha eklendi. Adaylar dört
+gruba ayrılıyor: doğru değer (`2`), doğru tipte yanlış değer (`20`, `1`,
+`3`, `22`), yanlış tip (`"`, `true`, `null`, `[`) ve JSON'ı bozan devamlar
+(tırnaksız `iki`, `}`, `,`). **Açık uçlu** senaryo, *"After the lecture, the
+students were completely ____"* ("Dersten sonra öğrenciler tamamen ____")
+cümlesinin on iki devamını kullanıyor; orada tek bir doğru cevap yok. Bu
+örnek İngilizce, çünkü adayların her biri tek bir token. Türkçede
 "yorulmuşlardı" gibi bir devam çoğu tokenizer'da birkaç alt kelime token'ına
-bölünür ve aynı politika her parçada yeniden uygulanır. Gri çubuklar o anki sıcaklıktaki softmax
-dağılımını herhangi bir kesimden önce, turkuaz çubuklar ise örnekleme
-politikanızdan geçen token'ları, yeniden normalize edilmiş hâliyle gösteriyor.
-Bu görselleştirmede top-p eşiği, önce top-k ile tutulan adayların **yeniden
-normalize edilmiş** kütlesi üzerinde hesaplanıyor; gerçek bir uygulamada aday
-sözlüğü, işlem sırası ve etkin örnekleyiciler farklıysa tutulan küme de farklı
-olabilir. $\tau = 0{,}2$ deneyin, sonra $\tau = 1{,}8$. Sonra kuyruğu top-p $=
-0{,}6$ ile kesin.
+bölünür ve aynı politika her parçada yeniden uygulanır. İki senaryonun
+logit'leri de temsilî; gerçek bir modelin tam sözlüğündeki olasılıklar değil.
+
+Soluk çubuklar yalnız sıcaklık uygulanmış softmax'ı gösteriyor. Renkli
+çubuklar örnekleyicinin gerçekten çekeceği dağılım: önce şema maskesi
+(açıksa), sonra top-k, sonra top-p, en sonda yeniden normalleştirme. Top-p
+eşiği, top-k'dan geçen adayların yeniden normalize edilmiş kütlesi üzerinde
+hesaplanıyor. Altındaki tablo aynı kütleyi gruplara göre topluyor.
+
+**Önce tahmin edin.** Bilet senaryosunda τ'yu 1,0'dan 1,8'e çıkarınca `2`'nin
+payı ne olur ve kaybettiği kütle hangi gruplara gider? Şema maskesini açınca
+`20`'nin payı sıfıra iner mi? Cevaplarınızı yazın, sonra şu sırayla deneyin:
+τ = 0,2 ve τ = 1,8; sonra τ = 1,8'de maskeyi açın; en son maskeyi kapatıp
+τ = 1'de top-p'yi 0,6'ya indirin.
 
 ::: {.anlp-widget}
 ```{=html}
-<div class="widget-title">Örnekleme politikası aracı — aynı logit'ler, yeniden biçimlenmiş</div>
+<div class="widget-title">Örnekleme politikası aracı: aynı logit'ler, farklı kesimler, olasılık kütlesi nereye gidiyor?</div>
 ```
 
+```{ojs}
+//| echo: false
+figVars = Generators.observe(notify => {
+  // Tema renklerini okur; okur açık/koyu tema düğmesine bastığında grafik
+  // yeniden çizilsin diye body sınıfını izler.
+  const read = () => {
+    const probe = document.querySelector(".anlp-widget") ?? document.body;
+    const cs = getComputedStyle(probe);
+    const v = n => (cs.getPropertyValue(n) || "").trim();
+    notify({
+      ink:     v("--fig-ink")     || "#1A1F33",
+      muted:   v("--fig-muted")   || "#5B6272",
+      accent:  v("--fig-accent")  || "#0E7C7B",
+      rose:    v("--fig-rose")    || "#B3453E",
+      warm:    v("--fig-warm")    || "#C08A3E",
+      navy:    v("--fig-navy")    || "#1F4E79",
+      border:  v("--fig-border")  || "#D9DEE5",
+      surface: v("--fig-surface") || "#FFFFFF"
+    });
+  };
+  read();
+  const later = () => setTimeout(read, 50);
+  const mo = new MutationObserver(later);
+  mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  return () => mo.disconnect();
+})
+```
+
+```{ojs}
+//| echo: false
+viewof samplingScenario = Inputs.radio(new Map([
+  ["Bilet: {\"adet\": sonrası (tek doğru cevap)", "bilet"],
+  ["Açık uçlu cümle (birçok iyi devam)", "acik"]
+]), { value: "bilet", label: "Senaryo" })
+```
 ```{ojs}
 //| echo: false
 viewof temperature = Inputs.range([0.1, 2.0], { value: 1.0, step: 0.05, label: "Sıcaklık τ" })
@@ -139,146 +380,277 @@ viewof topK = Inputs.range([1, 12], { value: 12, step: 1, label: "Top-k" })
 //| echo: false
 viewof topP = Inputs.range([0.05, 1.0], { value: 1.0, step: 0.05, label: "Top-p (nucleus)" })
 ```
-
 ```{ojs}
 //| echo: false
-samplingDist = {
-  const candidates = [
-    { token: "exhausted",   logit:  4.2 },
-    { token: "confused",    logit:  3.7 },
-    { token: "silent",      logit:  3.1 },
-    { token: "inspired",    logit:  2.9 },
-    { token: "lost",        logit:  2.5 },
-    { token: "quiet",       logit:  2.2 },
-    { token: "bored",       logit:  1.8 },
-    { token: "energized",   logit:  1.4 },
-    { token: "hungry",      logit:  1.0 },
-    { token: "transformed", logit:  0.5 },
-    { token: "purple",      logit: -0.5 },
-    { token: "recursive",   logit: -1.2 }
-  ];
-
-  // 1) sıcaklıkla ölçeklenmiş softmax
-  const ws = candidates.map(d => Math.exp(d.logit / temperature));
-  const Z = ws.reduce((a, b) => a + b, 0);
-  let rows = candidates
-    .map((d, i) => ({ ...d, p: ws[i] / Z }))
-    .sort((a, b) => b.p - a.p);
-
-  // 2) top-k süzgeci
-  rows = rows.map((d, i) => ({ ...d, kept: i < topK }));
-
-  // 3) top-k'dan geçenler üzerinde top-p (nucleus) süzgeci;
-  //    kütle, toplamı 1 olacak biçimde yeniden normalize edilmiş top-k kümesinde ölçülür
-  const massK = rows.filter(d => d.kept).reduce((a, d) => a + d.p, 0);
-  let cum = 0;
-  rows = rows.map(d => {
-    const before = cum;
-    if (d.kept) cum += d.p / massK;
-    return { ...d, kept: d.kept && before < topP };
-  });
-
-  // 4) geçenleri yeniden normalize et
-  const Zk = rows.filter(d => d.kept).reduce((a, d) => a + d.p, 0) || 1;
-  return rows.map(d => ({ ...d, pFinal: d.kept ? d.p / Zk : 0 }));
-}
+viewof schemaMask = Inputs.toggle({ label: "Şema maskesi (adet tam sayı)", value: false })
 ```
 
 ```{ojs}
 //| echo: false
-Plot.plot({
-  width: 640,
-  height: 380,
-  marginLeft: 100,
-  x: {
-    label: "P(sonraki token)",
-    domain: [0, Math.max(0.4, ...samplingDist.map(d => d.pFinal), ...samplingDist.map(d => d.p)) * 1.15],
-    tickFormat: d => "%" + Math.round(d * 100)
-  },
-  y: { domain: samplingDist.map(d => d.token), label: null },
-  marks: [
-    Plot.barX(samplingDist, { y: "token", x: "p", fill: "#D4DADF" }),
-    Plot.barX(samplingDist.filter(d => d.kept), { y: "token", x: "pFinal", fill: "#0E7C7B" }),
-    Plot.text(samplingDist.filter(d => d.kept), {
-      y: "token", x: "pFinal",
-      text: d => "%" + (d.pFinal * 100).toFixed(1).replace(".", ","),
-      dx: 6, textAnchor: "start", fill: "#5B6272", fontSize: 11
-    }),
-    Plot.ruleX([0])
+samplingCats = ({
+  bilet: [
+    { cat: "dogru", ad: "doğru değer",             color: "accent" },
+    { cat: "deger", ad: "doğru tip, yanlış değer", color: "warm" },
+    { cat: "tip",   ad: "yanlış tip",              color: "rose" },
+    { cat: "bozuk", ad: "bozuk JSON",              color: "navy" }
+  ],
+  acik: [
+    { cat: "uygun",    ad: "bağlama uyan",   color: "accent" },
+    { cat: "uygunsuz", ad: "bağlama uymayan", color: "rose" }
   ]
 })
 ```
 
 ```{ojs}
 //| echo: false
-md`Bu politikadan 12 aday token'ın **${samplingDist.filter(d => d.kept).length}
-tanesi** süzgeçten geçiyor. Gri = τ = ${temperature.toFixed(2).replace(".", ",")} için, kesimden önceki softmax;
-turkuaz = yeniden normalize edilmiş örnekleme dağılımı.`
+samplingDist = {
+  const scenarios = {
+    bilet: [
+      { token: "2",    logit:  2.0, cat: "dogru" },
+      { token: "20",   logit:  1.2, cat: "deger" },
+      { token: "\"",   logit:  0.7, cat: "tip" },
+      { token: "1",    logit:  0.3, cat: "deger" },
+      { token: "iki",  logit:  0.1, cat: "bozuk" },
+      { token: "3",    logit: -0.2, cat: "deger" },
+      { token: "true", logit: -0.5, cat: "tip" },
+      { token: "null", logit: -0.8, cat: "tip" },
+      { token: "22",   logit: -1.0, cat: "deger" },
+      { token: "}",    logit: -1.3, cat: "bozuk" },
+      { token: "[",    logit: -1.6, cat: "tip" },
+      { token: ",",    logit: -2.0, cat: "bozuk" }
+    ],
+    acik: [
+      { token: "exhausted",   logit:  4.2, cat: "uygun" },
+      { token: "confused",    logit:  3.7, cat: "uygun" },
+      { token: "silent",      logit:  3.1, cat: "uygun" },
+      { token: "inspired",    logit:  2.9, cat: "uygun" },
+      { token: "lost",        logit:  2.5, cat: "uygun" },
+      { token: "quiet",       logit:  2.2, cat: "uygun" },
+      { token: "bored",       logit:  1.8, cat: "uygun" },
+      { token: "energized",   logit:  1.4, cat: "uygun" },
+      { token: "hungry",      logit:  1.0, cat: "uygun" },
+      { token: "transformed", logit:  0.5, cat: "uygun" },
+      { token: "purple",      logit: -0.5, cat: "uygunsuz" },
+      { token: "recursive",   logit: -1.2, cat: "uygunsuz" }
+    ]
+  };
+  const cands = scenarios[samplingScenario];
+  const maskOn = schemaMask && samplingScenario === "bilet";
+  const intOK = new Set(["2", "20", "1", "3", "22"]);
+
+  // 0) sıcaklıkla ölçeklenmiş softmax (soluk çubuklar: maske ve kesim yokken)
+  const ws = cands.map(d => Math.exp(d.logit / temperature));
+  const Z = ws.reduce((a, b) => a + b, 0);
+  let rows = cands
+    .map((d, i) => ({ ...d, p: ws[i] / Z, allowed: !maskOn || intOK.has(d.token) }))
+    .sort((a, b) => b.p - a.p);
+
+  // 1) şema maskesi: izin verilmeyenlerin logit'i −∞, kalanlar yeniden normalize
+  const Za = rows.filter(d => d.allowed).reduce((a, d) => a + d.p, 0);
+  rows = rows.map(d => ({ ...d, pa: d.allowed ? d.p / Za : 0 }));
+
+  // 2) top-k: izinli adaylardan en olası k tanesi
+  let rank = 0;
+  rows = rows.map(d => {
+    const keep = d.allowed && rank < topK;
+    if (d.allowed) rank += 1;
+    return { ...d, kept: keep };
+  });
+
+  // 3) top-p: top-k'dan geçenlerin yeniden normalize edilmiş kütlesinde
+  const massK = rows.filter(d => d.kept).reduce((a, d) => a + d.pa, 0);
+  let cum = 0;
+  rows = rows.map(d => {
+    const before = cum;
+    if (d.kept) cum += d.pa / massK;
+    return { ...d, kept: d.kept && before < topP };
+  });
+
+  // 4) geçenleri yeniden normalize et
+  const Zk = rows.filter(d => d.kept).reduce((a, d) => a + d.pa, 0) || 1;
+  return rows.map(d => ({
+    ...d,
+    pFinal: d.kept ? d.pa / Zk : 0,
+    status: !d.allowed ? "maske" : (d.kept ? "" : "kesildi")
+  }));
+}
+```
+
+```{ojs}
+//| echo: false
+{
+  const cats = samplingCats[samplingScenario];
+  const col = Object.fromEntries(cats.map(c => [c.cat, figVars[c.color]]));
+  const W = Math.max(300, Math.min(640, width));
+  const pct = v => "%" + (v * 100).toFixed(1).replace(".", ",");
+  return Plot.plot({
+    width: W,
+    height: 24 * samplingDist.length + 44,
+    marginLeft: samplingScenario === "bilet" ? 44 : 90,
+    marginRight: 64,
+    style: { background: "transparent", color: figVars.ink, fontSize: "12px" },
+    ariaLabel: "Her aday token için olasılık çubukları: soluk çubuk yalnız sıcaklık uygulanmış olasılık, renkli çubuk maske, top-k ve top-p sonrasında örneklenecek olasılık; kesilen ya da maskelenen adayların yanında kesildi ya da maske yazar.",
+    x: { domain: [0, 1], label: null, ticks: W < 420 ? 3 : 5, tickFormat: d => "%" + Math.round(d * 100) },
+    y: { domain: samplingDist.map(d => d.token), label: null },
+    marks: [
+      Plot.barX(samplingDist, { y: "token", x: "p", fill: figVars.muted, fillOpacity: 0.28, insetTop: 2, insetBottom: 2 }),
+      Plot.barX(samplingDist.filter(d => d.kept), { y: "token", x: "pFinal", fill: d => col[d.cat], insetTop: 6, insetBottom: 6 }),
+      Plot.text(samplingDist, {
+        y: "token", x: d => Math.max(d.p, d.pFinal),
+        text: d => d.kept ? pct(d.pFinal) : d.status,
+        dx: 5, textAnchor: "start", fontSize: 11,
+        fill: d => d.kept ? figVars.ink : figVars.muted
+      }),
+      Plot.ruleX([0], { stroke: figVars.muted })
+    ]
+  });
+}
+```
+
+```{ojs}
+//| echo: false
+{
+  const cats = samplingCats[samplingScenario];
+  const pct = v => "%" + (v * 100).toFixed(1).replace(".", ",");
+  const groups = cats.map(c => {
+    const items = samplingDist.filter(d => d.cat === c.cat);
+    return {
+      ...c,
+      toks: items.map(d => d.token).join("  "),
+      before: items.reduce((a, d) => a + d.p, 0),
+      after: items.reduce((a, d) => a + d.pFinal, 0)
+    };
+  });
+  const kept = samplingDist.filter(d => d.kept).length;
+  const mass = c => samplingDist.filter(d => d.cat === c).reduce((a, d) => a + d.pFinal, 0);
+  const note = samplingScenario === "bilet"
+    ? (schemaMask
+        ? "Şema maskesi açık: yanlış tip ve bozuk JSON hiçbir sıcaklıkta kütle almaz, ama 20 ve öteki yanlış sayılar hâlâ seçilebilir."
+        : `Yanlış tip ve bozuk JSON birlikte ${pct(mass("tip") + mass("bozuk"))} alıyor; bunları ancak şema maskesi sıfırlar.`)
+    : (schemaMask
+        ? "Bu senaryoda şema yok; maske düğmesi etkisiz."
+        : "Burada tek doğru cevap yok; yüksek sıcaklık kütleyi bağlama uyan devamlar arasında yayar.");
+  const cell = "padding:0.25rem 0.4rem; border-top:1px solid var(--fig-border); vertical-align:top;";
+  return html`<div style="font-size:0.88rem; line-height:1.45; margin-top:0.3rem;">
+    <p style="margin:0 0 0.4rem 0;">12 adaydan <b>${kept}</b> tanesi örneklenebilir. ${note}</p>
+    <table style="width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums;">
+      <thead><tr>
+        <th style="text-align:left; padding:0.2rem 0.4rem;">grup ve adaylar</th>
+        <th style="text-align:right; padding:0.2rem 0.4rem;">yalnız τ</th>
+        <th style="text-align:right; padding:0.2rem 0.4rem;">politika sonrası</th>
+      </tr></thead>
+      <tbody>${groups.map(g => html`<tr>
+        <td style="${cell}">
+          <span style="display:inline-block; width:0.75em; height:0.75em; border-radius:2px; margin-right:0.35em; vertical-align:-0.05em; background:var(--fig-${g.color});"></span>${g.ad}
+          <div style="font-family:var(--bs-font-monospace, monospace); color:var(--fig-muted); font-size:0.85em;">${g.toks}</div>
+        </td>
+        <td style="${cell} text-align:right;">${pct(g.before)}</td>
+        <td style="${cell} text-align:right;"><b>${pct(g.after)}</b></td>
+      </tr>`)}</tbody>
+    </table>
+  </div>`;
+}
 ```
 :::
 
-Düşük bir sıcaklığın *yapmadığı* şeye dikkat edin: sıralamayı değiştirmez,
-olasılık farklarını büyütür. Top-k ve top-p ise örneklenebilecek adayları
-sınırlayan sert kesimlerdir: yorgun öğrenciler hakkındaki bir cümlede
-`recursive` gibi düşük olasılıklı, uygunsuz devamları azaltabilirler, ama doğru
-bir devamı da kesebilirler. Etkiyi görev çıktılarıyla birlikte
-değerlendirin. Bu üçlü, buradan sonraki her uygulamalı sistemde
-elinizdeki en ucuz ayar düğmesidir.
+**Ne gözlediniz?** Varsayılan ayarda (τ = 1, maske kapalı) kütlenin %41,0'ı
+doğru değere, %32,5'i doğru tipte yanlış değerlere, %18,1'i yanlış tipe,
+%8,4'ü bozuk JSON'a gidiyor. τ = 0,2'de `2` %98,0 alıyor: sıralama değişmedi,
+farklar büyüdü. τ = 1,8'de `2`'nin payı %23,7'ye düşüyor; yanlış tip ve bozuk
+JSON birlikte %40,3'e çıkıyor. Kaybedilen kütle kuyruğa dağıldı. Maskeyi
+açtığınızda son iki grup her sıcaklıkta sıfırlanıyor; ama τ = 1,8'de `20` ve
+öteki yanlış sayılar birlikte %60,2 alıyor. τ = 1'de top-p = 0,6 yalnız üç aday
+tutuyor: `2`, `20` ve tırnak. Kuyruktaki bozuk adaylar gitti, yanlış tipteki
+tırnak kaldı; top-p şemaya değil olasılığa bakıyor. Top-k = 3 de aynı üç adayı
+tutar ve yukarıdaki üç adaylı tabloya döner (%58,1 / %26,1 / %15,8).
+
+Açık uçlu senaryoda aynı τ = 1,8 başka bir anlam taşıyor. Kütle bağlama uyan
+on devam arasında yayılıyor (%97,2); uymayan `purple` ile `recursive` yalnız
+%2,8 alıyor. Orada çeşitlilik istenen bir şey olabilir. Bilet kaydında ise
+yayılan kütle yanlış değer demek.
+
+### Sıcaklık ile şema kısıtı iki ayrı işlemdir
+
+Araçtaki iki düğme sık karıştırılır, çünkü ikisi de "geçersiz çıktıyı
+azaltır". Ama farklı yerlerde, farklı nesneler üzerinde çalışırlar.
+Doğrulayıcıyı da eklediğimizde açılıştaki üç testin her biri bir katmana
+oturuyor:
+
+| İşlem | Ne zaman çalışır | Neyi değiştirir | Neyi değiştiremez |
+|:--|:--|:--|:--|
+| Sıcaklık, top-k, top-p, min-p | Her adımda, logit'ler olasılığa çevrilirken | Kütlenin adaylar arasındaki dağılımını ve olasılık sırasına göre hangi adayların örneklenebileceğini | Şemayı bilmez: olası ama geçersiz bir adayı tutabilir, olası olmayan ama geçerli bir adayı kesebilir |
+| Şema maskesi (kısıtlı kod çözme) | Her adımda, örneklemeden önce | Gramere uymayan token'ları erişilemez kılar | Biçimce geçerli adaylar arasındaki seçimi: `2` ile `20` ikisi de tam sayıdır |
+| Doğrulayıcı (uygulama kodu) | Üretim bittikten sonra | Kaynakla ya da iş kuralıyla uyuşmayan kaydı reddeder | Modelin dağılımını; yalnız sonucu kabul ya da reddeder |
+
+: Üç katman, üç ayrı iş {tbl-colwidths="[22,22,30,26]"}
+
+Pratik sonuç şu: düşük sıcaklık geçersiz çıktının *olasılığını* azaltır ama
+sıfırlamaz. Maske sıfırlar, ama yalnız biçim için. Biri ötekinin yerine
+geçmez. Sıcaklığı sıfıra çekip şemayı açtığınızda bile modelin en olası
+devamı `20` ise her seferinde `20` alırsınız; bunu yalnız üçüncü katman
+yakalar.
 
 ### Greedy, beam ve min-p
 
-Tabloyu üç politika daha tamamlıyor.
-
 **Greedy** (açgözlü) kod çözme her adımda argmax'ı, yani en olası token'ı
-alır. Sıcaklığın 0'a gittiği limit durumudur. Tek bir kısa etiket ya da sıkı
-bir biçim istenen görevlerde yararlı bir başlangıçtır; ama en yüksek olasılıklı
-devamın doğru olacağını garanti etmez.
-(Sıfıra bölme tanımsız olduğundan API'ler "sıcaklık 0" isteğini greedy
-kod çözme olarak uygular. Buna rağmen barındırılan bir API her seferinde aynı
-metni döndürmeyebilir: GPU'da isteklerin batch (toplu işlem) hâlinde işlenmesi ve
-kayan nokta yuvarlamaları, neredeyse eşit olasılıklı iki token arasındaki
-sırayı değiştirebilir; tek bir token farklı çıktığında da metnin geri kalanı
-değişir. Sabit bir seed (tohum) da bunu tek başına çözmez: seed yalnızca
-örneklemenin rastgele çekilişlerini sabitler, batch bileşimini, donanımı ya da
-kütüphane sürümünü sabitlemez.)
+alır; sıcaklığın sıfıra gittiği limit durumudur. Tek bir kısa etiket ya da
+sıkı bir biçim istenen görevlerde iyi bir başlangıçtır, ama en olası devamın
+doğru olacağını garanti etmez. Sıfıra bölme tanımsız olduğundan API'ler
+"sıcaklık 0" isteğini greedy kod çözme olarak uygular. Buna rağmen
+barındırılan bir API her seferinde aynı metni döndürmeyebilir. GPU'da
+isteklerin batch (toplu işlem) hâlinde işlenmesi ve kayan nokta
+yuvarlamaları, neredeyse eşit olasılıklı iki token arasındaki sırayı
+değiştirebilir; tek bir token farklı çıktığında metnin geri kalanı da
+değişir. Sabit bir seed (tohum) bunu tek başına çözmez: seed yalnız
+örneklemenin rastgele çekilişlerini sabitler; batch bileşimini, donanımı ya
+da kütüphane sürümünü sabitlemez.
 
-**Beam search** (ışın araması) en iyi *k* kısmi diziyi (*k*'ye *beam genişliği* denir) tutup
-hepsini genişletir; böylece her adımda en iyi token'ı seçmek yerine olasılığı
-yüksek bir *bütün diziyi* arar. Yine de genişliği sınırlı bir arama olduğu için
-en olası tek diziyi kaçırabilir.
+**Beam search** (ışın araması) her adımda en iyi $k$ kısmi diziyi
+($k$'ye *beam genişliği* denir) tutup hepsini genişletir. Böylece her adımda
+en iyi token'ı seçmek yerine olasılığı yüksek bir *bütün diziyi* arar.
+Çeviride yaygındır, sohbette pek kullanılmaz; @sec-makine-cevirisi
+genişliği artırmanın getirisinin hızla azaldığını ölçtü.
 
-@sec-makine-cevirisi bunu çeviri üzerinde düzgün biçimde ölçüyor ve
-bulgularından ikisini burada da hatırlatmakta yarar var. Kazançlar hızla azalıyor — beam 1'den 2'ye +0,61 BLEU,
-beam 2'den 64'e yedi kat hesaplama karşılığında yalnızca +0,57 daha. Beam'i
-genişletmenin çıktıyı *kötüleştirdiği* yolundaki yaygın uyarı ("beam search
-laneti") ise bu koşuda görünmedi; kod çözücünün arama sırasında uzunluğa göre
-normalize etmesi olası bir neden. Daha
-geniş arama en olası diziyi bulma şansını artırabilir, ama görev ölçütünü
-zorunlu olarak iyileştirmez. Uzunluk normalleştirmesinin en basit biçimi bir
-aday dizinin log olasılığını uzunluğuna böler (uygulamalar farklı cezalar da
-kullanır). Bu yapılmazsa her ek token toplam puana negatif
-bir log olasılık daha ekler ve arama gereğinden kısa çıktıları kayırır.
+**Min-p** [@nguyen2024minp] daha yeni bir kesimdir. Top-p sabit bir
+*kütle*, top-k sabit bir *sayı* tutar. Min-p ise olasılığı en üst token'ın
+olasılığının belirli bir kesrine (örneğin %10'una) en az eşit olan her
+token'ı tutar. Böylece kesim dağılımın biçimine uyar: model eminken az,
+kararsızken çok aday kalır.
 
-**Min-p** [@nguyen2024minp] daha yeni bir kesimdir. Top-p sabit bir *kütle*,
-top-k sabit bir *sayı* tutarken min-p, olasılığı en üst token'ın olasılığının
-belirli bir kesrine en az eşit olan her token'ı tutar:
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: beam aramasının ölçülmüş getirisi ve min-p'nin eşiği
+
+**Beam araması.** Genişliği sınırlı bir arama olduğu için beam search en
+olası tek diziyi de kaçırabilir. @sec-makine-cevirisi bunu çeviri üzerinde
+ölçtü ve iki bulgusu burada da işe yarıyor. Kazançlar hızla azalıyor: beam
+1'den 2'ye +0,61 BLEU, beam 2'den 64'e yedi kat hesaplama karşılığında
+yalnız +0,57 daha. Beam'i genişletmenin çıktıyı *kötüleştirdiği* yolundaki
+yaygın uyarı ("beam search laneti") ise o koşuda görünmedi; kod çözücünün
+arama sırasında uzunluğa göre normalize etmesi olası bir neden. Daha geniş
+arama en olası diziyi bulma şansını artırabilir, ama görev ölçütünü zorunlu
+olarak iyileştirmez.
+
+Uzunluk normalleştirmesinin en basit biçimi bir aday dizinin log
+olasılığını uzunluğuna böler; uygulamalar farklı cezalar da kullanır. Bu
+yapılmazsa her ek token toplam puana negatif bir log olasılık daha ekler ve
+arama gereğinden kısa çıktıları kayırır.
+
+**Min-p'nin eşiği.** Kural şu:
 
 $$
 p_i \;\ge\; m \cdot \max_j p_j \quad\Longrightarrow\quad i \text{ tutulur}
 $$
 
-Bu, kesimi bir sabite göre değil, dağılımın biçimine göre uyarlar. $m$ için
-tipik değerler 0,05–0,1'dir: $m = 0{,}1$ iken en üst token 0,6 ise 0,06'nın
-altındaki her token kesilir.
-
-Model emin olduğunda (örneğin bir token'ın olasılığı 0,9 ve $m = 0{,}1$ iken)
-eşik 0,09 olur; kalan 0,1'lik kütlede bu eşiği geçebilecek en fazla bir aday
-daha bulunabilir, yani min-p en üst token'ın yanında en fazla bir aday tutar.
-Genel olarak kaç adayın kalacağı yalnızca tepe olasılığına değil, kalan
-kütlenin nasıl dağıldığına da bağlıdır. Yirmi makul
-devam seçeneği arasında gerçekten
-kararsız olduğunda ise min-p hepsini tutar; oysa top-p 0,9, ne kadar makul
-olurlarsa olsunlar son birkaçını yalnızca kümülatif kütleye bakarak keserdi.
+$m$ için tipik değerler 0,05–0,1'dir. $m = 0{,}1$ iken en üst token 0,6 ise
+0,06'nın altındaki her token kesilir. Model emin olduğunda (örneğin bir
+token'ın olasılığı 0,9 ve $m = 0{,}1$ iken) eşik 0,09 olur. Kalan 0,1'lik
+kütlede bu eşiği geçebilecek en fazla bir aday daha bulunabilir; yani min-p
+en üst token'ın yanında en fazla bir aday tutar. Genel olarak kaç adayın
+kalacağı yalnız tepe olasılığına değil, kalan kütlenin nasıl dağıldığına da
+bağlıdır. Model yirmi makul devam arasında gerçekten kararsız olduğunda ise
+min-p hepsini tutar. Top-p 0,9 ise, ne kadar makul olurlarsa olsunlar son
+birkaçını yalnız kümülatif kütleye bakarak keserdi.
+:::
 
 ::: {.column-margin}
 Hepsinin altında yatan genel kural: [politikayı görev ölçütüne ve kabul
@@ -297,63 +669,68 @@ koşusunda sohbet varsayılanı olan 1,0 sıcaklıkla örnekleme BLEU'yu 30,17'd
   karşılaştırın.
 - Beam search lanetinin görünmemesinin olası nedeni olan uzunluk
   normalleştirmesinin etkisi ayrıca kontrol edilmedi.
+- Etkileşimli aracın logit'leri temsilî ve işlem sırası tek bir seçim
+  (maske, sıcaklık, top-k, top-p). Gerçek bir uygulamada aday sözlüğü, işlem
+  sırası ve etkin örnekleyiciler farklıysa tutulan küme de farklı olabilir.
 :::
 
 ## Tekrar ve yozlaşma {#sec-cozumleme-tekrar}
 
 Greedy ve düşük sıcaklıklı kod çözme bazı modellerde ve bağlamlarda bir
-kusur gösterir: model bir döngüye düşer ve token sınırına çarpana kadar bir
-öbeği tekrarlar.
-
-Olası bir açıklama: her adımın yerel olarak en yüksek puanlı devamı, bütün
-metin için iyi bir devam olmak zorunda değil; bir öbek bağlama girdikten sonra
-model onun tekrarını da yüksek olasılıklı görebilir.
-
-@holtzman2020curious buna ad verdi ve şaşırtıcı kısmı gösterdi: inceledikleri
-modellerde döngü düşük olasılıklı bir rastlantı değildi. **Tekrarlanan devam
-çoğu zaman, mevcut diziler arasında olasılığı yüksek olanlardandı**; greedy kod
-çözmenin bu döngüye girebilmesinin nedeni bu. Örnekleme döngüleri azaltabilir
-ama tamamen önlemez.
+döngüye düşer: "Kargo hızlı geldi, ürün güzel. Kargo hızlı geldi, ürün güzel."
+gibi bir öbek (temsilî) token sınırına çarpana kadar tekrarlanır. Her adımın
+yerel olarak en yüksek puanlı devamı bütün metin için iyi bir devam olmak
+zorunda değil; bir öbek bağlama girdikten sonra model onun tekrarını da
+yüksek olasılıklı görebilir. @holtzman2020curious bu olguya *yozlaşma*
+(degeneration) adını verdi ve şaşırtıcı kısmı gösterdi: [inceledikleri
+modellerde tekrarlanan devam çoğu zaman olası diziler arasındaydı; greedy kod
+çözmenin döngüye girebilmesinin nedeni bu]{.hl}. Örnekleme döngüleri
+azaltabilir ama tamamen önlemez.
 
 Alışıldık kontroller ve her birinin bedeli:
 
 | kontrol | ne yapar | neyi bozar |
 |:--|:--|:--|
 | Örnekleme (top-p, min-p) | bazen argmax olmayan bir token seçer, döngüyü kırar | bir bilgi çıkarma görevinde istemeyebileceğiniz çeşitlilik |
-| Tekrar cezası (repetition penalty) | zaten kullanılmış her token'ın logit'ini dönüştürür — `transformers`'ta pozitifken bölerek, negatifken çarparak (aşağıya bakın) | gerekli token tekrarlarını da etkileyebilir — adlar, teknik terimler, `null` |
+| Tekrar cezası (repetition penalty) | zaten kullanılmış her token'ın logit'ini dönüştürür; `transformers`'ta pozitifken bölerek, negatifken çarparak (kapalı kutuya bakın) | gerekli token tekrarlarını da etkileyebilir: adlar, teknik terimler, `null` |
 | No-repeat n-gram (n-gram tekrar yasağı) | zaten üretilmiş her token n-gram'ını yasaklar | gerçekten tekrarlanması gereken öbekleri de yasaklayabilir; `{"type":` gibi ifadelerin tekrarlandığı yapılandırılmış çıktıda geçerli devamları engelleyebilir |
 | Presence penalty (varlık cezası) | daha önce geçmiş her token'ın logit'inden sabit bir miktar çıkarır | gerekli tekrarları da etkileyebilir; tekrar sayısıyla büyümez, etkisi ceza değerine bağlı |
 | Frequency penalty (sıklık cezası) | kaç kez geçtiğiyle orantılı bir miktar çıkarır | her tekrarla büyür; etkisi ceza değerine ve çıktı uzunluğuna bağlı |
 
 : Bir döngüyü durdurmanın beş yolu ve her birinin bedeli {tbl-colwidths="[26,38,36]"}
 
-`transformers`'taki tekrar cezası $\theta$ ham logit üzerinde çalışıyor ve
-dikkat edilmesi gereken yer, logit'in işaretinin nasıl ele alındığı:
+[Bu cezalar gerekli tekrarı gereksiz tekrardan ayırt etmez; bu yüzden
+yapılandırılmış çıktı için yanlış araçtır.]{.hl} Bir JSON nesnesi meşru
+biçimde anahtarları, süslü parantezleri ve tırnak karakterlerini tekrarlar.
+Aynı anahtarların yinelendiği bir JSON'da (örneğin bir nesne dizisinde)
+no-repeat n-gram yasağı, tokenization'a ve $n$'ye bağlı olarak ikinci
+nesnede anahtarı yazmak gibi geçerli devamları engelleyebilir. Yapı
+geçerliliği için ceza yerine @sec-cozumleme-kisitli'teki şemaya dayalı
+kısıtlı üretimi kullanın; anlamsız içerik tekrarını ise ayrıca değerlendirin.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: tekrar cezasında işaretin önemi
+
+`transformers`'taki tekrar cezası $\theta$ ham logit üzerinde çalışır ve
+dikkat edilmesi gereken yer, logit'in işaretinin nasıl ele alındığıdır:
 
 $$
 z_i' = \begin{cases} z_i / \theta & z_i \ge 0 \\ z_i \cdot \theta & z_i < 0 \end{cases}
 $$
 
-*Negatif* bir logit'i $\theta > 1$ ile bölmek onu sıfıra doğru **yükseltir** —
-yani ceza değil ödül olur. Formüldeki iki dalın göstermelik olmamasının nedeni
-bu. Ceza CTRL'den gelir [@keskar2019ctrl]; oradaki formül yalnızca böler.
+*Negatif* bir logit'i $\theta > 1$ ile bölmek onu sıfıra doğru
+**yükseltirdi**, yani ceza yerine ödül olurdu. Formüldeki iki dalın nedeni
+bu. Ceza CTRL'den gelir [@keskar2019ctrl]; oradaki formül yalnız böler.
 İşaret durumunu `transformers` gibi sonraki uygulamalar eklemiştir.
 Decoder-only modellerde "daha önce görülen token'lar" varsayılan olarak
-prompt'u da kapsayabilir. OpenAI
-tarzı presence ve frequency cezaları ise toplamsal oldukları ve sayımlara
-dayandıkları için bu işaret sorununu yaşamaz:
-$z_i' = z_i - \alpha_{\text{presence}}\,\mathbb{1}[c_i > 0] - \alpha_{\text{freq}}\,c_i$;
-burada $c_i$, $i$ token'ının kaç kez geçtiği. Presence penalty bir kez
-devreye girer; frequency penalty her tekrarla büyümeye devam eder.
+prompt'u da kapsayabilir.
 
-[Bu cezalar gerekli tekrarı gereksiz tekrardan ayırt etmez; bu yüzden
-yapılandırılmış çıktı için yanlış araçtır.]{.hl} Bir
-JSON nesnesi meşru biçimde anahtarları, süslü parantezleri ve tırnak
-karakterlerini tekrarlar; aynı anahtarların yinelendiği bir JSON'da (örneğin bir
-nesne dizisinde) no-repeat n-gram yasağı, tokenization'a ve $n$'ye bağlı olarak
-ikinci nesnede anahtarı yazmak gibi geçerli devamları engelleyebilir. Yapı
-geçerliliği için ceza yerine @sec-cozumleme-kisitli'teki şemaya dayalı kısıtlı
-üretimi kullanın; anlamsız içerik tekrarını ise ayrıca değerlendirin.
+OpenAI tarzı presence ve frequency cezaları toplamsal oldukları ve
+sayımlara dayandıkları için bu işaret sorununu yaşamaz:
+$z_i' = z_i - \alpha_{\text{presence}}\,\mathbb{1}[c_i > 0] - \alpha_{\text{freq}}\,c_i$.
+Burada $c_i$, $i$ token'ının kaç kez geçtiği. Presence penalty bir kez
+devreye girer; frequency penalty her tekrarla büyümeye devam eder.
+:::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -366,128 +743,162 @@ geçerliliği için ceza yerine @sec-cozumleme-kisitli'teki şemaya dayalı kıs
   formülden farklı olabilir.
 :::
 
-## Kısıtlı kod çözme {#sec-cozumleme-kisitli}
+## Modelin yazabileceklerini nasıl sınırlarız? {#sec-cozumleme-kisitli}
 
-Yukarıdakilerin hepsi bütün sözlük üzerindeki bir dağılımı yeniden biçimlendirir.
+Açılıştaki ilk iki kusur biçimle ilgiliydi: yarım kalan bir belge ve sayı
+yerine metin. Bunları üretimden sonra yakalayabilirsiniz. Daha iyisi,
+modelin onları hiç yazamamasıdır.
+
+Örnekleme ayarlarının hepsi bütün sözlük üzerindeki bir dağılımı yeniden
+biçimlendirir.
 [Kısıtlı kod çözme](#gloss-constrained-decoding){#term-constrained-decoding .term-ref}
 daha katı bir şey yapar: her adımda, hangi token'ların çıktıyı gramere uygun
-biçimde sürdürebileceğini hesaplar ve diğer tüm token'ların logit'lerini
-$-\infty$ yapar. Geçersiz çıktı artık yalnızca düşük olasılıklı değildir;
-**erişilemez** hâle gelir. Ancak bu "erişilemez" sözü üç koşula bağlı. Birincisi, şema
-uygulamanın desteklediği ve gerçekten etkinleştirdiği bir gramer olmalı;
-desteklenmeyen şema öğeleri sağlayıcıya göre reddedilebilir ya da
-uygulanmayabilir. İkincisi, üretimin *bitmesi* gerekir: modelin reddettiği,
-token sınırına takılan, zaman aşımına uğrayan ya da bağlantısı kopan bir koşu,
-tamamlanmış belge garantisinin dışındadır; o ana kadar gramere uygun ama belge
-olarak geçersiz bir ön ek bırakabilir.
-Üçüncüsü, gramer anlamı değil yapıyı kısıtlar; bu yüzden zorunlu bir alan makul
-bir uydurmayla doldurulabilir. Sonucu yine de ayrıştırıp doğrulayın; garanti çok
-değerlidir ama "hiç kontrol etme" anlamına gelmez.
+biçimde sürdürebileceğini hesaplar ve diğer bütün token'ların logit'lerini
+$-\infty$ yapar. Geçersiz çıktı artık yalnız düşük olasılıklı değildir;
+**erişilemez** hâle gelir. Bu söz üç koşula bağlı:
+
+1. Şema, uygulamanın desteklediği ve gerçekten etkinleştirdiği bir gramer
+   olmalı. Desteklenmeyen şema öğeleri sağlayıcıya göre reddedilebilir ya da
+   uygulanmayabilir.
+2. Üretimin *bitmesi* gerekir. Modelin reddettiği, token sınırına takılan,
+   zaman aşımına uğrayan ya da bağlantısı kopan bir koşu, tamamlanmış belge
+   garantisinin dışındadır; gramere uygun ama belge olarak geçersiz bir ön ek
+   bırakabilir. Açılıştaki `{"adet": 2` tam da böyle bir ön ektir.
+3. Gramer anlamı değil yapıyı kısıtlar. Zorunlu bir alan makul bir uydurmayla
+   doldurulabilir.
+
+Sonucu yine de ayrıştırıp doğrulayın; garanti çok değerlidir ama "hiç kontrol
+etme" anlamına gelmez.
 
 ::: {#gloss-constrained-decoding .column-margin .term-gloss}
-**constrained decoding** (kısıtlı kod çözme) — her adımda logit'leri bir
+**constrained decoding** (kısıtlı kod çözme): her adımda logit'leri bir
 gramerin izin verdiği token'lara maskelemek. Desteklenen bir gramerle
-*tamamlanmış* bir üretimin *biçimini* garanti eder ve doğru olup olmadığı hakkında hiçbir şey söylemez.
+*tamamlanmış* bir üretimin *biçimini* garanti eder; doğru olup olmadığı
+hakkında hiçbir şey söylemez.
 [↩](#term-constrained-decoding){.term-back}
 :::
 
-Bu mekanizmanın gözden kaçması kolay bir özelliği var. Ölçümlerin neyi
-gösterip neyi göstermediğini belirlediği için onu ölçümlerden önce söyleyelim.
-**Her adımda
-maskelemek, modelin dağılımından gramere koşullu örneklemekle aynı şey
-değildir.** O adımda izin verilen bir token yalnızca çıkmazlara götürüyor olabilir
-ve yerel maskelemenin bunu hesaba katıp yeniden normalize etmesinin bir yolu
-yok. Sonuçta gramere uygun çıktılar üzerinde bir dağılım elde edersiniz; ama bu
-çıktıların olabilirlikleri artık modelin kendi olabilirlikleriyle orantılı
-değildir [@park2024grammar]. Pratikte bu, kısıtsız modelin daha aşağı
-sıralayacağı gramere uygun çıktılar olarak kendini gösterebilir. Gramerle
-hizalanmış kod çözme bunu fazladan bir maliyetle düzeltiyor.
+Mekanizmanın gözden kaçması kolay bir özelliği var. Ölçümlerin neyi gösterip
+neyi göstermediğini belirlediği için onu ölçümlerden önce söyleyelim. **Her
+adımda maskelemek, modelin dağılımından gramere koşullu örneklemekle aynı
+şey değildir.** O adımda izin verilen bir token yalnız çıkmazlara götürüyor
+olabilir ve yerel maskelemenin bunu hesaba katıp yeniden normalize etmesinin
+bir yolu yok. Sonuçta gramere uygun çıktılar üzerinde bir dağılım elde
+edersiniz, ama bu çıktıların olabilirlikleri artık modelin kendi
+olabilirlikleriyle orantılı değildir [@park2024grammar]. Pratikte bu, kısıtsız
+modelin daha aşağı sıralayacağı gramere uygun çıktılar olarak kendini
+gösterebilir. Gramerle hizalanmış kod çözme bunu fazladan bir maliyetle
+düzeltiyor.
+
+Şekle bakmadan önce tahmin edin: `20`'yi hangi aşama eleyebilir? Model mi,
+şema maskesi mi, yoksa bunların dışında bir şey mi?
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Temsili bir adımda, boşluksuz JSON gramerinin izin verdiği devamlar</div>
-<svg viewBox="0 0 764 300" style="max-width:744px" role="img"
-     aria-label="Temsili bir kod çözme adımının şeması; dört aday ve olasılıkları öğretici amaçla seçildi. Solda model açık süslü parantez, tırnak, label, tırnak, iki nokta kısmi çıktısını üretmiş ve sonraki token dağılımı dört adayla gösteriliyor: tırnak 0,61; maybe kelimesi 0,18; satır sonu 0,12; positive kelimesi 0,09. Kısıtsız yolda örnekleme dördünden herhangi birini seçebilir; bu uygulama boşluksuz kanonik JSON ürettiği için geçerli bir belgeyi yalnızca tırnak sürdürür, satır sonu dâhil diğer üçü sürdürmez. Kısıtlı yolda şemadan derlenmiş bir sonlu durum makinesi bu noktada yalnızca tırnağın gramere uygun olduğunu bilir, dolayısıyla diğer üçünün logit'leri eksi sonsuz yapılır ve olasılıkları sıfır olur; tırnak bire yeniden normalize edilir. Bir not, gramerin çıktının biçimini garanti ettiğini ve içeriğin doğru olup olmadığı hakkında hiçbir şey söylemediğini belirtiyor.">
+<div class="fig-title">Hangi aşama 20'yi eleyebilir?</div>
+<svg viewBox="0 0 400 504" style="max-width:440px" role="img"
+     aria-label="Şematik çizim; olasılıklar temsilî. Üstte müşteri mesajı, İki bilet istiyorum, ve şu ana kadarki çıktı: açık süslü parantez, tırnak içinde adet, iki nokta. Birinci aşama model: sonraki token için üç aday ve sıcaklık 1'deki olasılıkları; 2 için 0,58, 20 için 0,26, tırnak için 0,16. Tırnak, iki kelimesini metin olarak başlatır. İkinci aşama kod çözücüdeki şema maskesi; adet tam sayı olmalı ve bu aşama üretim sırasında, model ağırlıklarının dışında çalışır. 2 ve 20 izinli kalır ve yeniden normalize edilince 0,69 ile 0,31 alır; tırnak erişilemez olur, olasılığı 0. Not: ikisi de biçimce izinli, maske 2 ile 20'yi ayıramaz. Örnekleyici birini çeker. Üçüncü aşama uygulamadaki doğrulayıcı; üretim bittikten sonra çalışır ve adedin mesajdaki sayıyla aynı olmasını ister. Adet 2 içeren kayıt kabul edilir; adet 20 içeren kayıt reddedilir, yeniden sorulur ya da insana aktarılır. Alttaki not: sıcaklık 2 ile 20 arasındaki oranı değiştirir, maske tırnağı kapatır; 20'yi yalnız modelin ve maskenin dışındaki üçüncü aşama eler.">
+  <defs>
+    <marker id="ch18-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
 
-  <text x="10" y="16" class="t-xs t-b t-muted">ŞU ANA KADARKİ KISMİ ÇIKTI</text>
-  <rect x="10" y="26" width="220" height="34" rx="6" class="chip"/>
-  <text x="120" y="48" class="t-sm t-mono t-mid t-b">{"label":</text>
+  <text x="0" y="14" class="t-sm t-b t-muted">MÜŞTERİ MESAJI</text>
+  <rect x="0" y="22" width="190" height="32" rx="6" class="chip"/>
+  <text x="95" y="43" class="t-mid">“İki bilet istiyorum.”</text>
+  <text x="210" y="14" class="t-sm t-b t-muted">ŞU ANA KADARKİ ÇIKTI</text>
+  <rect x="210" y="22" width="190" height="32" rx="6" class="chip"/>
+  <text x="305" y="43" class="t-mono t-mid t-b">{"adet":</text>
 
-  <text x="250" y="16" class="t-xs t-b t-muted">SONRAKİ TOKEN DAĞILIMI</text>
-  <rect x="250" y="26" width="46" height="34" rx="5" class="box"/>
-  <text x="273" y="41" class="t-xs t-mono t-mid t-b">"</text>
-  <text x="273" y="54" class="t-xs t-mid t-muted">0,61</text>
-  <rect x="304" y="26" width="70" height="34" rx="5" class="box"/>
-  <text x="339" y="41" class="t-xs t-mono t-mid t-b">maybe</text>
-  <text x="339" y="54" class="t-xs t-mid t-muted">0,18</text>
-  <rect x="382" y="26" width="52" height="34" rx="5" class="box"/>
-  <text x="408" y="41" class="t-xs t-mono t-mid t-b">\n</text>
-  <text x="408" y="54" class="t-xs t-mid t-muted">0,12</text>
-  <rect x="442" y="26" width="86" height="34" rx="5" class="box"/>
-  <text x="485" y="41" class="t-xs t-mono t-mid t-b">positive</text>
-  <text x="485" y="54" class="t-xs t-mid t-muted">0,09</text>
+  <text x="0" y="84" class="t-b">1 · Model</text>
+  <text x="76" y="84" class="t-sm t-muted">logit → softmax, τ = 1 (temsilî)</text>
+  <rect x="0" y="94" width="120" height="46" rx="6" class="box"/>
+  <text x="60" y="114" class="t-mono t-mid t-b">2</text>
+  <text x="60" y="131" class="t-sm t-mid t-muted">0,58</text>
+  <rect x="140" y="94" width="120" height="46" rx="6" class="box"/>
+  <text x="200" y="114" class="t-mono t-mid t-b">20</text>
+  <text x="200" y="131" class="t-sm t-mid t-muted">0,26</text>
+  <rect x="280" y="94" width="120" height="46" rx="6" class="box"/>
+  <text x="340" y="114" class="t-mono t-mid t-b">"</text>
+  <text x="340" y="131" class="t-sm t-mid t-muted">0,16</text>
+  <text x="400" y="156" class="t-sm t-muted t-end">metin başlatır: "iki"</text>
 
-  <path d="M269 70 L 200 104" class="ln-thin ln-dash"/>
-  <path d="M389 70 L 520 104" class="ln-thin ln-dash"/>
+  <path d="M200,146 V178" class="ln" marker-end="url(#ch18-ok-a)"/>
 
-  <text x="10" y="118" class="t-xs t-b t-rose">KISITSIZ — DÖRDÜNDEN HERHANGİ BİRİ ÖRNEKLENEBİLİR</text>
-  <rect x="10" y="128" width="356" height="58" rx="6" class="box-rose"/>
-  <text x="188" y="148" class="t-xs t-mid t-muted">dördünün üçü, bu gramerin (boşluksuz kanonik JSON)</text>
-  <text x="188" y="162" class="t-xs t-mid t-muted">izin vermediği bir devam</text>
-  <text x="188" y="178" class="t-xs t-mid t-b t-rose">geçersiz çıktı yalnızca düşük olasılıklı</text>
+  <text x="0" y="198" class="t-b t-accent">2 · Kod çözücü: şema maskesi</text>
+  <text x="0" y="214" class="t-sm t-muted">kural: adet tam sayı olmalı</text>
+  <text x="0" y="228" class="t-sm t-muted">üretim sırasında, model ağırlıklarının dışında</text>
+  <rect x="0" y="238" width="120" height="46" rx="6" class="box-accent"/>
+  <text x="60" y="258" class="t-mono t-mid t-b">2</text>
+  <text x="60" y="275" class="t-sm t-mid t-accent">0,69</text>
+  <rect x="140" y="238" width="120" height="46" rx="6" class="box-accent"/>
+  <text x="200" y="258" class="t-mono t-mid t-b">20</text>
+  <text x="200" y="275" class="t-sm t-mid t-accent">0,31</text>
+  <rect x="280" y="238" width="120" height="46" rx="6" class="box ln-dash"/>
+  <text x="340" y="258" class="t-mono t-mid t-muted">"</text>
+  <text x="340" y="275" class="t-sm t-mid t-rose">0 · erişilemez</text>
+  <text x="0" y="302" class="t-sm t-muted">ikisi de biçimce izinli: maske 2 ile 20'yi ayıramaz</text>
 
-  <text x="400" y="118" class="t-xs t-b t-accent">KISITLI — OTOMAT ÖNCE MASKELİYOR</text>
-  <rect x="400" y="128" width="354" height="58" rx="6" class="box-accent"/>
-  <text x="577" y="148" class="t-xs t-mid t-muted">gramer boşluğa izin vermediğinden burada yalnızca <tspan class="t-mono">"</tspan> sürdürür,</text>
-  <text x="577" y="162" class="t-xs t-mid t-muted">bu yüzden diğer üç logit −∞ yapılıyor</text>
-  <text x="577" y="178" class="t-xs t-mid t-b t-accent">geçersiz çıktı erişilemez</text>
+  <path d="M130,310 V340" class="ln" marker-end="url(#ch18-ok-a)"/>
+  <text x="142" y="329" class="t-sm t-muted">örnekleyici birini çeker</text>
 
-  <text x="10" y="212" class="t-xs t-b t-muted">MASKELEMEDEN SONRA ÖRNEKLEYİCİNİN GÖRDÜĞÜ</text>
+  <text x="0" y="360" class="t-b t-navy">3 · Uygulama: doğrulayıcı</text>
+  <text x="0" y="376" class="t-sm t-muted">üretim bittikten sonra</text>
+  <text x="0" y="390" class="t-sm t-muted">kural: adet, mesajdaki sayıyla aynı olmalı (iki → 2)</text>
+  <rect x="0" y="400" width="190" height="36" rx="6" class="box-accent"/>
+  <text x="12" y="423" class="t-mono t-b">{"adet": 2}</text>
+  <text x="180" y="423" class="t-sm t-b t-accent t-end">kabul</text>
+  <rect x="210" y="400" width="190" height="36" rx="6" class="box-rose"/>
+  <text x="222" y="423" class="t-mono t-b">{"adet": 20}</text>
+  <text x="390" y="423" class="t-sm t-b t-rose t-end">ret</text>
+  <text x="305" y="453" class="t-sm t-mid t-muted">yeniden sor ya da insana aktar</text>
 
-  <rect x="400" y="222" width="46" height="34" rx="5" class="box-accent"/>
-  <text x="423" y="237" class="t-xs t-mono t-mid t-b t-accent">"</text>
-  <text x="423" y="250" class="t-xs t-mid t-accent">1,00</text>
-  <rect x="454" y="222" width="70" height="34" rx="5" class="box"/>
-  <text x="489" y="237" class="t-xs t-mono t-mid t-muted">maybe</text>
-  <text x="489" y="250" class="t-xs t-mid t-muted">0</text>
-  <rect x="532" y="222" width="52" height="34" rx="5" class="box"/>
-  <text x="558" y="237" class="t-xs t-mono t-mid t-muted">\n</text>
-  <text x="558" y="250" class="t-xs t-mid t-muted">0</text>
-  <rect x="592" y="222" width="86" height="34" rx="5" class="box"/>
-  <text x="635" y="237" class="t-xs t-mono t-mid t-muted">positive</text>
-  <text x="635" y="250" class="t-xs t-mid t-muted">0</text>
-
-  <text x="10" y="240" class="t-xs t-muted">dördün üçü artık düşük olasılıklı değil,</text>
-  <text x="10" y="254" class="t-xs t-muted">erişilemez</text>
-
-  <text x="10" y="286" class="t-xs t-b t-warm">gramer biçimi garanti eder ve içeriğin doğru olup olmadığı hakkında hiçbir şey söylemez</text>
+  <text x="0" y="480" class="t-sm t-b t-warm">Sıcaklık 2 ile 20 arasındaki oranı değiştirir.</text>
+  <text x="0" y="496" class="t-sm t-b t-warm">Maske tırnağı kapatır. 20'yi yalnız 3. aşama eler.</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-Dört aday ve olasılıkları öğretici amaçla seçildi; gerçek bir modelin tam
-sözlüğü değil. Bu örnek gramer `{"label":` ön ekinden sonra yalnızca açılış
-tırnağına izin veriyor; standart JSON sözdizimi boşluğu da kabul eder. İç içe
-geçme sınırı olan şemalarda izin verilen token'lar, tokenizer'ın sözlüğü
-üzerinde çalışan bir sonlu durum makinesiyle izlenebilir
-[@willard2023efficient]: regex'i — ya da iç içe geçmesi sınırlı bir JSON
-Schema'yı — bir otomata derleyin, hangi durumda olduğunuzu izleyin ve her durum
-için izin verilen sonraki token kümesini önceden hesaplayın. (Sonlu durum
-makinesini, "şu ana kadar ne yazıldı"ya bakarak bir sonraki adımda nelerin
-yazılabileceğini bilen bir akış şeması gibi düşünün.) Asıl mühendislik
-zorluğu da buradadır: token'lar gramer sembolleriyle hizalı değildir — tek bir
-token `":` ya da `", "` gibi birkaç karakter taşıyabilir — bu yüzden izin
-kümesi karakter düzeyinde değil, token düzeyinde hesaplanmalıdır; `outlines`
-ve `xgrammar` gibi kütüphanelerin var olma nedeni budur. Genel bir bağlamdan
-bağımsız gramer (CFG) sonlu durum makinesine *sığmaz* — bu yüzden her JSON
-Schema kısıtının düzenli bir dile indirgenebildiğini varsaymayın — çünkü
-sınırsız iç içe geçme bir yığın (stack) gerektirir — kaç parantezin açık kaldığını saymak
-için; CFG kabul eden kütüphaneler bunun yerine artımlı bir
-ayrıştırıcı (yığınlı otomat) koşturur. Bu, adım başına daha pahalıdır ama
-karşılığında sınırsız derinlikte özyinelemeye izin verir. @geng2023grammar aynı
-fikri genel yapılandırılmış NLP görevlerine uygular.
+Şematik çizim. Olasılıklar üç adaylı temsilî örneğin τ = 1 değerleri; gerçek
+bir modelin tam sözlüğü değil. Tahmin sorusunun cevabı: model ağırlıkları
+yalnız birinci satırı üretir. Maske (2) üretim sırasında kod çözücüde çalışır
+ve token seçimini sınırlar; doğrulayıcı (3) üretim bittikten sonra uygulama
+kodunda çalışır. İkisi de modelin dışında, ama yalnız üçüncüsü kaynağa
+bakar. Gerçek tokenizer'larda `20` tek bir token olabileceği gibi `2` ve
+ardından `0` olarak da gelebilir; tam sayı grameri `2`'den sonra `0`'a izin
+verdiği için iki yol da açıktır. Bu yüzden `2` token'ının seçilmesi bile
+alanın 2 olarak biteceğini garanti etmez (bkz. *Akış ve artımlı ayrıştırma*).
 :::
 ::::
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: şema, token maskesine nasıl derlenir?
+
+İç içe geçme sınırı olan şemalarda izin verilen token'lar, tokenizer'ın
+sözlüğü üzerinde çalışan bir sonlu durum makinesiyle izlenebilir
+[@willard2023efficient]. Regex'i ya da iç içe geçmesi sınırlı bir JSON
+Schema'yı bir otomata derlersiniz, hangi durumda olduğunuzu izlersiniz ve
+her durum için izin verilen sonraki token kümesini önceden hesaplarsınız.
+Sonlu durum makinesini, "şu ana kadar ne yazıldı"ya bakarak bir sonraki
+adımda nelerin yazılabileceğini bilen bir akış şeması gibi düşünün.
+
+Asıl mühendislik zorluğu şurada: token'lar gramer sembolleriyle hizalı
+değildir. Tek bir token `":` ya da `", "` gibi birkaç karakter taşıyabilir;
+bu yüzden izin kümesi karakter düzeyinde değil, token düzeyinde
+hesaplanmalıdır. `outlines` ve `xgrammar` gibi kütüphanelerin var olma
+nedeni budur. Boşluk da bir karar: standart JSON söz dizimi `:`'den sonra
+boşluğa ve satır sonuna izin verir, ama bazı uygulamalar boşluksuz kanonik
+bir biçim zorlar ve o zaman boşluk da maskelenir.
+
+Genel bir bağlamdan bağımsız gramer (CFG) sonlu durum makinesine *sığmaz*.
+Sınırsız iç içe geçme, kaç parantezin açık kaldığını saymak için bir yığın
+(stack) gerektirir; bu yüzden her JSON Schema kısıtının düzenli bir dile
+indirgenebildiğini varsaymayın. CFG kabul eden kütüphaneler bunun yerine
+artımlı bir ayrıştırıcı (yığınlı otomat) koşturur. Bu, adım başına daha
+pahalıdır ama sınırsız derinlikte özyinelemeye izin verir. @geng2023grammar
+aynı fikri genel yapılandırılmış NLP görevlerine uygular.
+:::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -501,18 +912,22 @@ fikri genel yapılandırılmış NLP görevlerine uygular.
 
 ### Gerçekte ne kazandırıyor
 
-İlginç soru bir gramerin bir şemayı zorlayıp zorlayamayacağı değil —
-zorlayabilir — **zorlanmamış bir modelin kendi başına uymayı nerede bıraktığı**
-ve zorlama devreye girdiğinde bunun neye mal olduğudur. Dört şema, 150 dengeli
-yorum, iki model; şemaya uyum bir kez yalnızca istenerek (`asked`), bir kez de
-zorlanarak (`forced`) ölçüldü. Satırlardaki dört şema
-düzeyi şunlar: L1 düz bir nesne ve doğal etiketli bir enum (`flat, natural
-enum`), L2 doğal olmayan etiketli bir enum (`unnatural enum`), L3 iç içe nesne
-ve dizi (`nested + array`), L4 iç içe nesne ve null olabilen bir alan
+İlginç soru bir gramerin bir şemayı zorlayıp zorlayamayacağı değil; zorlayabilir.
+Asıl soru, **zorlanmamış bir modelin kendi başına uymayı nerede bıraktığı**
+ve zorlama devreye girdiğinde bunun neye mal olduğu. Dört şema, 150 dengeli
+yorum, iki model; şemaya uyum bir kez yalnız istenerek (`asked`), bir kez de
+zorlanarak (`forced`) ölçüldü. Satırlardaki dört şema düzeyi şunlar: L1 düz
+bir nesne ve doğal etiketli bir enum (`flat, natural enum`), L2 doğal olmayan
+etiketli bir enum (`unnatural enum`), L3 iç içe nesne ve dizi
+(`nested + array`), L4 iç içe nesne ve null olabilen bir alan
 (`nested + nullable`). Sütunlar sırasıyla ayrıştırılabilen çıktıların oranı
-(`parses`), şemaya uyan çıktıların oranı (`schema-ok`), doğruluk (`accuracy`)
-ve madde başına saniye (`s/item`). `accuracy` 150 yorumun tamamı üzerinden
-hesaplandı ve geçersiz ya da ayrıştırılamayan çıktılar yanlış sayıldı:
+(`parses`), şemaya uyan çıktıların oranı (`schema-ok`), doğruluk
+(`accuracy`) ve madde başına saniye (`s/item`). `accuracy` 150 yorumun
+tamamı üzerinden hesaplandı ve geçersiz ya da ayrıştırılamayan çıktılar
+yanlış sayıldı.
+
+Tabloyu okumadan önce tahmin edin: zorlama en çok hangi modelde ve hangi
+şemada fark yaratır?
 
 ```text
 qwen3.5:9b                        parses  schema-ok  accuracy  s/item
@@ -538,86 +953,88 @@ llama3.2:3b                       parses  schema-ok  accuracy  s/item
 
 Üç bulgu var ve tekniğe bakışı asıl değiştiren ilki.
 
-**Güçlü bir modelde gramer neredeyse hiçbir şey kazandırmıyor.** `qwen3.5:9b`,
-iç içe nesneler ve null olabilen bir alan dâhil her zorluk düzeyinde, şemaya
-yalnızca *istendiğinde* bile çıktıların %98–99,3'ünde uydu. Zorlama bunu %100'e
-çıkardı; gözlenen doğruluk farkları L1 ve L2'de yaklaşık ±0,7 puan, L3 ve L4'te
-sıfırdı. [Modern talimat ayarlı modeller tarif
-ettiğiniz JSON'ı çoğunlukla üretir; gramer, geriye kalan yüzde bir iki için bir
-sigortadır.]{.hl}
+**Güçlü bir modelde gramer neredeyse hiçbir şey kazandırmıyor.**
+`qwen3.5:9b`, iç içe nesneler ve null olabilen bir alan dâhil her zorluk
+düzeyinde, şemaya yalnız *istendiğinde* bile çıktıların %98–99,3'ünde uydu.
+Zorlama bunu %100'e çıkardı; gözlenen doğruluk farkları L1 ve L2'de yaklaşık
+±0,7 puan, L3 ve L4'te sıfırdı. [Modern talimat ayarlı modeller tarif
+ettiğiniz JSON'ı çoğunlukla üretir; gramer, geriye kalan yüzde bir iki için
+bir sigortadır.]{.hl}
 
 **Fark gözlenmeyen bu sonucu (null result) okurken buradaki görevin
 *sınıflandırma* olduğunu unutmayın.** @tam2024format, inceledikleri model ve
-görevlerde format kısıtlamasının sınıflandırmaya **yardım edebildiğini** ve çok
-adımlı akıl yürütmeye **zarar verebildiğini** bildirdi. GSM8K türü görevler JSON kipinde birkaç puan
-kaybetti; üstelik ayrıştırma hataları sıfıra yakındı. Yani kayıp ayrıştırmada
-değil, akıl yürütmede. Dolayısıyla bu bölümün sonucu onlarınkiyle çelişmiyor.
-"Zorlamanın maliyeti yok" sonucunu bir düşünce zinciri görevine taşımayın; ara
-adımları serbest bırakıp yalnızca son cevap alanını kısıtlamak makul bir
-tasarım seçeneği.
+görevlerde format kısıtlamasının sınıflandırmaya **yardım edebildiğini** ve
+çok adımlı akıl yürütmeye **zarar verebildiğini** bildirdi. GSM8K türü
+görevler JSON kipinde birkaç puan kaybetti; üstelik ayrıştırma hataları
+sıfıra yakındı. Yani kayıp ayrıştırmada değil, akıl yürütmede. Dolayısıyla
+bu bölümün sonucu onlarınkiyle çelişmiyor. "Zorlamanın maliyeti yok"
+sonucunu bir düşünce zinciri görevine taşımayın; ara adımları serbest
+bırakıp yalnız son cevap alanını kısıtlamak makul bir tasarım seçeneği.
 
 **Zayıf bir modelde ise gramer, çalışmakla çalışmamak arasındaki farktır.**
-`llama3.2:3b`, iç içe nesne ve dizi içeren şemada **%79,3 şema geçerliliğine**
-düştü; beş çıktıdan biri kullanılamaz durumdaydı. Zorlama bunu %100'e çıkardı
-ve 150 yorumun tamamındaki **doğruluk %70,7'den %88,0'a yükseldi** (net 26 doğru
-cevap; `asked` koşulunda 31 çıktı şema dışıydı). Geçersiz çıktıların yanlış
-sayılması bu farkın olası nedenlerinden biri ve sayılar bununla uyumlu.
+`llama3.2:3b`, iç içe nesne ve dizi içeren şemada **%79,3 şema
+geçerliliğine** düştü; beş çıktıdan biri kullanılamaz durumdaydı. Zorlama
+bunu %100'e çıkardı ve 150 yorumun tamamındaki **doğruluk %70,7'den %88,0'a
+yükseldi** (net 26 doğru cevap; `asked` koşulunda 31 çıktı şema dışıydı).
+Geçersiz çıktıların yanlış sayılması bu farkın olası nedenlerinden biri ve
+sayılar bununla uyumlu.
 
 **Bedel gecikmedir ve tahmin edeceğiniz yerde olmayabilir.** Bu tek dizüstü
-bilgisayar koşusunda ek yük **1,01 kat ile 17,5 kat** arasında değişti (üst uç, zayıf modelin L4'teki değeri: madde başına
-0,53 saniyeden 9,26 saniyeye) ve şema karmaşıklığıyla birlikte monoton artmadı:
-`llama3.2:3b`'de L1 ve L3 ucuz, L2 ve L4 pahalıydı; `qwen3.5:9b`'de ise en
-pahalısı L3'tü. İki uç değer farklı modellere ait ve asıl bulgu da bu: `qwen3.5:9b`'de
-gramerin bedeli 1,006 kat ile 1,13 kat arasında, yani **neredeyse maliyetsiz**;
+bilgisayar koşusunda ek yük **1,01 kat ile 17,5 kat** arasında değişti. Üst
+uç, zayıf modelin L4'teki değeri: madde başına 0,53 saniyeden 9,26 saniyeye.
+Ek yük şema karmaşıklığıyla birlikte monoton artmadı: `llama3.2:3b`'de L1 ve
+L3 ucuz, L2 ve L4 pahalıydı; `qwen3.5:9b`'de ise en pahalısı L3'tü. İki uç
+değer farklı modellere ait ve asıl bulgu da bu: `qwen3.5:9b`'de gramerin
+bedeli 1,006 kat ile 1,13 kat arasında, yani **neredeyse maliyetsiz**;
 `llama3.2:3b`'de ise 1,5 kat ile 17,5 kat arasında.
 
-`llama3.2:3b`'de pahalı çıkan iki koşulda — birinde doğal olmayan bir enum
-(izin verilen değerlerin açık listesi), diğerinde null olabilen bir alan —
-olası açıklamalar arasında modelin dağılımıyla uyuşmayan uzun ya da zorlu
-kısıtlı arama, farklı token sayıları ve uygulama ek yükü var.
+`llama3.2:3b`'de pahalı çıkan iki koşulun birinde doğal olmayan bir enum
+(izin verilen değerlerin açık listesi), diğerinde null olabilen bir alan
+var. Olası açıklamalar arasında modelin dağılımıyla uyuşmayan uzun ya da
+zorlu kısıtlı arama, farklı token sayıları ve uygulama ek yükü sayılabilir.
 
 ::: {.column-margin}
 Bu da tahmin yürütmek yerine ölçmek için bir neden daha. Gramerin bedeli
-yalnızca şema karmaşıklığına bağlı olsaydı, onu şemaya bakarak önceden
-hesaplayabilirdiniz. Bu koşuda şema karmaşıklığıyla monoton artmadı; ne
-olduğuna bağlı olduğunu ikisini birlikte çalıştırıp tekrarlı ölçmeden
-bilemezsiniz.
+yalnız şema karmaşıklığına bağlı olsaydı, onu şemaya bakarak önceden
+hesaplayabilirdiniz. Bu koşuda şema karmaşıklığıyla monoton artmadı; neye
+bağlı olduğunu ikisini birlikte çalıştırıp tekrarlı ölçmeden bilemezsiniz.
 :::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Dört şemanın tam JSON Schema metni (zorunlu alanlar, enum değerleri, dizi ve
-  `null` kuralları) bu bölümde yayımlanmıyor; L1–L4 adları yalnızca kısa
+- Dört şemanın tam JSON Schema metni (zorunlu alanlar, enum değerleri, dizi
+  ve `null` kuralları) bu bölümde yayımlanmıyor; L1–L4 adları yalnız kısa
   adlar, kesin bir zorluk sırası olarak okunmamalı.
-- Görev başarısını biçim başarısından ayırmak için yalnızca şema-geçerli
+- Görev başarısını biçim başarısından ayırmak için yalnız şema-geçerli
   maddelerdeki doğruluk da raporlanmalıydı. `asked` ve `forced` aynı 150
   yorumda koştuğu için madde düzeyinde eşleştirilmiş sonuçlar (ikisinin de
   doğru, yalnız birinin doğru, ikisinin de yanlış olduğu sayılar) ve farkın
   belirsizliği de tabloda yok.
-- Güçlü modeldeki fark gözlenmeyen sonuç yalnızca 150 örneğe dayanıyor:
+- Güçlü modeldeki fark gözlenmeyen sonuç yalnız 150 örneğe dayanıyor:
   %88'lik bir doğruluğun %95 güven aralığı kabaca ±5 puan, yani iki ila beş
   puanlık gerçek bir bozulmayı bu deney saptayamazdı.
-- Bu bölümde yalnızca duygu sınıflandırması ölçüldü; sonuç Tam vd.'nin
+- Bu bölümde yalnız duygu sınıflandırması ölçüldü; sonuç Tam vd.'nin
   bulgularının dar bir alt kümesiyle örtüşüyor ve genel bir iddiayı
-  desteklemiyor. Yalnızca son cevap alanını kısıtlamanın etkinliği aynı
+  desteklemiyor. Yalnız son cevap alanını kısıtlamanın etkinliği aynı
   görevde ayrıca sınanmalı.
 - Zayıf modeldeki artışın ne kadarının biçimden, ne kadarının zorlamanın
   geçerli çıktılarda değiştirdiği sınıf kararlarından geldiğini söylemek için
   madde düzeyinde eşleştirilmiş sonuçlar gerekir.
-- Gecikme oranları için tekrarlı zamanlama yapılmadı; kararlılıkları ve yüksek
-  gecikmenin nedeni bilinmiyor. Bu deney olası nedenleri ayırmıyor; bunun için
-  token sayıları ve kısıtlayıcı süreleri ayrıca ölçülmeli. Uygulama kararını
-  kendi model–şema çiftinizde yinelenen ölçümlere dayandırın.
+- Gecikme oranları için tekrarlı zamanlama yapılmadı; kararlılıkları ve
+  yüksek gecikmenin nedeni bilinmiyor. Bu deney olası nedenleri ayırmıyor;
+  bunun için token sayıları ve kısıtlayıcı süreleri ayrıca ölçülmeli.
+  Uygulama kararını kendi model–şema çiftinizde yinelenen ölçümlere
+  dayandırın.
 :::
 
 ### Neyi düzeltemez
 
-Bir gramer biçimi kısıtlar. Neyin doğru olduğunu bilemez; bunun doğurduğu
-kusuru doğrudan görelim. Örnek @sec-dizi-etiketleme-llm'den; orada şema,
-tam sayı tipinde bir `answer` alanı içeren bir nesne istiyordu. Aşağıdaki
-şematik bir gösterim, gerçek bir API isteği değil (gerçek `format` alanı tam bir
-JSON Schema bekler):
+Bir gramer biçimi kısıtlar; neyin doğru olduğunu bilemez. Bunun doğurduğu
+kusuru doğrudan görelim. Örnek @sec-dizi-etiketleme-llm'den; orada şema, tam
+sayı tipinde bir `answer` alanı içeren bir nesne istiyordu. Aşağıdaki şematik
+bir gösterim, gerçek bir API isteği değil (gerçek `format` alanı tam bir JSON
+Schema bekler):
 
 ```text
 POST /api/generate   format={"answer": integer}
@@ -625,106 +1042,199 @@ prompt: "What is the capital of France?"
   ->  {"answer": 1}
 ```
 
-Şema-geçerli, ayrıştırılabilir, tip olarak doğru ve anlamsız. [Kısıtlı kod çözme
-bir ayrıştırma kusurunu önlerken içerik kusurunu olduğu gibi bırakabilir]{.hl}. Bu genellikle
-istediğiniz ödünleşimdir (trade-off), çünkü doğrulayabileceğiniz yanlış bir
-değer, bir çökmeden iyidir. Ama bu bir ödünleşimdir, bir çözüm değil. Size verdiği her garanti
-sözdizimseldir.
+Şema-geçerli, ayrıştırılabilir, tip olarak doğru ve anlamsız. [Kısıtlı kod
+çözme bir ayrıştırma kusurunu önlerken içerik kusurunu olduğu gibi
+bırakabilir.]{.hl} Bu genellikle istediğiniz ödünleşimdir (trade-off), çünkü
+doğrulayabileceğiniz yanlış bir değer bir çökmeden iyidir. Ama bir
+ödünleşimdir, çözüm değil: verdiği her garanti sözdizimseldir.
+
+Aynı kusurun kitap boyunca izlediğimiz vakadaki hâli daha sinsi.
+@sec-neden-nlp'deki müşteri mesajını bir bilgi çıkarma şemasına verelim:
+`konu` bir enum (`teslimat_itirazi`, `iade`, `diger`), `siparis_kodu` ise bir
+metin ya da `null`. Mesaj "Siparişim teslim edilmiş görünüyor ama paket bende
+yok." Mesajda sipariş kodu geçmiyor; doğru çıktı
+`{"konu": "teslimat_itirazi", "siparis_kodu": null}`. Bağlamda müşterinin
+sipariş kaydı da duruyorsa model alanı kayıttan doldurabilir:
+`{"konu": "teslimat_itirazi", "siparis_kodu": "TR-42"}`. Bu çıktı söz dizimi ve
+tip testlerinden geçer. Değer de gerçek bir sipariş kodu, ama müşterinin
+mesajından gelmiyor. @sec-neden-nlp bunu sipariş kaydı ile müşteri beyanının
+karışması diye adlandırmıştı. Gramer bunu engelleyemez: şemaya `null`
+eklemek onu *yazılabilir* kılar, *seçileceğini* garanti etmez.
+
+Bu hatayı sayan ölçünün adı **uydurulan alan oranı**: metinde bulunmayan bir
+alanın dolu döndüğü mesajların, metinde o alanın bulunmadığı bütün mesajlara
+oranı. Beş temsilî çıktı üzerinde hesaplayalım:
+
+```python
+import re
+
+# (mesaj, modelin siparis_kodu alanına yazdığı değer); çıktılar temsilî
+ornekler = [
+    ("Siparişim teslim edilmiş görünüyor ama paket bende yok.", "TR-42"),
+    ("TR-42 hâlâ elime ulaşmadı.",                              "TR-42"),
+    ("Kargom nerede, iki gündür bekliyorum.",                   None),
+    ("TR-17 numaralı siparişi iade etmek istiyorum.",           "TR-17"),
+    ("Paket hasarlı geldi.",                                    "TR-42"),
+]
+KOD = re.compile(r"\bTR-\d+\b")
+
+kodsuz = uydurulan = 0
+for mesaj, alan in ornekler:
+    metindeki = KOD.findall(mesaj)
+    if not metindeki:                    # metinde kod yok: doğru cevap null
+        kodsuz += 1
+        uydurulan += alan is not None
+        karar = "UYDURMA" if alan else "doğru boş"
+    else:
+        karar = "metinde var" if alan in metindeki else "yanlış kod"
+    print(f"{karar:11}  {str(alan):5}  {mesaj}")
+
+print(f"uydurulan alan oranı: {uydurulan}/{kodsuz} = {uydurulan / kodsuz:.1%}")
+```
+
+```text
+UYDURMA      TR-42  Siparişim teslim edilmiş görünüyor ama paket bende yok.
+metinde var  TR-42  TR-42 hâlâ elime ulaşmadı.
+doğru boş    None   Kargom nerede, iki gündür bekliyorum.
+metinde var  TR-17  TR-17 numaralı siparişi iade etmek istiyorum.
+UYDURMA      TR-42  Paket hasarlı geldi.
+uydurulan alan oranı: 2/3 = 66.7%
+```
+
+Beş çıktının ikisi kayıttaki kodu mesaja ait gibi yazmış. Oranın paydası
+yalnız kodsuz mesajlar (3); kodu geçen mesajlardaki başarı onu seyreltmesin
+diye. Bütün mesajlar üzerinden hesaplasaydık 2/5 = %40 bulurduk ve sorun
+olduğundan küçük görünürdü. Denetim kuralı basit: çıkarılan kod mesajda
+birebir geçmiyorsa reddedin. Kayıttan gelen değer gerekiyorsa onu kaynağıyla
+birlikte ayrı bir alanda tutun.
 
 Buradan iki sonuç çıkıyor:
 
-1. **Biçimi ve değerin uygunluğunu ayrı denetleyin.** Bir enum izin verilmeyen
-   değerleri engeller, izin verilen ama yanlış bir değeri engellemez; serbest
-   metinli bir alan ise sözdizimsel olarak bile denetlenemez. Görev elverdiği
-   ölçüde sözleşmenizdeki alanları enum'larla sınırlayın, seçilen değerin
-   doğruluğunu ayrıca değerlendirin.
-2. **Bir şema kaçış kapısının yerine geçmez.** Modelin *bilmiyorum* demesinin
-   geçerli bir yolu yoksa, gramer modelin bunun yerine başka bir şey söylemesini
-   garanti eder. Tipe `null` ekleyin ve modelin onu gerçekten kullandığını
-   ayrıca ölçün; bu kitapta ölçülmüş bir bulgu değil, bir kontrol adımı.
-   @sec-kume-adlandirma'in dediği gibi, hiç devreye girdiği görülmeyen bir kaçış
-   kapısına dedektör denemez.
+1. **Biçimi ve değerin uygunluğunu ayrı denetleyin.** Bir enum izin
+   verilmeyen değerleri engeller, izin verilen ama yanlış bir değeri
+   engellemez. Serbest metinli bir alan ise sözdizimsel olarak bile
+   denetlenemez. Görev elverdiği ölçüde sözleşmenizdeki alanları enum'larla
+   sınırlayın, seçilen değerin doğruluğunu ayrıca değerlendirin.
+2. **Bir şema kaçış kapısının yerine geçmez.** Modelin *bilmiyorum*
+   demesinin geçerli bir yolu yoksa, gramer modelin bunun yerine başka bir şey
+   söylemesini garanti eder. Tipe `null` ekleyin ve modelin onu gerçekten
+   kullandığını uydurulan alan oranıyla ölçün; `null`'ın şemada bulunması tek
+   başına bir şey kanıtlamaz. @sec-kume-adlandirma'in dediği gibi, hiç
+   devreye girdiği görülmeyen bir kaçış kapısına dedektör denemez.
 
 ## Araç argümanlarını güvenilir kılmak {#sec-cozumleme-arac-arg}
 
-Yukarıdakilerin en çok işe yaradığı yer bilgi çıkarma değil, araç çağrılarıdır.
-Bir araç çağrısı zaten yapılandırılmış bir çıktıdır — bir işlev adı ve tipli bir
-argüman nesnesi — ve doğruluğu her zamankinden önemli kılan bir özelliği var:
-**sonrasında bir şey çalışıyor.**
+Açılıştaki kayıt bir tabloya yazılsaydı `20` bir veri hatası olurdu. Asistan
+aynı değeri bir
+[araç çağrısına](#gloss-tool-call){#term-tool-call .term-ref} koyduğunda ise
+yirmi bilet sepete eklenir. Bir araç çağrısı zaten yapılandırılmış bir
+çıktıdır: bir işlev adı ve tipli bir argüman nesnesi. Doğruluğu her
+zamankinden önemli kılan bir özelliği var: **sonrasında bir şey çalışıyor.**
+
+::: {#gloss-tool-call .column-margin .term-gloss}
+**tool call** (araç çağrısı): modelin ürettiği yapılandırılmış istek, yani
+bir araç adı ve argümanlar. Çağrının yürütülüp yürütülmeyeceğine model değil,
+onu çalıştıran sistem karar verir.
+[↩](#term-tool-call){.term-back}
+:::
+
+```text
+{"name": "bilet_al", "arguments": {"etkinlik_id": 4, "adet": 20}}   # şematik
+```
 
 Araç çağrısında model çıktısı başka bir işlemin girdisi olur. Biçim hatası
-çağrının reddedilmesine ya da yeniden denenmesine, geçerli ama yanlış bir
-argüman ise yanlış bir işlemin yürütülmesine yol açabilir; bu iki hata türünü
-ayrı ölçmek gerekir.
+çağrının reddedilmesine ya da yeniden denenmesine yol açar. Geçerli ama
+yanlış bir argüman ise yanlış bir işlemin yürütülmesine yol açabilir. Bu iki
+hata türünü ayrı ölçmek gerekir.
 
-Uygulamada bu şöyle görünür: *işlev çağırma* (function calling) ile modele bir
-araç tanımları listesi gönderirsiniz; her tanım bir ad, bir açıklama ve
+Uygulamada bu şöyle görünür. Fonksiyon çağırma (function calling) ile modele
+bir araç tanımları listesi gönderirsiniz; her tanım bir ad, bir açıklama ve
 argümanlar için bir JSON Schema içerir. Model, API'ye göre düz metinle ya da
-bir araç adı ve argüman nesnesiyle yanıt verebilir. Bu argümanların gerçekten
-*zorlanıp* zorlanmadığı bir ayara bağlıdır. Barındırılan API'ler genellikle iki
-düzey sunar. "JSON kipi" yalnızca çıktının sözdizimsel olarak geçerli bir JSON
-olmasını hedefler, şemanıza uymasını değil; şemaya sıkı uyumu isteyen kip ise
-(örneğin OpenAI'ın API'si buna `strict` der) desteklenen şema alt kümesini
-yukarıda anlatılan türden bir gramere derler.
+bir araç adı ve argüman nesnesiyle yanıt verebilir. Bu argümanların
+gerçekten *zorlanıp* zorlanmadığı bir ayara bağlıdır. Barındırılan API'ler
+genellikle iki düzey sunar. "JSON kipi" yalnız çıktının sözdizimsel olarak
+geçerli bir JSON olmasını hedefler, şemanıza uymasını değil. Şemaya sıkı
+uyumu isteyen kip ise (örneğin OpenAI'ın API'si buna `strict` der)
+desteklenen şema alt kümesini yukarıda anlatılan türden bir gramere derler.
 
 Yukarıdaki ölçümlerden üç kural çıkıyor.
 
 **Desteklenen bir şemayla argümanları kısıtlayın.** Güçlü modeldeki iyi sonuç
 burada yetmez. %98 şema uyumu, aynı oran üretimde sürerse bin çağrı başına
 yaklaşık yirmi geçersiz argüman demektir. Geçersiz çağrılar yürütülmeden
-reddedilmeli ya da güvenli biçimde yeniden denenmelidir. Desteklenen bir şemayla
-kısıtlı üretim, tamamlanan çağrılarda biçim hatasını önler; çalışma zamanı
-doğrulaması ve eylem yetkilendirmesi yine gerekir.
+reddedilmeli ya da güvenli biçimde yeniden denenmelidir. Desteklenen bir
+şemayla kısıtlı üretim, tamamlanan çağrılarda biçim hatasını önler; çalışma
+zamanı doğrulaması ve eylem yetkilendirmesi yine gerekir.
 
-**Argümanları aracın izin verdiği kadar dar tipleyin.** Dört işlemlik bir enum
-varken araç beşinci bir işlemle çağrılamaz. Serbest metin (string) olarak tiplenmiş bir tarih
-`"dün"` olabilir; bir desenle tiplendiğinde olamaz. Enum ve desen gibi kurallar,
-**sağlayıcı tarafından desteklenip uygulandıklarında** geçersiz üretimleri
-azaltır. Yine de aynı kuralları araç sınırında yeniden doğrulayın; özellikle
-tarih, kaynak kimliği ve yetki koşullarını çalışma zamanında kontrol edin.
+**Argümanları aracın izin verdiği kadar dar tipleyin.** Dört işlemlik bir
+enum varken araç beşinci bir işlemle çağrılamaz. Serbest metin (string)
+olarak tiplenmiş bir tarih `"dün"` olabilir; bir desenle tiplendiğinde
+olamaz. Bilet aracında `adet` için `minimum: 1` ve `maximum: 10` yazarsanız
+`20` biçimce de geçersiz olur. Ama `3` hâlâ geçer: aralık, mesajla uyumu
+sınamaz. Enum, desen ve aralık gibi kurallar **sağlayıcı tarafından
+desteklenip uygulandıklarında** geçersiz üretimleri azaltır. Yine de aynı
+kuralları araç sınırında yeniden doğrulayın; özellikle tarih, kaynak kimliği
+ve yetki koşullarını çalışma zamanında kontrol edin.
 
 **Geçerli bir çağrı yine de doğru bir çağrı değildir.** Gramer
-`{"operation": "delete", "id": 4}` ifadesinin iyi biçimli olduğunu garanti eder.
-4'ün doğru kaynağı gösterip göstermediğini ya da çağıranın silme yetkisi olup
-olmadığını bilmez. İşlemden önce kaynak kimliğini, yetkiyi ve gerekli onayı
-çalışma zamanında doğrulayın; bu problem ve onu çevreleyen onay ve
-yetkilendirme mekanizmaları, araç tasarımı bölümünün (@sec-arac-tasarimi)
-konusudur.
+`{"operation": "delete", "id": 4}` ifadesinin iyi biçimli olduğunu garanti
+eder. 4'ün doğru kaynağı gösterip göstermediğini ya da çağıranın silme
+yetkisi olup olmadığını bilmez. Bilet aracında da `adet` değerinin mesajla
+uyuşup uyuşmadığını, etkinlikte o kadar yer olup olmadığını ve ödemenin
+onaylanıp onaylanmadığını bilmez. Bir aracı yürütmeden önceki denetimler
+şu sırayla düşünülebilir:
+
+1. Üretim tamamlandı mı; ret, kesinti ya da zaman aşımı var mı?
+2. Argümanlar ayrışıyor mu?
+3. Şema ve tipler tutuyor mu (`true` bir tam sayı değildir)?
+4. Değerler kaynakla ve iş kurallarıyla uyuşuyor mu?
+5. Çağıranın yetkisi var mı ve gerekiyorsa kullanıcı onayladı mı?
+
+Kısıtlı kod çözme ilk üç maddenin yükünü azaltır; son ikisi her zaman
+uygulamanızda kalır. Argüman şemasını ve hata mesajlarını araç tasarımı
+bölümü (@sec-arac-tasarimi), geri alınamaz eylemler için onay ve yetki
+denetimini ajan güvenliği bölümü (@sec-ajan-guvenligi) ele alıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
 - Hangi kipi açtığınızı, `strict` gibi bir seçeneğin hangi alanlara
-  uygulandığını ve ret/kesinti durumlarında ne olduğunu sağlayıcının
+  uygulandığını, hangi şema anahtarlarının (ör. `minimum`, `pattern`)
+  desteklendiğini ve ret/kesinti durumlarında ne olduğunu sağlayıcının
   belgelerinden doğrulayın.
-- Gramerin gecikme bedeli gerçektir ve şemadan şemaya değişir; yayına almadan
-  önce kendi şemanızda ölçün.
+- Gramerin gecikme bedeli gerçektir ve şemadan şemaya değişir; yayına
+  almadan önce kendi şemanızda ölçün.
 :::
 
 ## Logprob'lar, güven ve çekimserlik {#sec-cozumleme-logprob}
 
-Model her token'ın yanında ona atadığı log olasılığı da bildirir — token'ın
-[logprob](#gloss-logprob){#term-logprob .term-ref}'u. Bu, modelin ne kadar emin
-olduğuna dair en ucuz sinyallerden biridir ve çoğu hat onu kullanmadan atar.
-Her barındırılan API ya da
-model logprob döndürmez; döndürenler de çoğu zaman yalnızca en olası birkaç
-adayı (`top_logprobs`) verir. Aşağıdaki yöntem için `A` ile
-`B`'nin ikisi de listede olmalı, yoksa iki seçenek üzerinden yeniden normalize
-etmek mümkün olmaz.
+Doğrulayıcı `20`'yi yakalayabildi, çünkü doğru değer mesajda yazıyordu. Pek
+çok alanda böyle bir kaynak yoktur: bir ürün yorumunun olumlu mu olumsuz mu
+olduğu metinde tek bir sayı olarak geçmez. Orada sorulabilecek soru şu: model
+bu kararda ne kadar emin ve bu güvene dayanarak şüpheli örnekleri bir insana
+aktarabilir miyiz?
+
+Model her token'ın yanında ona atadığı log olasılığı da bildirir; bu, token'ın
+[logprob](#gloss-logprob){#term-logprob .term-ref}'udur. Logprob, modelin ne
+kadar emin olduğuna dair en ucuz sinyallerden biridir ve çoğu işlem hattı onu
+kullanmadan atar. Her barındırılan API ya da model logprob döndürmez;
+döndürenler de çoğu zaman yalnız en olası birkaç adayı (`top_logprobs`)
+verir. Aşağıdaki yöntem için `A` ile `B`'nin ikisi de listede olmalı, yoksa
+iki seçenek üzerinden yeniden normalize etmek mümkün olmaz.
 
 Soru, bu sinyalin *kullanılabilir* olup olmadığı. Ölçüm `qwen3.5:9b` ile 400
-dengeli yorum üzerinde yapıldı. Cevap tek bir token'la sınırlandı: olumlu için
-`A`, olumsuz için `B`. Böylece üretilen ilk token cevabın *kendisi* oluyor. Bu
-token'ın `A` ve `B` log olasılıklarından, iki etiketle sınırlı bir skor
-hesaplanıyor: $P(A \mid A \text{ ya da } B)$. Bu skor sınıflandırma için
+dengeli yorum üzerinde yapıldı. Cevap tek bir token'la sınırlandı: olumlu
+için `A`, olumsuz için `B`. Böylece üretilen ilk token cevabın *kendisi*
+oluyor. Bu token'ın `A` ve `B` log olasılıklarından, iki etiketle sınırlı bir
+skor hesaplanıyor: $P(A \mid A \text{ ya da } B)$. Bu skor sınıflandırma için
 kullanılabilir; gerçek bir doğruluk olasılığı olarak yorumlanmadan önce
 kalibrasyonu sınanmalı.
 
 ::: {#gloss-logprob .column-margin .term-gloss}
-**logprob** (log olasılık) — modelin bir token'a atadığı olasılığın logaritması.
-Tek token'lık etiketlerde sınıflar arası bir skor hesaplamayı kolaylaştırır,
-ama tek başına doğruluk olasılığı değildir; uzun bir cevap için token
-olasılıklarını doğrudan "doğru olma olasılığı" diye okumayın.
+**logprob** (log olasılık): modelin bir token'a atadığı olasılığın
+logaritması. Tek token'lık etiketlerde sınıflar arası bir skor hesaplamayı
+kolaylaştırır, ama tek başına doğruluk olasılığı değildir; uzun bir cevap
+için token olasılıklarını doğrudan "doğru olma olasılığı" diye okumayın.
 [↩](#term-logprob){.term-back}
 :::
 
@@ -743,16 +1253,16 @@ olasılıklarını doğrudan "doğru olma olasılığı" diye okumayın.
 
 Herhangi bir güven sinyali hakkındaki ilk soru, maddeleri doğru sıralayıp
 sıralamadığıdır: modelin emin olduğu maddeler, gerçekten doğru cevapladığı
-maddeler mi? Bu soruyu iki AUC cevaplıyor. AUC (ROC eğrisinin altındaki alan),
-rastgele seçilmiş bir olumlu örneğin rastgele seçilmiş bir olumsuzdan daha
-yüksek puan alma olasılığıdır: 0,5 şans düzeyi, 1 kusursuz sıralama demektir.
-İki AUC farklı sorulara cevap veriyor. İlkinde pozitif olay, yorumun gerçek
-etiketinin olumlu olması, skor $P(A)$; ikincisinde pozitif olay, modelin
-seçtiği sınıfın doğru olması, skor seçilen sınıfa verilen güven. Aşağıdaki
-çıktıda ilk AUC satırı etiket olasılığının olumluları olumsuzlardan ne kadar iyi
-ayırdığını, ikincisi güvenin modelin kendi doğru ve yanlış cevaplarını ne kadar
-iyi ayırdığını veriyor; son iki satır, model haklıyken ve
-yanılırken ortalama güvendir.
+maddeler mi? Bu soruyu iki AUC cevaplıyor. AUC (ROC eğrisinin altındaki
+alan), rastgele seçilmiş bir olumlu örneğin rastgele seçilmiş bir olumsuzdan
+daha yüksek puan alma olasılığıdır: 0,5 şans düzeyi, 1 kusursuz sıralama
+demektir. İki AUC farklı sorulara cevap veriyor. İlkinde pozitif olay,
+yorumun gerçek etiketinin olumlu olması, skor $P(A)$. İkincisinde pozitif
+olay, modelin seçtiği sınıfın doğru olması, skor seçilen sınıfa verilen
+güven. Aşağıdaki çıktıda ilk AUC satırı etiket olasılığının olumluları
+olumsuzlardan ne kadar iyi ayırdığını, ikincisi güvenin modelin kendi doğru
+ve yanlış cevaplarını ne kadar iyi ayırdığını veriyor. Son iki satır, model
+haklıyken ve yanılırken ortalama güvendir.
 
 ```text
 accuracy                                              86.75%
@@ -763,24 +1273,32 @@ mean confidence when the model was right              0.9481
 mean confidence when the model was wrong              0.7793
 ```
 
-[Sıralama iyi; model yanlış cevapladığı maddelere ortalamada belirgin biçimde
-daha düşük güven veriyor.]{.hl} Bu 400 yorumda $P(A)$ gerçek olumlu/olumsuz
-etiketleri 0,9492 AUC ile sıraladı; seçilen etiketin güveni ise doğru ve yanlış
-kararları 0,8268 AUC ile ayırdı. Bu değerler sıralama gücünü gösteriyor; bir
-karşılaştırma sınıflandırıcısına yakınlığı ya da kalibre bir doğruluk
-olasılığını göstermiyor (aynı yorumlarda eğitilmiş bir sınıflandırıcı burada
-karşılaştırılmadı).
-@kadavath2022language bu ikinci sonucun genel hâlini ortaya koyar.
+[Sıralama iyi; model yanlış cevapladığı maddelere ortalamada belirgin
+biçimde daha düşük güven veriyor.]{.hl} Bu 400 yorumda $P(A)$ gerçek
+olumlu/olumsuz etiketleri 0,9492 AUC ile sıraladı; seçilen etiketin güveni
+ise doğru ve yanlış kararları 0,8268 AUC ile ayırdı. Bu değerler sıralama
+gücünü gösteriyor. Bir karşılaştırma sınıflandırıcısına yakınlığı ya da
+kalibre bir doğruluk olasılığını göstermiyor (aynı yorumlarda eğitilmiş bir
+sınıflandırıcı burada karşılaştırılmadı). @kadavath2022language bu ikinci
+sonucun genel hâlini ortaya koyar.
 
 ### Kalibre değil
 
-Ayırt etme ile kalibrasyon farklı özelliklerdir ve bu 400 yorumda ikincisi zayıf.
-Tablo 400 cevabı beyan edilen güvene göre kutulara ayırıyor (`confidence bin`:
-güven aralığı, `n`: kutudaki madde sayısı, `accuracy`: kutudaki doğruluk,
-`mean confidence`: kutudaki ortalama güven). ECE (beklenen
-kalibrasyon hatası, tanımı @sec-siniflandirma'de), her kutudaki güven ile
-doğruluk arasındaki farkın, kutu büyüklükleriyle ağırlıklandırılmış
-ortalamasıdır:
+Ayırt etme ile
+[kalibrasyon](#gloss-calibration){#term-calibration .term-ref} farklı
+özelliklerdir ve bu 400 yorumda ikincisi zayıf. Tablo 400 cevabı beyan
+edilen güvene göre kutulara ayırıyor (`confidence bin`: güven aralığı, `n`:
+kutudaki madde sayısı, `accuracy`: kutudaki doğruluk, `mean confidence`:
+kutudaki ortalama güven). ECE (beklenen kalibrasyon hatası, tanımı
+@sec-siniflandirma'de), her kutudaki güven ile doğruluk arasındaki farkın,
+kutu büyüklükleriyle ağırlıklandırılmış ortalamasıdır:
+
+::: {#gloss-calibration .column-margin .term-gloss}
+**calibration** (kalibrasyon): 0,8'lik bir güvenin gerçekten vakaların
+yaklaşık %80'inde doğru çıkıp çıkmadığı. Doğruluktan ve sıralama gücünden
+ayrı bir özelliktir.
+[↩](#term-calibration){.term-back}
+:::
 
 ```text
 confidence bin      n    accuracy   mean confidence
@@ -798,59 +1316,58 @@ confidence bin      n    accuracy   mean confidence
 ECE = 7.04%
 ```
 
-$[0{,}50;\ 1{,}00)$ üzerinde on eşit genişlikli kutu kullanıldı; bu kutularla ECE
-%7,04. Bu kutulama sonucu güzelleştirmiyor: 400
-maddenin 284'ü en üst kutuya düşüyor ve %7,04'ün yaklaşık %44'ü tek başına bu
-kutudan geliyor.
+$[0{,}50;\ 1{,}00)$ üzerinde on eşit genişlikli kutu kullanıldı; bu kutularla
+ECE %7,04. Bu kutulama sonucu güzelleştirmiyor: 400 maddenin 284'ü en üst
+kutuya düşüyor ve %7,04'ün yaklaşık %44'ü tek başına bu kutudan geliyor.
 
-Hiç kutu
-gerektirmeyen Brier skoru (verilen olasılıkla gerçekleşen 0/1 sonuç arasındaki
-farkın karesinin ortalaması) ise yalnızca kalibrasyonu değil, ayırt etmeyi de
-içeren genel olasılık tahmini kalitesini özetler; ECE'nin doğrudan yerine geçmez,
-yanında raporlanır.
+Hiç kutu gerektirmeyen Brier skoru (verilen olasılıkla gerçekleşen 0/1 sonuç
+arasındaki farkın karesinin ortalaması) ise yalnız kalibrasyonu değil, ayırt
+etmeyi de içeren genel olasılık tahmini kalitesini özetler. ECE'nin doğrudan
+yerine geçmez, yanında raporlanır.
 
 Tablodan iki gözlem çıkıyor ve ikisi aynı ölçüde güçlü değil. 0,90–0,95
-kutusunda 25 yanıtın 17'si doğruydu (%68,0); bu oranın %95 Wilson aralığı
-yaklaşık $[48;\ 83]$ ve tamamı modelin beyan ettiği %92,6'lık güvenin altında.
-Bu, yüksek güven bölgesinde aşırı güvenle uyumlu.
+kutusunda 25 yanıtın 17'si doğruydu (%68,0). Bu oranın %95 Wilson aralığı
+yaklaşık $[48;\ 83]$ ve tamamı modelin beyan ettiği %92,6'lık güvenin
+altında. Bu, yüksek güven bölgesinde aşırı güvenle uyumlu.
 
 İnsanların aktardığı ise en alt kutu ve genellikle gördüğünden fazla temkini
 hak ediyor: 15'te 5 doğru, yani %33,3'lük bir nokta kestirimi ve $[15;\ 58]$
 aralığı. Bu aralık %50'yi içeriyor; dolayısıyla "şansın altında" iddiasını
 kanıtlamıyor. Geniş bir aralık, yararsızlığın kanıtı da değildir. Bu kutunun
-gösterdiği şey daha sınırlı: **0,5'e yakın bir etiket olasılığı, doğru olmanın
-kalibre bir kestirimi değildir**. (Model
-bir log olasılık bildirir; 0,5 ise olasılığın kendisidir ve log cinsinden
-yaklaşık $-0{,}69$ eder. Eşik uygulamadan önce dönüştürün.)
+gösterdiği şey daha sınırlı: **0,5'e yakın bir etiket olasılığı, doğru
+olmanın kalibre bir kestirimi değildir**. (Model bir log olasılık bildirir;
+0,5 ise olasılığın kendisidir ve log cinsinden yaklaşık $-0{,}69$ eder. Eşik
+uygulamadan önce dönüştürün.)
 
 [0,5'e yakın bir etiket olasılığını "vakaların yarısında doğru" diye
-okumayın.]{.hl} Yine de işe yarayabileceği yer *sıralama*: kalibre olmayan bir
-skor, şüpheli belgeleri bir insana yönlendirmeye yetecek kadar iyi sıralayabilir
-ve aşağıdaki çekimserlik deneyi bunu yapıyor. Bu kullanımı
+okumayın.]{.hl} Yine de işe yarayabileceği yer *sıralama*: kalibre olmayan
+bir skor, şüpheli belgeleri bir insana yönlendirmeye yetecek kadar iyi
+sıralayabilir. Aşağıdaki çekimserlik deneyi bunu yapıyor. Bu kullanımı
 değerlendirirken bu kutuya değil, bir doğruluk–kapsam eğrisine bakın.
 
 Gerektirdiği çabaya göre sıralanmış iki çözüm var. **Sıcaklık ölçekleme**
 [@guo2017calibration], ayrılmış (held-out) bir dilimde tek bir skaler $T$
-değeri kestirir ve logit'leri bu değere böler. Bu, @sec-cozumleme-ornekleme'deki
-$\exp(z/\tau)$ ifadesinin aynısıdır; tek farkı üretim sırasında değil, sonradan
-uygulanmasıdır. Monoton olduğu için ikili etiket sırasını, argmax'ı, AUC'yi ve
-bir sonraki kısımdaki çekimserlik eğrisini *aynen* korur; yalnızca güvenin
-büyüklüğünü değiştirir. Bu yüzden ilk denenecek yöntem budur. Tek bir skalerin düzeltebileceği şey,
-buradaki üst kutulardaki gibi *sistematik* bir aşırı güvendir; tablonun
-ortasındaki kutudan kutuya zikzakları gideremez. Tek bir skaler yetmiyorsa bir
-sonraki adım @sec-siniflandirma'nin izotonik ya da Platt eşlemesidir. Hepsini
-ayrı bir kalibrasyon diliminde uyarlayın ve her yöntem için ECE'yi, Brier
-skorunu ve görev ölçütlerini dokunulmamış bir test kümesinde raporlayın; aynı
-400 madde üzerinde uydurup raporlamak iyimser sonuç verir.
+değeri kestirir ve logit'leri bu değere böler. Bu,
+@sec-cozumleme-ornekleme'deki $\exp(z/\tau)$ ifadesinin aynısıdır; tek farkı
+üretim sırasında değil, sonradan uygulanmasıdır. Monoton olduğu için ikili
+etiket sırasını, argmax'ı, AUC'yi ve bir sonraki kısımdaki çekimserlik
+eğrisini *aynen* korur; yalnız güvenin büyüklüğünü değiştirir. Bu yüzden ilk
+denenecek yöntem budur. Tek bir skalerin düzeltebileceği şey, buradaki üst
+kutulardaki gibi *sistematik* bir aşırı güvendir; tablonun ortasındaki
+kutudan kutuya zikzakları gideremez. Tek bir skaler yetmiyorsa bir sonraki
+adım @sec-siniflandirma'nin izotonik ya da Platt eşlemesidir. Hepsini ayrı
+bir kalibrasyon diliminde uyarlayın ve her yöntem için ECE'yi, Brier skorunu
+ve görev ölçütlerini dokunulmamış bir test kümesinde raporlayın; aynı 400
+madde üzerinde uydurup raporlamak iyimser sonuç verir.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Kullandığınız kutuları her zaman belirtin: ECE kutu sayısına ve örneklemeye
-  duyarlıdır ve %7,04 için güven aralığı verilmedi; modelin başka
-  dağılımlardaki kalibrasyonunu tek başına belirlemez.
-  Eşit kütleli bir kutulama (her kutuya aynı sayıda madde düşer), ECE'nin kutu
-  seçimine duyarlılığını görmeye yardım eder.
+- Kullandığınız kutuları her zaman belirtin: ECE kutu sayısına ve
+  örneklemeye duyarlıdır ve %7,04 için güven aralığı verilmedi; modelin başka
+  dağılımlardaki kalibrasyonunu tek başına belirlemez. Eşit kütleli bir
+  kutulama (her kutuya aynı sayıda madde düşer), ECE'nin kutu seçimine
+  duyarlılığını görmeye yardım eder.
 - 0,90–0,95 kutusu küçük ve birden çok kutu incelendi; genel kalibrasyon
   kararını tek kutuya değil bütün eğriye ve bağımsız veriye dayandırın.
 - En alt kutudaki sonuç on beş maddeye dayanıyor.
@@ -860,11 +1377,20 @@ skorunu ve görev ölçütlerini dokunulmamış bir test kümesinde raporlayın;
 
 ### Çekimserlik için hemen kullanışlı
 
-Sinyal kalibre olmasa bile, ürettiği sıralama yönlendirme için kullanılabilir.
-Aşağıdaki doğruluk–kapsam eğrisi bu 400 yorumun keşifsel sonucu. İlk
-sütun en az güvenilen maddelerin yüzde kaçında çekimser kalındığını, ikincisi
-tutulan madde sayısını, üçüncüsü yalnızca tutulan maddeler üzerindeki
-doğruluğu veriyor:
+Sinyal kalibre olmasa bile, ürettiği sıralama yönlendirme için
+kullanılabilir. [Çekimserlik](#gloss-abstention){#term-abstention .term-ref},
+güven düşük olduğunda cevap vermeyip maddeyi bir insana ya da başka bir
+modele devretmek demek. Aşağıdaki doğruluk–kapsam eğrisi bu 400 yorumun
+keşifsel sonucu. İlk sütun en az güvenilen maddelerin yüzde kaçında çekimser
+kalındığını, ikincisi tutulan madde sayısını, üçüncüsü yalnız tutulan
+maddeler üzerindeki doğruluğu veriyor:
+
+::: {#gloss-abstention .column-margin .term-gloss}
+**abstention** (çekimserlik): güven düşükken cevap vermemek; böylece verilen
+cevaplar daha güvenilir olur. Eşik konacak bir skor gerektirir ve devredilen
+maddelerin maliyeti ayrıca hesaplanır.
+[↩](#term-abstention){.term-back}
+:::
 
 ```text
 abstain on the least-confident    kept    accuracy on what is kept
@@ -877,30 +1403,30 @@ abstain on the least-confident    kept    accuracy on what is kept
 ```
 
 **Bu 400 yorumda en az güvenilen beşte bir dışarıda bırakıldığında, tutulan
-320 yorumdaki doğruluk %92,50 oldu; 400 yorumun tamamındaki doğruluk %86,75'ti.**
-Paydaya dikkat edin: %92,50, modelin tuttuğu 320 madde üzerindeki
-doğruluğudur, hattın tamamının doğruluğu değil. Doğruluğu ve kapsamı *her zaman*
-birlikte raporlayın. Bedeli de yalnızca bir eşik değil: devredilen maddelerin
-işlenme maliyeti ve kaçırılan hatalar da hesaba girer.
+320 yorumdaki doğruluk %92,50 oldu; 400 yorumun tamamındaki doğruluk
+%86,75'ti.** Paydaya dikkat edin: %92,50, modelin tuttuğu 320 madde
+üzerindeki doğruluktur, işlem hattının tamamının doğruluğu değil. Doğruluğu
+ve kapsamı *her zaman* birlikte raporlayın. Bedel de yalnız bir eşik değil:
+devredilen maddelerin işlenme maliyeti ve kaçırılan hatalar da hesaba girer.
 
 ::: {.column-margin}
 Bu, kitaptaki en ucuz yönlendirme sinyalidir ve diğer her şeyle
-birleştirilebilir: bir eşiğin altında çekimser kalın, çekimser kalınan maddeleri
-daha büyük bir modele aktarın ve kapsamı doğrulukla birlikte raporlayın. Eşiğin
-*veriden ayarlanan bir nicelik* olduğuna dikkat edin; onu ayrılmış bir
-dilimde seçin. Bu, @sec-siniflandirma'nin karar eşiğine uyguladığı disiplinin
-aynısı. Eşiği raporladığınız veride seçmek, aynı hatanın kılık değiştirmiş
-hâlidir.
+birleştirilebilir: bir eşiğin altında çekimser kalın, çekimser kalınan
+maddeleri daha büyük bir modele aktarın ve kapsamı doğrulukla birlikte
+raporlayın. Eşiğin *veriden ayarlanan bir nicelik* olduğuna dikkat edin; onu
+ayrılmış bir dilimde seçin. Bu, @sec-siniflandirma'nin karar eşiğine
+uyguladığı disiplinin aynısı. Eşiği raporladığınız veride seçmek, aynı
+hatanın kılık değiştirmiş hâlidir.
 :::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Üretim eşiğini ayrı bir geliştirme kümesinde belirleyin; seçilen tek eşiğin
-  kapsamını, tutulan doğruluğunu ve devredilen maddelerin sonucunu
+- Üretim eşiğini ayrı bir geliştirme kümesinde belirleyin; seçilen tek
+  eşiğin kapsamını, tutulan doğruluğunu ve devredilen maddelerin sonucunu
   dokunulmamış veride ölçün.
-- Devredilen 80 maddenin neye mal olduğu — bir insanın ya da daha büyük bir
-  modelin hata oranı — burada ölçülmedi; uçtan uca sayı ikisinin kapsama
+- Devredilen 80 maddenin neye mal olduğu (bir insanın ya da daha büyük bir
+  modelin hata oranı) burada ölçülmedi; uçtan uca sayı ikisinin kapsama
   ağırlıklı bileşimidir.
 :::
 
@@ -909,11 +1435,11 @@ kalibrasyonun sinyali kullanmanızı neden engellemediğini gösteriyorlar:
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Kötü kalibre, doğru sıralanmış — ve ikinci kısım sayesinde kullanışlı</div>
-<svg viewBox="0 0 764 310" style="max-width:744px" role="img"
-     aria-label="Sol panel: 400 yorum üzerinde on güven kutusunun güvenilirlik diyagramı. Kusursuz kalibre bir model kesikli köşegen üzerinde olurdu; bu kutular etrafına saçılıyor, %52,4 kutusu %33,3 doğrulukta ve %92,6 kutusu %68,0'da kalıyor. Sağ panel: en az güvenilen yorumlarda çekimser kalındıkça tutulan maddelere karşı doğruluk, 400'ün tamamında %86,75'ten en güvenilen 200'de %97,50'ye tekdüze yükseliyor.">
+<div class="fig-title">Güven kalibre değilse sıralama yine işe yarar mı?</div>
+<svg viewBox="0 0 760 310" style="max-width:744px" role="img"
+     aria-label="Ölçülmüş veri, qwen3.5:9b ve 400 dengeli yorum. Sol panel: on güven kutusunun güvenilirlik diyagramı. Kusursuz kalibre bir model kesikli köşegen üzerinde olurdu; bu kutular etrafına saçılıyor, %52,4 kutusu %33,3 doğrulukta ve %92,6 kutusu %68,0'da kalıyor. Sağ panel: en az güvenilen yorumlarda çekimser kalındıkça tutulan maddelere karşı doğruluk, 400'ün tamamında %86,75'ten en güvenilen 200'de %97,50'ye tekdüze yükseliyor.">
 
-  <text x="56" y="20" class="t-xs t-muted">BELİRTİLEN GÜVENE KARŞI GERÇEK DOĞRULUK — ON KUTU</text>
+  <text x="56" y="20" class="t-xs t-muted">BELİRTİLEN GÜVENE KARŞI GERÇEK DOĞRULUK · ON KUTU</text>
   <text x="372" y="36" class="t-xs t-muted t-end">KUSURSUZ KALİBRASYON</text>
 
   <line x1="56" y1="44" x2="56" y2="260" class="ln-thin"/>
@@ -977,54 +1503,99 @@ kalibrasyonun sinyali kullanmanızı neden engellemediğini gösteriyorlar:
 ```
 
 ::: {.fig-cap}
-Sol: her nokta bir güven kutusunun gözlenen ortalaması; modelin belirttiği
-güvene ve gerçekte ulaştığı doğruluğa yerleştirilmiş. Kutuların örnek sayıları
-7 ile 284 arasında değişiyor, noktalar ise aynı büyüklükte çizildi. Kusursuz
+Ölçülmüş veri: `qwen3.5:9b`, 400 dengeli yorum, yukarıdaki iki tablo. Sol:
+her nokta bir güven kutusunun gözlenen ortalaması; modelin belirttiği güvene
+ve gerçekte ulaştığı doğruluğa yerleştirilmiş. Kutuların örnek sayıları 7
+ile 284 arasında değişiyor, noktalar ise aynı büyüklükte çizildi. Kusursuz
 kalibre bir modelin beklenen doğruluğu köşegende olur, ama sonlu örneklemde
-noktalar köşegen etrafında dalgalanabilir; bu modelin noktaları dağılıyor. İki gül rengi nokta akılda
-tutulmaya değer kusurlar: modelin yazı tura dediği kutu yalnızca 15 maddede
-%33,3'te kaldı; %92,6 dediği kutu ise 25 maddede %68,0'da. Sağ: aynı 400 yorum,
-aynı kalibre olmayan güvene göre sıralanmış ve en az güvenilen uçtan kırpılmış;
-yalnızca tutulan maddelerdeki doğruluk gösteriliyor, devredilen maddeler bu
-paydada yok. Doğruluk her adımda tırmanıyor — sayılar kalibre olmadığı yerde
-bile sıralama işe yarıyor.
+noktalar köşegen etrafında dalgalanabilir; bu modelin noktaları dağılıyor.
+İki gül rengi nokta (etiketli olanlar) akılda tutulmaya değer kusurlar:
+modelin yazı tura dediği kutu yalnız 15 maddede %33,3'te kaldı; %92,6 dediği
+kutu ise 25 maddede %68,0'da. Sağ: aynı 400 yorum, aynı kalibre olmayan
+güvene göre sıralanmış ve en az güvenilen uçtan kırpılmış; yalnız tutulan
+maddelerdeki doğruluk gösteriliyor, devredilen maddeler bu paydada yok.
+Doğruluk her adımda tırmanıyor: sayılar kalibre olmadığı yerde bile sıralama
+işe yarıyor.
 :::
 ::::
 
 ### Hepsini sınırlayan çekince
 
-Bu, cevabın **iki token'lık bir alfabeden tek bir token** olması sayesinde işe
-yaradı. Bu, mümkün olan en kolay durumdur ve teknik bu durumdan uzaklaştıkça
-hızla bozulur:
+Bu, cevabın **iki token'lık bir alfabeden tek bir token** olması sayesinde
+işe yaradı. Bu, mümkün olan en kolay durumdur ve teknik bu durumdan
+uzaklaştıkça hızla bozulur:
 
 - **Çok token'lı cevaplar.** Bir cümle üzerindeki ortalama logprob çoğunlukla
-  *ifadenin ne kadar sıradan* olduğunu ölçer, içeriğin doğru olma olasılığını
-  değil.
-- **Açık uçlu üretim.** Okunacak "cevap token'ı" yoktur.
-- **Uzun yapılandırılmış çıktı.** İyi biçimli bir JSON nesnesinin olasılığına,
-  modelin emin olduğu noktalama işaretleri hâkimdir.
+  *ifadenin ne kadar sıradan* olduğunu ölçer, içeriğin doğru olma
+  olasılığını değil.
+- **Açık uçlu üretim.** Okunacak bir "cevap token'ı" yoktur.
+- **Uzun yapılandırılmış çıktı.** İyi biçimli bir JSON nesnesinin
+  olasılığına, modelin emin olduğu noktalama işaretleri hâkimdir. Bilet
+  kaydında `{"adet": ` kısmının olasılığı neredeyse 1'dir; bilgi taşıyan tek
+  token sayının kendisidir.
 
 Bu, bir çekince olduğu kadar bir tasarım seçeneğidir de: bu deneyde güven
-sıralaması iki tek token'lık etiketle kolayca kuruldu. Çok token'lı cevaplarda
-ortalama logprob doğrudan doğruluk olasılığı değildir; orada uygun bir görev
-skoru, dizi olasılığı ya da ayrı bir doğrulayıcı gerekir. Tek token'lık
-etiketlerin doğruluğu koruduğunu da varsaymayın: @sec-promptlama'deki on iki
-prompt varyantının karşılaştırmasında anlamsız `A`/`B` etiketlerini kullanan
-varyant ikinci oldu, ama bu gözlem yalnızca o prompt'a ve veri kümesine ait.
+sıralaması iki tek token'lık etiketle kolayca kuruldu. Çok token'lı
+cevaplarda ortalama logprob doğrudan doğruluk olasılığı değildir; orada uygun
+bir görev skoru, dizi olasılığı ya da ayrı bir doğrulayıcı gerekir. Tek
+token'lık etiketlerin doğruluğu koruduğunu da varsaymayın: @sec-promptlama'deki
+on iki prompt varyantının karşılaştırmasında anlamsız `A`/`B` etiketlerini
+kullanan varyant ikinci oldu, ama bu gözlem yalnız o prompt'a ve veri
+kümesine ait.
 
 ## Akış ve artımlı ayrıştırma {#sec-cozumleme-akis}
 
-Akışın var olma nedeni, kullanıcıların sizin ölçtüğünüz gecikmeye değil,
-*algıladıkları* gecikmeye tepki vermesidir. Tamamlanması dört saniye süren bir
-yanıt, ilk kelimeleri iki yüz milisaniyede beliren aynı yanıttan daha yavaş
-hissettirir — ikisi aynı anda bitse, yani hiçbir verim (throughput) metriği
-onları ayırt edemese bile.
+Akışın (streaming) var olma nedeni, kullanıcıların sizin ölçtüğünüz
+gecikmeye değil, *algıladıkları* gecikmeye tepki vermesidir. Tamamlanması
+dört saniye süren bir yanıt, ilk kelimeleri iki yüz milisaniyede beliren aynı
+yanıttan daha yavaş hissettirir. İkisi aynı anda bitse, yani hiçbir verim
+(throughput) metriği onları ayırt edemese bile bu böyledir.
 
-Buraya kadar anlatılanlarla çatışan nokta şu: **yapılandırılmış çıktı ile akış
-zıt şeyler ister.** Tam bir JSON belgesini, sonlandırıcı karakteri gelmeden bütün
-olarak doğrulayamazsınız; bu yüzden akla ilk gelen uygulama bütün yanıtı
-tamponlar ve hiçbir şey akıtmaz. Buna karşılık artımlı bir ayrıştırıcı,
-tamamlanmış alanları ve hâlâ açık yapıları akış sırasında izleyebilir. Artan çaba sırasına göre üç çıkış yolu:
+Buraya kadar anlatılanlarla çatışan nokta şu: **yapılandırılmış çıktı ile
+akış zıt şeyler ister.** Tam bir JSON belgesini, sonlandırıcı karakteri
+gelmeden bütün olarak doğrulayamazsınız; bu yüzden akla ilk gelen uygulama
+bütün yanıtı tamponlar ve hiçbir şey akıtmaz. Açılıştaki `{"adet": 2` bu
+gerilimin küçük bir örneği: akış o noktada kesildiyse belge yarımdır. Kesilmediyse
+de alan henüz bitmemiştir. Müşteri "Okul gezisi için yirmi bilet istiyorum,
+sahne önünden olsun." yazmış olsun ve yanıt parça parça gelsin. Eksik
+parantezleri kapatıp her ön eki ayrıştıran naif bir "onarım" ne görür?
+
+```python
+import json
+
+# "Okul gezisi için yirmi bilet istiyorum, sahne önünden olsun."
+# Aynı yanıtın akış sırasında sırayla gelen ön ekleri:
+akis = ['{"adet": 2',
+        '{"adet": 20',
+        '{"adet": 20, "not": "sahne ön',
+        '{"adet": 20, "not": "sahne önü"}']
+
+for parca in akis:
+    try:
+        json.loads(parca)
+        durum = "tam belge"
+    except json.JSONDecodeError:
+        durum = "yarım"
+    # naif onarım: açık tırnağı ve süslü parantezi kapatıp ayrıştırmak
+    onarim = parca + ('"' if parca.count('"') % 2 else "")
+    onarim += "" if onarim.endswith("}") else "}"
+    print(f"{durum:9}  naif onarımın gördüğü: {json.loads(onarim)}")
+```
+
+```text
+yarım      naif onarımın gördüğü: {'adet': 2}
+yarım      naif onarımın gördüğü: {'adet': 20}
+yarım      naif onarımın gördüğü: {'adet': 20, 'not': 'sahne ön'}
+tam belge  naif onarımın gördüğü: {'adet': 20, 'not': 'sahne önü'}
+```
+
+İlk satırda naif onarım `adet` için 2 diyor; doğru değer 20. Üçüncü satırda
+`not` alanı yarım bir kelime taşıyor. İki değer de makul görünüyor ve ikisi
+de yanlış. Sorun onarım kodunda değil, kısmi bir ayrıştırmayı tamamlanmış gibi
+okumakta. Bir sayı alanı ancak bir ayraç (`,` ya da `}`) geldiğinde, bir metin
+alanı kapanış tırnağıyla kesinleşir.
+
+Artan çaba sırasına göre üç çıkış yolu var:
 
 | yaklaşım | kullanıcının gördüğü | bedel |
 |:--|:--|:--|
@@ -1034,412 +1605,766 @@ tamamlanmış alanları ve hâlâ açık yapıları akış sırasında izleyebil
 
 : Yapıya karşı akış {tbl-colwidths="[24,38,38]"}
 
-Kurmaya değer olan orta satırdır ve doğru yapılması gereken şey şu: **kısmi bir
-ayrıştırma, tamamlanmış olandan farklı bir tiptir.** `{"duygu": "olu` kötü bir
-nesne değildir; tamamlanmamış bir nesnedir. *Henüz bilinmiyor* durumunu temsil
-edemeyen, çıktıyı kullanan bir sistem ya çöker ya da anlamsız bir şey gösterir.
-`None`'ın iki anlama gelmesine izin vermek yerine bu durumu açıkça modelleyin:
-"henüz yok", "oluşuyor", "tamamlandı" ve "tüm belge doğrulandı". Tamamlanmış bir
-alan bile kesinti ya da şema ihlali yüzünden sonradan geçersiz bir belgenin
-parçası olabilir; bir işlem ya da kalıcı kayıt için yalnızca son doğrulamadan
-geçmiş belgeyi kullanın.
+Kurmaya değer olan orta satırdır ve doğru yapılması gereken şey şu: **kısmi
+bir ayrıştırma, tamamlanmış olandan farklı bir tiptir.** `{"duygu": "olu`
+kötü bir nesne değildir; tamamlanmamış bir nesnedir. *Henüz bilinmiyor*
+durumunu temsil edemeyen, çıktıyı kullanan bir sistem ya çöker ya da
+anlamsız bir şey gösterir. `None`'ın iki anlama gelmesine izin vermek yerine
+alan durumlarını açıkça modelleyin: "henüz yok", "oluşuyor", "tamamlandı" ve
+"tüm belge doğrulandı". Yukarıdaki ilk satırda `adet` "oluşuyor" durumundadır,
+"2" değil. Tamamlanmış bir alan bile kesinti ya da şema ihlali yüzünden
+sonradan geçersiz bir belgenin parçası olabilir. [Bir işlem ya da kalıcı
+kayıt için yalnız son doğrulamadan geçmiş belgeyi kullanın; yarım çıktı
+yalnız önizlemedir.]{.hl}
 
-@sec-cozumleme-kisitli'ten pratik bir not çıkıyor: kısıtlı üretim ile artımlı
-ayrıştırma aynı şema tanımından yararlanabilir. Üretici izin verilen sonraki
-token'ları, tüketici ise alınan ön ekten kesinleşen alanları izler.
-
+@sec-cozumleme-kisitli'ten pratik bir not çıkıyor: kısıtlı üretim ile
+artımlı ayrıştırma aynı şema tanımından yararlanabilir. Üretici izin verilen
+sonraki token'ları, tüketici ise alınan ön ekten kesinleşen alanları izler.
 Üretimi zaten kısıtlıyorsanız, iki bileşenin durumlarını eşleştirmek çıktıyı
-kullanan tarafa hangi alanların kesinleştiğini söylemeye yardım edebilir; ama
-bu eşleştirme uygulamaya bağlıdır (farklı durum makineleri ve tokenizer
-geçişleri kullanılabilir), kendiliğinden kabul etmeyin. Arayüz gerektiriyorsa
+kullanan tarafa hangi alanların kesinleştiğini söylemeye yardım edebilir.
+Ama bu eşleştirme uygulamaya bağlıdır (farklı durum makineleri ve tokenizer
+geçişleri kullanılabilir); kendiliğinden kabul etmeyin. Arayüz gerektiriyorsa
 bu bağlantıyı kurmak makul bir iştir.
 
 ## Sezgi kontrolleri {#sec-cozumleme-sezgi}
 
-Her birini açmadan önce kendi cevabınızı düşünün. Bazıları doğrudan kod çözmenin
-tanımından çıkıyor; diğerlerinde bölümün ölçümleri yalnızca kullanılan model,
-veri ve uygulama için kanıt sağlıyor.
+Her kutuyu açmadan önce kararınızı bir iki cümleyle yazın. Bazı cevaplar
+doğrudan kod çözmenin tanımından çıkıyor; diğerlerinde bölümün ölçümleri
+yalnız kullanılan model, veri ve uygulama için kanıt sağlıyor.
 
 ::: {.callout-note collapse="true"}
 ## 1. Sıcaklığı düşürmek modeli daha doğru yapar mı?
 
 Modeli daha *belirlenimci* yapar; bu aynı şey değildir. Pozitif bir sıcaklık
-tek başına softmax'tan önce logit'leri yeniden ölçekler; seçenekler arasındaki
-kontrastı değiştirir ama sıralamayı değiştirmez: $\tau = 0{,}1$'deki argmax
-token'ı ile $\tau = 1{,}9$'daki argmax token'ı aynıdır.
+tek başına softmax'tan önce logit'leri yeniden ölçekler; seçenekler
+arasındaki kontrastı değiştirir ama sıralamayı değiştirmez: $\tau = 0{,}1$'deki
+argmax token'ı ile $\tau = 1{,}9$'daki argmax token'ı aynıdır.
 
 Yani greedy kod çözme bir maddede yanılıyorsa, sıcaklığı düşürmek bunu
-düzeltmez; yalnızca modelin daha tutarlı biçimde yanılmasını sağlar. Sıcaklığın
-kontrol ettiği şey varyanstır. Sıcaklığı düşürmek örneklenen çıktının
-doğruluğunu *artırabilir* — her çekiliş argmax'a daha sık denk gelir;
-@sec-makine-cevirisi'in 1,0 sıcaklıkta gördüğüyle uyumlu. Ama örneklenen
-çıktının doğruluğu sıcaklıkla mutlaka monoton değişmez; beklenen görev başarısı
-modelin doğru devamları nasıl puanladığına bağlı. Sıcaklık düştükçe örneklenen
-çıktı greedy'ninkine yaklaşır; limitte ikisi aynıdır ve argmax'ı yanlış olan
-bir madde yanlış kalır — oysa daha yüksek bir sıcaklıkta bazı çekilişler doğru
-cevaba ulaşabilirdi. Sonucu değerlendirme kümesinde ölçün.
+düzeltmez; yalnız modelin daha tutarlı biçimde yanılmasını sağlar. Bilet
+örneğinde modelin en olası devamı `20` olsaydı, sıfır sıcaklık her seferinde
+`20` yazardı. Sıcaklığın kontrol ettiği şey varyanstır. Sıcaklığı düşürmek
+örneklenen çıktının doğruluğunu *artırabilir*, çünkü her çekiliş argmax'a
+daha sık denk gelir; @sec-makine-cevirisi'in 1,0 sıcaklıkta gördüğüyle
+uyumlu. Ama örneklenen çıktının doğruluğu sıcaklıkla mutlaka monoton
+değişmez; beklenen görev başarısı modelin doğru devamları nasıl puanladığına
+bağlı. Sıcaklık düştükçe örneklenen çıktı greedy'ninkine yaklaşır; limitte
+ikisi aynıdır ve argmax'ı yanlış olan bir madde yanlış kalır. Oysa daha
+yüksek bir sıcaklıkta bazı çekilişler doğru cevaba ulaşabilirdi. Sonucu
+değerlendirme kümesinde ölçün.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. JSON ayrıştırma kusur oranınız %2. Kısıtlı kod çözme buna değer mi?
+## 2. Şema maskesi açıkken sıcaklığı 2'ye çıkardınız. Bozuk JSON olasılığı artar mı?
+
+Tamamlanan çıktılarda hayır: maske gramere uymayan token'ları her
+sıcaklıkta sıfırlar. Artan şey biçimce geçerli ama yanlış değerlerin payıdır.
+Üç adaylı örnekte maske açıkken `20`'nin payı τ = 1'de %31,0, τ = 2'de
+%40,1. İki işlem ayrı olduğu için ikisini ayrı ayarlarsınız: biçimi maske,
+değerin dağılımını sıcaklık belirler. Tamamlanmamış bir üretim (token sınırı,
+kesinti) ise her iki ayardan bağımsız olarak yarım bir belge bırakabilir;
+onu tamamlanma kontrolü yakalar.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. JSON ayrıştırma kusur oranınız %2. Kısıtlı kod çözme buna değer mi?
 
 Sonrasında ne olduğuna bağlı. Önce geçersiz çıktının çalışma zamanında
 reddedilip reddedilmediğini, yeniden denemenin maliyetini ve eylem riskini
-ölçün. Çıkarılan bilgi bir tabloya yazılacaksa %2 çoğu zaman bir yeniden deneme
-demektir. **Araç çağrılarında geçersiz argümanları yürütmeyin**; desteklenen bir
-şemayla kısıtlı üretim biçim hatasını azaltabilir.
+ölçün. Çıkarılan bilgi bir tabloya yazılacaksa %2 çoğu zaman bir yeniden
+deneme demektir. **Araç çağrılarında geçersiz argümanları yürütmeyin**;
+desteklenen bir şemayla kısıtlı üretim biçim hatasını azaltabilir.
 
-Sonra bedeli küçük varsaymak yerine ölçün: buradaki ek yük 1,01 kat ile 17,5 kat
-arasındaydı (tek koşu); gecikmeyi ve gerçek hata türlerini kendi hattınızda
-karşılaştırın.
+Sonra bedeli küçük varsaymak yerine ölçün: buradaki ek yük 1,01 kat ile 17,5
+kat arasındaydı (tek koşu); gecikmeyi ve gerçek hata türlerini kendi işlem
+hattınızda karşılaştırın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Bir gramer geçerli JSON garanti eder. Neyi garanti etmez?
+## 4. Bir gramer geçerli JSON garanti eder. Neyi garanti etmez?
 
-Desteklenen bir gramerle tamamlanan üretimde biçimi kısıtlar; seçilen değerin
-doğru, güncel ya da yetkili olduğunu garanti etmez. @sec-dizi-etiketleme-llm'de
-görüldü: tam sayı bir `answer`
-talep eden bir şema, Fransa'nın başkenti için `{"answer": 1}` döndürdü —
-geçerli, tipli, ayrıştırılabilir, anlamsız.
+Desteklenen bir gramerle tamamlanan üretimde biçimi kısıtlar; seçilen
+değerin doğru, güncel ya da yetkili olduğunu garanti etmez.
+@sec-dizi-etiketleme-llm'de görüldü: tam sayı bir `answer` talep eden bir
+şema, Fransa'nın başkenti için `{"answer": 1}` döndürdü. Geçerli, tipli,
+ayrıştırılabilir ve anlamsız. Bilet örneğinde `{"adet": 20}` ve `TR-42`
+vakasındaki uydurulmuş kod da aynı sınıfta.
 
-Kısıtlı kod çözme ayrıştırma kusurlarını önlerken içerik kusurlarını olduğu gibi
-bırakabilir; bazı içerik hataları (serbest metin, dış dünyaya bağlı değerler)
-otomatik olarak doğrulanamaz bile. Görev elverdiği ölçüde alanları
-enum'larla sınırlayın, değerleri yapıdan ayrı doğrulayın ve modele *bilmiyorum*
-diyebileceği açık bir çıktı seçeneği verin; doğru seçilip seçilmediklerini
-örneklerle ayrıca sınayın.
+Kısıtlı kod çözme ayrıştırma kusurlarını önlerken içerik kusurlarını olduğu
+gibi bırakabilir; bazı içerik hataları (serbest metin, dış dünyaya bağlı
+değerler) otomatik olarak doğrulanamaz bile. Görev elverdiği ölçüde alanları
+enum'larla sınırlayın, değerleri yapıdan ayrı doğrulayın ve modele
+*bilmiyorum* diyebileceği açık bir çıktı seçeneği verin; doğru seçilip
+seçilmediklerini örneklerle ayrıca sınayın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Zayıf modeliniz %79 şema-geçerli. Kötü bir model mi?
+## 5. `{"adet": true}` hangi testte elenir?
+
+Söz dizimi testinden geçer; `true` geçerli bir JSON değeridir. Tip testinde
+elenmesi gerekir, ama yalnız tip denetimi doğru yazılmışsa. Python'da
+`isinstance(True, int)` doğru döner; `isinstance` ile yazılmış bir denetim bu
+kaydı bir biletlik sipariş gibi geçirir. JSON Schema'nın `integer` tipi
+`true`'yu kabul etmez; kullandığınız doğrulayıcı kütüphanenin (ve varsa katı
+kipinin) bu ayrımı yaptığını bir testle doğrulayın.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Zayıf modeliniz %79 şema-geçerli. Kötü bir model mi?
 
 Kısmen, ama sayının düşündürdüğünden az. Burada ölçüldü: iç içe bir şemada
-%79,3 şema geçerliliğindeki `llama3.2:3b` **%70,7 doğruluk** aldı — gramer
+%79,3 şema geçerliliğindeki `llama3.2:3b` **%70,7 doğruluk** aldı; gramer
 açıkken ise %100 geçerli ve **%88,0 doğru** oldu.
 
-Geçersiz çıktıların yanlış sayılması bu farkın olası bir nedeni; ama hangi
-maddelerin yalnızca biçim yüzünden, hangilerinin farklı bir sınıf kararı
+Geçersiz çıktıların yanlış sayılması bu farkın olası bir nedeni. Ama hangi
+maddelerin yalnız biçim yüzünden, hangilerinin farklı bir sınıf kararı
 yüzünden düzeldiği madde düzeyinde raporlanmadığı için 17,3 puanın tamamı tek
-bir nedene bağlanamaz. Küçük bir modelin
-görevinizi yapamayacağı sonucuna varmadan önce, noktalamayı değil görevi
-ölçtüğünüzden emin olun.
+bir nedene bağlanamaz. Küçük bir modelin görevinizi yapamayacağı sonucuna
+varmadan önce, noktalamayı değil görevi ölçtüğünüzden emin olun.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Model %92 emin olduğunu söylüyor. İnanmalı mısınız?
+## 7. Model %92 emin olduğunu söylüyor. İnanmalı mısınız?
 
 Bu örneklemde doğrudan bir olasılık olarak hayır. 400 maddede, modelin
-0,90–0,95 olasılık verdiği 25 cevabın **%68,0'ı** (17'si) doğruydu. Beklenen kalibrasyon hatası %7,04'tü. 0,5
-olasılığa en yakın kutu ise 15 maddede **%33,3** doğruydu — şans düzeyini
-içerecek kadar geniş bir aralık; sayının kalibre bir olasılık olmadığı
-dışında hiçbir şeyi kanıtlayamayacak kadar da geniş.
+0,90–0,95 olasılık verdiği 25 cevabın **%68,0'ı** (17'si) doğruydu. Beklenen
+kalibrasyon hatası %7,04'tü. 0,5 olasılığa en yakın kutu ise 15 maddede
+**%33,3** doğruydu; aralığı şans düzeyini içerecek kadar geniş, sayının
+kalibre bir olasılık olmadığı dışında hiçbir şeyi kanıtlayamayacak kadar da
+geniş.
 
-Ama *sıralama* iyiydi — kendi doğruluğunu öngörmede AUC 0,8268 — ve
+Ama *sıralama* iyiydi (kendi doğruluğunu öngörmede AUC 0,8268) ve
 yönlendirme için kullanılabilir. Ayrı bir veride kalibre edilirse skor
 olasılık olarak raporlanabilir; aksi hâlde onu bir sıralama skoru olarak
 kullanın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Serbest metinli bir cevap için güven puanı istiyorsunuz. Nasıl?
+## 8. Serbest metinli bir cevap için güven puanı istiyorsunuz. Nasıl?
 
 Token logprob'larının ortalamasını doğrudan doğruluk olasılığı saymayın.
 
-Bunun yerine göreve uygun ayrı bir doğrulama sorusu ya da etiket üretebilirsiniz
-— bir hüküm, bir kategori, bir evet/hayır — ve o skorun gerçek doğrulukla
-ilişkisini etiketli, dokunulmamış veride sınayabilirsiniz. Modelin kendi
-cevabını değerlendirmesi yanlı olabilir; o token'ın logprob'u serbest metnin
-doğruluğuna kendiliğinden kalibre olmaz. Bu bölümün çekimserlik eğrisi, cevap
-iki token'lık bir alfabeden tek bir token olduğu için kolayca kuruldu.
+Bunun yerine göreve uygun ayrı bir doğrulama sorusu ya da etiket
+üretebilirsiniz (bir hüküm, bir kategori, bir evet/hayır) ve o skorun gerçek
+doğrulukla ilişkisini etiketli, dokunulmamış veride sınayabilirsiniz.
+Modelin kendi cevabını değerlendirmesi yanlı olabilir; o token'ın logprob'u
+serbest metnin doğruluğuna kendiliğinden kalibre olmaz. Bu bölümün
+çekimserlik eğrisi, cevap iki token'lık bir alfabeden tek bir token olduğu
+için kolayca kuruldu.
 :::
 
 ## Mülakat soruları {#sec-cozumleme-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki konulardan uyarlandı, bir
-kısmı bu bölümün ölçümleri üzerine yazıldı; hiçbiri belirli bir şirkete
-atfedilmiyor ve cevaplardaki sayılar bu bölümün kendi ölçümleri.
-:::
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları
+@sec-metin-veri'de tanıtılan iki açık kaynakla (Chip Huyen'in
+*Introduction to Machine Learning Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümleri ya da açıkça temsilî diye işaretlenmiş örnekleridir.
 
 ### Mekanizmayı anlayıp anlamadığınızı sınayanlar
 
-**S: Sıcaklık gerçekte ne yapar?**
+::: {.callout-note collapse="true"}
+## 1. Sıcaklık gerçekte ne yapar? Gündelik bir örnekle anlatın. · *Başlangıç · kavramsal*
 
-Pozitif $\tau$ için softmax'tan önce logit'leri yeniden ölçekler, $p_i \propto
-\exp(z_i/\tau)$. Üzerine düşündüğünüzü gösteren sonucu söyleyin: **tek başına
-sıralamayı değiştirmez**, yalnızca kontrastı; dolayısıyla greedy seçimin
-doğruluğunu düzeltemez. Ama sıcaklıktan sonra top-p gibi bir kesim
-uygulanıyorsa tutulan aday kümesi değişebilir; örneklenen çıktının başarısı da
-ayrıca ölçülür. Sonra
-onu top-k ve top-p'den ayırın: bunlar adayları tümüyle kaldıran sert
-kesimlerdir. Min-p'den de ayırın: onun kesimi en üst token'ın olasılığıyla
-ölçeklenir, bu yüzden dağılımın ne kadar sivri olduğuna uyum sağlar.
+**Ölçülen yetkinlik.** Bir örnekleme parametresinin olasılık dağılımına
+etkisini formül ezberlemeden açıklamak ve sıcaklığı doğrulukla
+karıştırmamak.
 
-**S: Kısıtlı kod çözme nasıl çalışır?**
+**İdeal cevap.** Bir bilet asistanı `{"adet": ` yazdı; sıradaki token için
+`2`, `20` ve tırnak yarışıyor. Sıcaklık logit'leri softmax'tan önce böler:
+$p_i \propto \exp(z_i/\tau)$. Bölümün temsilî örneğinde τ = 0,5'te `2` %78,4,
+τ = 2'de %45,6 alıyor; `20` aynı aralıkta %15,8'den %30,6'ya çıkıyor.
+Sıralama değişmiyor; değişen, farkların büyüklüğü. Bu yüzden sıcaklığı
+düşürmek greedy seçimi düzeltmez: en olası devam yanlışsa her seferinde aynı
+yanlışı yaparsınız. Top-k ve top-p adayları tümden kaldıran kesimlerdir;
+sıcaklıktan sonra uygulanırlarsa tutulan küme sıcaklıkla değişebilir. Min-p'nin
+kesimi en üst token'ın olasılığıyla ölçeklenir.
 
-Desteklenen şemayı tokenizer'ın sözlüğü üzerinde bir otomata ya da artımlı bir
-ayrıştırıcıya derleyin. Her adımda, gramere uygun biçimde devam edemeyecek her
-token'ın logit'ini maskeleyin. İyi bir cevap şöyle devam eder: tamamlanmış ve
-reddedilmemiş çıktıda biçim güvencesi sağlar, anlam ve yetki ayrıca doğrulanır;
-ve gecikmeye mal olabilir. Bu bedel buradaki tek koşuda 1,01 kat ile 17,5 kat
-arasında ölçüldü.
+**Sık yapılan hata.** "Sıcaklık yaratıcılığı ayarlar" deyip durmak ya da
+düşük sıcaklığı "daha doğru" sanmak.
 
-**S: Beam search neden çeviride yaygın, sohbette ise pek kullanılmıyor?**
+**Takip sorusu.** "Sıcaklık 0 her seferinde aynı çıktıyı verir mi?" *Greedy
+kod çözmedir, ama barındırılan API'lerde batch bileşimi ve kayan nokta
+yuvarlaması neredeyse eşit iki token'ın sırasını değiştirebilir; ölçmeden
+varsaymayın.*
 
-Beam search yüksek model puanlı diziler arasında sınırlı bir arama yapar.
-Çeviride çoğu zaman birden fazla iyi çıktı vardır, ama kabul edilebilir
-çıktılar görece dar bir aralıktadır; açık uçlu metinde ise en olası dizi
-sıradan ve tekrarlı olabilir [@holtzman2020curious]. Beam genişliğini kalite,
-gecikme ve uzunluk etkisiyle birlikte sınamak gerekir. @sec-makine-cevirisi ikisini
-karıştırmanın bedelini öbür yönde, tek cevap istenen yerde örnekleme yaparak
-ölçtü: sohbet varsayılanı olan 1,0 sıcaklık bir çeviri modelini 30,17
-BLEU'dan 14,34'e düşürdü.
+**Gerçek hayatta.** Bilgi çıkarma ve sınıflandırmada sıcaklık genellikle
+0'a yakın tutulur, taslak yazmada yükseltilir. Karar görev ölçütüyle verilir:
+@sec-makine-cevirisi'te sohbet varsayılanı olan 1,0 sıcaklık bir çeviri
+modelinin BLEU'sunu 30,17'den 14,34'e düşürdü.
+:::
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Sıcaklığı sıfıra yaklaştırınca şema garanti olur mu? · *Başlangıç · kavramsal*
 
-**S: Üretimde araç çağrıları yaklaşık %2 oranında başarısız oluyor. Ne
-yaparsınız?**
+**Ölçülen yetkinlik.** Bir çıktının olasılığını azaltmak ile onu erişilemez
+kılmak arasındaki farkı bilmek.
 
-Önce hataları geçersiz argüman, yürütme hatası ve geçerli ama yanlış eylem
-olarak ayırırım. Sonra desteklenen bir şemayla argümanları kısıtlarım ve
-tipleri daraltırım: işlemler için enum'lar, tarihler için desenler; bu geçersiz
-üretimleri azaltır, ama yanlış ama şemaya uygun değerleri ya da yetkisiz
-işlemleri engellemez. Kısıtın gerçekten uygulandığını doğrularım, çünkü
-`format`'ı yok sayan bir sunucu sessizce başarısız olur; argümanları araç
-sınırında yeniden doğrular, yetkiyi kontrol eder ve güvenli ret/yeniden deneme
-yolunu ölçerim. Ve geçerli bir çağrının yine de doğru bir çağrı
-olmadığını açıkça söylerim: id'nin tipi doğru, değeri yanlış olabilir. Bu da
-kod çözücünün değil, araç tasarımının problemidir (@sec-arac-tasarimi).
+**İdeal cevap.** Hayır. Sıcaklık sıfıra yaklaştıkça örnekleme greedy'ye
+yaklaşır; geçersiz bir devam ancak en olası devam değilse kaybolur. En
+yüksek puanlı devamın kendisi geçersiz olabilir: model `{"adet": `
+sonrasında tırnağı en olası görüyorsa her seferinde `"iki"` yazar. Kesinti de
+sıcaklıktan bağımsızdır; token sınırına takılan bir yanıt yarım kalır. Şema
+için üç ayrı şey gerekir: desteklenen bir gramerle kısıtlı kod çözme,
+tamamlanma kontrolü ve üretimden sonra doğrulama.
 
-**S: Sisteminize "bilmiyorum" dedirtmeyi nasıl sağlarsınız?**
+**Sık yapılan hata.** "Sıcaklık 0 ve iyi bir prompt geçerli JSON için yeter"
+demek.
 
-Ona bunu söyleyebileceği açık bir çıktı seçeneği verin — şemada bir `null`
-ya da açık bir çekimserlik değeri. Sonra bu seçeneği ne zaman kullanacağına
-karar veren bir eşik belirleyin. Cevabı tek bir token'a kısıtlayın,
-logprob'unu okuyun ve eşiği etiketli bir geliştirme kümesinde seçin; kapsamı,
-tutulan doğruluğu ve devredilen maddelerin sonucunu dokunulmamış bir testte
-raporlayın. Bu bölümün 400 yorumunda (keşifsel olarak) modelin en az emin
-olduğu %20'de çekimser kalınca tutulan 320 maddedeki doğruluk %92,50 oldu
-(tamamında %86,75; kapsam %80); çekimser kalınan %20'nin nereye gittiği ve neye
-mal olduğu ayrıca ölçülmeli. Kapsamı doğrulukla
-birlikte raporlayın, yoksa sayı anlamsızdır.
+**Takip sorusu.** "Kısıtlı kod çözme açıkken sıcaklığın bir önemi kalır mı?"
+*Evet; biçimce geçerli adaylar (`2` ve `20`) arasındaki seçim hâlâ
+sıcaklığa bağlı.*
 
-**S: Değerlendirmeniz, modelin %92 emin olduğunu ve vakaların %68'inde haklı
-çıktığını söylüyor. Sorun ne?**
+**Gerçek hayatta.** Bu bölümün ölçümünde zayıf model, şema yalnız
+istendiğinde iç içe şemada %79,3 geçerlilikte kaldı; zorlama %100 verdi.
+Prompt ve ayarlar şemaya uyumu artırabilir, garanti edemez.
+:::
 
-Bu örneklem ve kutuda aşırı güvenle uyumlu; siz bir ayırt etme sinyalini
-kalibrasyon sinyali olarak okuyor olabilirsiniz. Genel kalibrasyon için bütün
-güvenilirlik eğrisi ve bağımsız bir test gerekir.
-Logprob cevapları iyi sıraladı — kendi doğruluğunu öngörmede AUC 0,8268 —
-ama kalibrasyonu kötüydü: ECE %7,04. Sıralamayı yönlendirme için kullanın;
-sayının kendisine ihtiyacınız varsa ayrılmış veride kalibre edin. Gereken
-yöntemler @sec-siniflandirma'de.
+::: {.callout-note collapse="true"}
+## 3. Kısıtlı kod çözme nasıl çalışır ve neye mal olur? · *Orta · kavramsal*
 
-## 2026 alet çantası {#sec-cozumleme-araclar}
+**Ölçülen yetkinlik.** Mekanizmayı, garantinin koşullarını ve bedelini
+birlikte anlatabilmek.
 
-Bu bölümdeki her şey aşağıdaki sürümlerle tek bir dizüstü bilgisayarda çalıştı.
+**İdeal cevap.** Desteklenen şema, tokenizer'ın sözlüğü üzerinde bir otomata
+ya da artımlı bir ayrıştırıcıya derlenir. Her adımda gramere uygun devam
+edemeyecek token'ların logit'leri $-\infty$ yapılır. Garanti üç koşula bağlı:
+şema destekleniyor ve gerçekten etkin; üretim tamamlandı (ret, kesinti, zaman
+aşımı yok); ve yalnız biçim için. Bedel gecikmedir: bu bölümdeki tek koşuda
+1,01 kat ile 17,5 kat arasında ölçüldü ve şema karmaşıklığıyla monoton
+artmadı. Bir de yerel maskeleme, modelin dağılımını gramere koşullu
+dağılımla aynı tutmaz [@park2024grammar].
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+**Sık yapılan hata.** "JSON kipi" ile şemaya sıkı uyumu karıştırmak; kısıtın
+açık olduğunu sınamadan varsaymak.
+
+**Takip sorusu.** "Neden her JSON Schema bir sonlu durum makinesine
+derlenemez?" *Sınırsız iç içe geçme bir yığın gerektirir; CFG destekleyen
+kütüphaneler artımlı bir ayrıştırıcı (yığınlı otomat) koşturur.*
+
+**Gerçek hayatta.** Sunucular (vLLM, Ollama) ve kütüphaneler (`outlines`,
+`xgrammar`) bunu bir parametre ya da bayrakla açar. @sec-dizi-etiketleme-llm
+bir sunucunun bu parametreyi bir uç noktada sessizce yok saydığını buldu.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. Beam search neden çeviride yaygın, sohbette pek kullanılmıyor? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Kod çözme politikasını görev ölçütüne ve kabul
+edilebilir çıktıların çeşitliliğine göre seçmek.
+
+**İdeal cevap.** Beam search yüksek model puanlı diziler arasında sınırlı
+bir arama yapar. Çeviride çoğu zaman birden fazla iyi çıktı vardır, ama kabul
+edilebilir çıktılar görece dar bir aralıktadır; en olası dizi çoğu zaman
+iyi bir çeviridir. Açık uçlu metinde ise en olası dizi sıradan ve tekrarlı
+olabilir [@holtzman2020curious]. Kazanç da sınırlı: @sec-makine-cevirisi'te
+beam 1'den 2'ye +0,61 BLEU, 2'den 64'e yedi kat hesaplama için yalnız +0,57
+getirdi. Aynı bölüm öbür yönü de ölçtü: tek cevap istenen çeviride 1,0
+sıcaklıkla örnekleme BLEU'yu 30,17'den 14,34'e düşürdü.
+
+**Sık yapılan hata.** Beam'i "daha iyi bir greedy" sanıp her görevde açmak;
+ya da "beam search lanetini" her koşulda geçerli saymak (o koşuda
+görülmedi).
+
+**Takip sorusu.** "Uzunluk normalleştirmesi neden gerekir?" *Log
+olasılıklar negatiftir; her ek token toplamı düşürür. Normalleştirme
+olmadan arama kısa çıktıları kayırır.*
+
+**Gerçek hayatta.** Makine çevirisi ve konuşma tanıma sistemlerinde beam
+araması yaygındır; sohbet API'leri ise çoğunlukla sıcaklık, top-p gibi
+örnekleme parametreleri sunar.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Şemaya `null` eklediniz, ama sipariş kodu geçmeyen mesajlarda model hâlâ `TR-42` yazıyor. Neden ve nasıl ölçersiniz? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Bir seçeneği erişilebilir kılmak ile seçilmesini
+sağlamak arasındaki farkı görmek; uydurulan alanları doğru paydayla ölçmek.
+
+**İdeal cevap.** `null`'ı şemaya eklemek onu yazılabilir kılar, seçilmesini
+sağlamaz; kararı modelin dağılımı verir. Bağlamda müşterinin sipariş kaydı
+duruyorsa ya da prompt'taki örneklerde alan hep doluysa, model kodu kayıttan
+kopyalar. Ölçü uydurulan alan oranıdır: metinde kod geçmeyen mesajlarda
+alanın dolu dönme oranı. Payda yalnız kodsuz mesajlardır. Önlemler: çıkarılan
+kodun mesajda birebir geçtiğini sınayan bir doğrulayıcı; kayıttan gelen
+değer için kaynağıyla birlikte ayrı bir alan; prompt örneklerine `null`
+dönen mesajlar; değerlendirme kümesine kodsuz mesajlar.
+
+**Sık yapılan hata.** Oranı bütün mesajlar üzerinden hesaplamak (bölümün
+temsilî örneğinde 2/3 yerine 2/5 çıkar ve sorun küçük görünür); ya da
+prompt'a "uydurma" yazıp sorunu çözülmüş saymak.
+
+**Takip sorusu.** "Kısıtlı kod çözme bu oranı düşürür mü?" *Doğrudan değil;
+yalnız `null`'ı yazılabilir kılar. Etkisini ölçün.*
+
+**Gerçek hayatta.** @sec-neden-nlp'in kayıt ile beyan ayrımı: kayıttaki
+`TR-42` doğru bir bilgi olabilir, ama müşteri mesajından çıkarılmış bir bilgi
+değildir. İkisini aynı alanda tutmak sonraki her adımı yanıltır.
+:::
+
+### Bir sistemi yayına alıp almadığınızı sınayanlar
+
+::: {.callout-note collapse="true"}
+## 6. Üretimde araç çağrıları yaklaşık %2 oranında başarısız oluyor. Ne yaparsınız? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Hata türlerini ayırmak ve her biri için doğru
+katmanda önlem almak.
+
+**İdeal cevap.** Önce hataları geçersiz argüman, yürütme hatası ve geçerli
+ama yanlış eylem olarak ayırırım. Sonra desteklenen bir şemayla argümanları
+kısıtlar ve tipleri daraltırım: işlemler için enum'lar, tarihler için
+desenler, sayılar için aralıklar. Bu geçersiz üretimleri azaltır, ama şemaya
+uygun yanlış değerleri ya da yetkisiz işlemleri engellemez. Kısıtın
+gerçekten uygulandığını doğrularım, çünkü `format`'ı yok sayan bir sunucu
+sessizce başarısız olur. Argümanları araç sınırında yeniden doğrular,
+yetkiyi kontrol eder ve güvenli ret ya da yeniden deneme yolunu ölçerim.
+
+**Sık yapılan hata.** %2'yi tek bir sayı olarak düzeltmeye çalışmak; ya da
+geçerli bir çağrının doğru bir çağrı olduğunu varsaymak (id'nin tipi doğru,
+değeri yanlış olabilir).
+
+**Takip sorusu.** "Bu %2'nin ne kadarı kod çözücünün sorunu?" *Yalnız biçim
+hataları. Yanlış değer ve yetki, araç tasarımının ve çalışma zamanının
+sorunu (@sec-arac-tasarimi, @sec-ajan-guvenligi).*
+
+**Gerçek hayatta.** %98 şema uyumu, aynı oran sürerse bin çağrıda yaklaşık
+yirmi geçersiz argüman demektir; bunların hiçbiri yürütülmemelidir.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Akışta ilk geçerli alan gelince işlem yapar mısınız? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Kısmi ayrıştırmanın tamamlanmış sonuçtan farklı bir
+tip olduğunu bilmek ve işlemi doğru noktaya bağlamak.
+
+**İdeal cevap.** Hayır. `{"adet": 2` geldiğinde alan bitmemiştir; sonraki
+token `0` olabilir ve değer 20 olur. Bir sayı alanı ancak bir ayraç (`,` ya
+da `}`) geldiğinde, bir metin alanı kapanış tırnağıyla kesinleşir. Kapanmış
+bir alan bile sonradan geçersiz bir belgenin parçası olabilir (kesinti, şema
+ihlali). Yarım çıktıyı yalnız önizleme olarak gösteririm. İşlem için
+tamamlanma, ayrıştırma, tip, iş kuralı, yetki ve gerekiyorsa kullanıcı onayı
+kontrollerinin hepsini beklerim. Arayüzde alan durumlarını açıkça
+modellerim: henüz yok, oluşuyor, tamamlandı, belge doğrulandı.
+
+**Sık yapılan hata.** Eksik parantezleri kapatıp ayrıştırmak (naif onarım)
+ve sonucu kesinleşmiş saymak; bölümdeki örnekte bu, 20 yerine 2 okumak
+demekti.
+
+**Takip sorusu.** "Kullanıcıyı bekletmeden nasıl hızlı hissettirirsiniz?"
+*Önizlemeyi akıtın, ama "ödemeye geç" gibi bir düğmeyi belge doğrulanana
+kadar pasif tutun; ya da düz metni akıtıp yapıyı ayrı üretin.*
+
+**Gerçek hayatta.** Akışlı araç çağrısı sunan API'lerde argümanlar parça
+parça gelir; istemci çağrıyı ancak argümanlar tamamlanıp doğrulandıktan sonra
+yürütmelidir.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Sisteminize "bilmiyorum" dedirtmeyi nasıl sağlarsınız? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Çekimserliği bir şema seçeneği ve veriden seçilen bir
+eşik olarak kurmak, sonucu kapsamla birlikte raporlamak.
+
+**İdeal cevap.** Ona bunu söyleyebileceği açık bir çıktı seçeneği verin:
+şemada bir `null` ya da açık bir çekimserlik değeri. Sonra bu seçeneği ne
+zaman kullanacağına karar veren bir eşik belirleyin. Cevabı tek bir token'a
+kısıtlayın, logprob'unu okuyun ve eşiği etiketli bir geliştirme kümesinde
+seçin; kapsamı, tutulan doğruluğu ve devredilen maddelerin sonucunu
+dokunulmamış bir testte raporlayın. Bu bölümün 400 yorumunda (keşifsel
+olarak) modelin en az emin olduğu %20'de çekimser kalınca tutulan 320
+maddedeki doğruluk %92,50 oldu (tamamında %86,75; kapsam %80).
+
+**Sık yapılan hata.** Yalnız tutulan maddelerin doğruluğunu raporlamak;
+kapsam yoksa sayı anlamsızdır.
+
+**Takip sorusu.** "Çekimser kalınan %20 ne olacak?" *Bir insana ya da daha
+büyük bir modele gider; onların hata oranı ve maliyeti ayrıca ölçülür. Uçtan
+uca doğruluk ikisinin kapsama ağırlıklı bileşimidir.*
+
+**Gerçek hayatta.** Destek taleplerinde otomatik yanıtı yalnız emin olunan
+maddelere verip kalanları temsilciye aktarmak bu düzenin tipik
+kullanımıdır.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Bir etkinlik sitesinin asistanı için "İki bilet istiyorum" mesajından `bilet_al` çağrısına uzanan hattı tasarlayın. · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Kod çözme, şema, doğrulama, yetki ve ölçümü tek bir
+işlem hattında doğru sıraya koymak.
+
+**İdeal cevap.** (1) Araç şeması: `adet` tam sayı ve 1 ile 10 arasında,
+`etkinlik_id` bilinen kimliklerden; desteklenen kısıtlı kip açık ve
+etkinliği bir testle doğrulanmış. (2) Üretim tamamlandı mı; ret ya da kesinti
+yok mu? (3) Araç sınırında ayrıştırma ve şema doğrulaması (bool ile int
+ayrımı dahil). (4) İş kuralı ve kaynakla uyum: adet mesajdaki sayıyla
+uyuşuyor mu, etkinlikte yer var mı? (5) Yetki ve onay: kullanıcıya "2 bilet,
+toplam tutar, onaylıyor musunuz?" gösterilir; ödeme onaysız yapılmaz. (6)
+Ölçüm: biçim hata oranı, anlam hata oranı, uydurulan alan oranı, ret ve
+kesinti ayrı sayılar. Uyuşmazlıkta yeniden sorarım ya da insana aktarırım.
+
+**Sık yapılan hata.** Kısıtlı kod çözmeyi açıp doğrulamayı atlamak; ya da
+doğrulamayı yalnız prompt'a bırakmak.
+
+**Takip sorusu.** "Şemaya `maximum: 10` koydunuz; neden yine kaynak kontrolü
+gerekiyor?" *Aralık 20'yi eler, 3'ü elemez. Mesajla uyumu yalnız kaynak
+kontrolü sınar.*
+
+**Gerçek hayatta.** Araç şeması ve hata mesajları @sec-arac-tasarimi'te,
+geri alınamaz eylemler için onay @sec-ajan-guvenligi'da ayrıntılanıyor.
+Kitabın vaka bölümünde (@sec-vaka) para iadesini ajan yalnız önerir; servis
+bir tavan uygular, tavanın üstündeki tutarı bir insan onaylar.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Değerlendirmeniz, modelin %92 emin olduğunu ve vakaların %68'inde haklı çıktığını söylüyor. Sorun ne ve hangi karşı örnek kararınızı değiştirir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Ayırt etme ile kalibrasyonu ayırmak, kararı kanıta
+bağlamak ve kararı değiştirecek bulguyu önceden söyleyebilmek.
+
+**İdeal cevap.** Bu, 0,90–0,95 kutusunda 25 yanıtın 17'si demek (%68,0;
+Wilson aralığı yaklaşık [48; 83]). Aşırı güvenle uyumlu ama tek bir kutu;
+genel kalibrasyon için bütün güvenilirlik eğrisi ve bağımsız bir test
+gerekir. ECE %7,04. Siz bir ayırt etme sinyalini kalibrasyon sinyali olarak
+okuyor olabilirsiniz: aynı logprob cevapları iyi sıraladı (kendi doğruluğunu
+öngörmede AUC 0,8268) ve çekimserlik eğrisi tekdüze yükseldi. Kararım: skoru
+olasılık olarak raporlamam, yönlendirme için kullanırım. Sayının kendisi
+gerekiyorsa ayrılmış veride kalibre ederim; ilk deneme sıcaklık ölçekleme.
+**Karşı örnek:** dokunulmamış yeni bir test kümesinde (örneğin başka bir
+ürün kategorisinde) güvenin doğruluğu ayırt etme AUC'si 0,5'e yaklaşırsa ya
+da doğruluk–kapsam eğrisi yükselmeyi bırakırsa, yönlendirme kararımı da geri
+alırım; o zaman ayrı bir doğrulayıcı gerekir.
+
+**Sık yapılan hata.** Kalibrasyonla ayırt etmeyi aynı şey sanmak; tek bir
+kutudan genel sonuç çıkarmak.
+
+**Takip sorusu.** "Sıcaklık ölçekleme çekimserlik eğrisini değiştirir mi?"
+*Hayır. Monoton olduğu için sıralamayı ve dolayısıyla eğriyi aynen korur;
+yalnız güvenin büyüklüğünü değiştirir.*
+
+**Gerçek hayatta.** Veri dağılımı değiştiğinde kalibrasyon da sıralama gücü
+de değişebilir. Eşiği bir kez seçip unutmayın; üretimde kapsamı ve tutulan
+doğruluğu izleyin. Gereken kalibrasyon yöntemleri @sec-siniflandirma'de.
+:::
+
+## Bu uygulama için araç seçimi {#sec-cozumleme-araclar}
+
+Bu bölümdeki ölçümler tek bir dizüstü bilgisayarda, aşağıdaki iki bileşenle
+yapıldı.
+
+| bileşen | kullanılan sürüm | burada ne işe yarıyor |
 |:--|:--|:--|
 | `ollama` | 0.24.0 | `qwen3.5:9b` ve `llama3.2:3b`'yi sunmak ve şemayı zorlayan `format` parametresi |
 | Python | 3.14.5 | ayrıştırmayı standart kütüphanedeki `json.loads` yapar; çevresindeki yirmi satır, zorunlu alanlar ve enum değerleri için yazdığımız kendi kontrollerimizdir, çünkü ayrıştırmak şemayı doğrulamak demek değildir. Çekimserlik eğrisi, standart kütüphanede olmayan `numpy`'ı kullanıyor |
 
 : Bu sayıların çıktığı yığın {tbl-colwidths="[24,16,60]"}
 
-Yeniden üretim için bu tablo yetmez: `numpy` sürümü, `ollama` sunucu sürümü, iki
-modelin koşudaki digest'i ve niceleme biçimi, donanım, dört şemanın tam metni,
-prompt'lar ve örnekleme ayarları burada kayıtlı değil; kendi koşularınızda
-hepsini kaydedin. `json.loads` yalnızca JSON ayrıştırır; şema uyumu ayrıca
-doğrulandı.
+Yeniden üretim için bu tablo yetmez: `numpy` sürümü, `ollama` sunucu sürümü,
+iki modelin koşudaki digest'i ve niceleme biçimi, donanım, dört şemanın tam
+metni, prompt'lar ve örnekleme ayarları burada kayıtlı değil; kendi
+koşularınızda hepsini kaydedin. `json.loads` yalnız JSON ayrıştırır; şema
+uyumu ayrıca doğrulandı.
 
-Yukarıda kullanılmayan ama bilinmesi gereken araçlar:
+Bölümde kullanılmayan ama bilinmesi gereken araçlar, işlem hattında
+çalıştıkları yere göre aşağıda. İlk grup üretim sırasında modelin
+yazabileceklerini sınırlar, ikinci grup üretim bittikten sonra sonucu
+doğrular. Açılıştaki üç testle eşleştirirseniz: ilk grup söz dizimi ve tip
+testlerinin yükünü azaltır, ikinci grup tip testini ve iş kurallarının bir
+kısmını uygular. Kaynakla uyum testi her zaman sizin kodunuzda kalır.
 
-| kütüphane | sürüm (28 Ekim 2026) | ne zaman kullanılır |
-|:--|:--|:--|
-| `outlines` | 1.3.3 | @sec-cozumleme-kisitli'teki otomatın referans uygulaması [@willard2023efficient]; grameri bir sunucu bayrağının arkasında değil, kendi sürecinizin içinde çalıştırmak istediğinizde |
-| `xgrammar` | 0.2.8 | aynı fikrin verim için optimize edilmiş bir uygulaması; gecikme önemliyse bir aday, ama başarımını bu bölümün Ollama ölçümüyle doğrudan karşılaştırmayın |
-| `lm-format-enforcer` | 0.11.3 | `transformers` ve `vLLM` üretim döngülerine takılan şema zorlaması |
-| `guidance` | 0.3.1 | üretimi sabit şablon metniyle iç içe geçirir; böylece model yalnızca boşlukları doldurur |
-| `pydantic` / `jsonschema` | 2.14.1 / 4.26.0 | tamamlanan çıktının tür ve değer kurallarını uygulama sınırında doğrulamak — @sec-cozumleme-kisitli'te hâlâ atmanız gerektiği savunulan adım |
+| kütüphane | sürüm | nerede çalışır | ne zaman kullanılır |
+|:--|:--|:--|:--|
+| `outlines` | 1.3.3 | üretim sırasında | @sec-cozumleme-kisitli'teki otomatın referans uygulaması [@willard2023efficient]; grameri bir sunucu bayrağının arkasında değil, kendi sürecinizin içinde çalıştırmak istediğinizde |
+| `xgrammar` | 0.2.9 | üretim sırasında | aynı fikrin verim için optimize edilmiş, bağlamdan bağımsız gramerleri de destekleyen bir uygulaması; vLLM'nin arka uçlarından biri. Başarımını bu bölümün Ollama ölçümüyle doğrudan karşılaştırmayın |
+| `guidance` | 0.3.1 | üretim sırasında | üretimi sabit şablon metniyle iç içe geçirir; model yalnız boşlukları doldurur. vLLM'nin öteki arka ucu |
+| `lm-format-enforcer` | 0.11.3 | üretim sırasında | `transformers` üretim döngülerine takılan şema zorlaması; vLLM'de arka uç olarak v0.35.0 ile kaldırıldı |
+| `pydantic` / `jsonschema` | 2.14.4 / 4.26.0 | üretimden sonra | tamamlanan çıktının tür ve değer kurallarını uygulama sınırında doğrulamak; @sec-cozumleme-kisitli'te hâlâ atmanız gerektiği savunulan adım |
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 28 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[22,16,62]"}
+: Daha geniş ekosistem; bu deneyde kullanılmadı. Sürümler 20 Aralık 2026'da PyPI'de, vLLM bilgisi aynı tarihte vLLM belgelerinde kontrol edildi {tbl-colwidths="[20,12,16,52]"}
 
 ## Lab: biçim hatalarını kısıtlı üretimle azaltan bir bilgi çıkarma hattı {#sec-cozumleme-lab}
 
-Hattı kurun; sonra tamamlanmış çıktılardaki şema uyumunu, içerik doğruluğunu ve
-kesinti/ret durumlarını ayrı ölçün.
+İşlem hattını kurun; sonra tamamlanmış çıktılardaki şema uyumunu, içerik
+doğruluğunu ve kesinti/ret durumlarını ayrı ölçün. Biçim hatası ile anlam
+hatası bu lab boyunca iki ayrı sayı olarak kalacak. Görev olarak kendi
+derleminizi ya da @sec-neden-nlp'deki türden kısa müşteri mesajlarından
+`konu` ve `siparis_kodu` çıkarmayı seçebilirsiniz.
 
-### Adım 1 — şemayı prompt'tan önce yazın
+### Adım 1: şemayı prompt'tan önce yazın
 
 Alanlar, tipler, değerler sınırlı bir listeden geldiği her yerde enum'lar ve
-"kaynakta yok", "belirsiz", "birden fazla değer" gibi durumlar için göreve uygun
-ayrı değerler. `null` kullanacaksanız anlamını açıkça yazın. Şema şartnamedir;
-prompt ise onu isteme biçiminizdir.
+"kaynakta yok", "belirsiz", "birden fazla değer" gibi durumlar için göreve
+uygun ayrı değerler. `null` kullanacaksanız anlamını açıkça yazın. Şema
+şartnamedir; prompt ise onu isteme biçiminizdir.
 
-### Adım 2 — zorlanmamış baseline'ı ölçün
+### Adım 2: zorlanmamış baseline'ı ölçün
 
-Buradaki baseline (karşılaştırma tabanı), zorlamasız koşulun kendisidir. Şemayı 150
-maddede, zorlama olmadan yalnızca prompt'ta isteyin. Ayrıştırma oranını,
-desteklenen şemaya uyumu ve görev doğruluğunu ayrı hesaplayın; geçersiz
-çıktının nasıl puanlandığını belirtin. Bu başlangıç oranı modele ve şemaya
-özgüdür; bu bölümdeki %98'i önceden beklemeyin ve 150 maddenin nadir biçim
-hataları için geniş bir belirsizlik taşıdığını unutmayın. **Zorlamanın ne
-kazandırdığını bilmek için bu sayıya ihtiyacınız var.**
+Buradaki baseline (karşılaştırma tabanı), zorlamasız koşulun kendisidir.
+Şemayı 150 maddede, zorlama olmadan yalnız prompt'ta isteyin. Ayrıştırma
+oranını, desteklenen şemaya uyumu ve görev doğruluğunu ayrı hesaplayın;
+geçersiz çıktının nasıl puanlandığını belirtin. Bu başlangıç oranı modele ve
+şemaya özgüdür; bu bölümdeki %98'i önceden beklemeyin ve 150 maddenin nadir
+biçim hataları için geniş bir belirsizlik taşıdığını unutmayın. **Zorlamanın
+ne kazandırdığını bilmek için bu sayıya ihtiyacınız var.**
 
-### Adım 3 — grameri açın ve gerçekten açık olduğunu doğrulayın
+### Adım 3: grameri açın ve gerçekten açık olduğunu doğrulayın
 
 Şemayı zorlayın. Sonra kısıtın gerçekten devrede olduğunu sınayın:
 desteklendiği belgelenmiş birden fazla şema kuralı için testler kurun, aynı
 prompt'ları zorlamasız koşulla karşılaştırın ve sunucunun ret, kısmi yanıt ve
 geçersiz alan davranışını kaydedin. Tek bir başarılı çıktı kısıtın bütün
-kurallarda etkin olduğunu kanıtlamaz. Bir sunucunun `format`'ı bir uç noktada
-sessizce yok sayıp diğerinde uyguladığını @sec-dizi-etiketleme-llm buldu; bu
-kontrol olmadan kusur görünmez.
+kurallarda etkin olduğunu kanıtlamaz. Bir sunucunun `format`'ı bir uç
+noktada sessizce yok sayıp diğerinde uyguladığını @sec-dizi-etiketleme-llm
+buldu; bu kontrol olmadan kusur görünmez.
 
-### Adım 4 — gecikme bedelini şema başına ölçün
+### Adım 4: gecikme bedelini şema başına ölçün
 
 Her şemayı zorlamalı ve zorlamasız kipte, aynı maddelerde birden çok kez ve
 karışık sırayla zamanlayın; ilk token süresini, toplam süreyi, çıktı token
-sayısını ve başarısız çağrıları ayrı raporlayın. Buradaki tek koşuda ek yük 1,01
-kat ile 17,5 kat arasındaydı ve şema karmaşıklığıyla düzenli olarak artmıyordu;
-dolayısıyla sizin şemanızın bedeli ampirik bir sorudur. Büyükse, pahalı
-koşullarda alanları teker teker değiştirerek kontrollü karşılaştırma yapın.
+sayısını ve başarısız çağrıları ayrı raporlayın. Buradaki tek koşuda ek yük
+1,01 kat ile 17,5 kat arasındaydı ve şema karmaşıklığıyla düzenli olarak
+artmıyordu; dolayısıyla sizin şemanızın bedeli ampirik bir sorudur. Büyükse,
+pahalı koşullarda alanları teker teker değiştirerek kontrollü karşılaştırma
+yapın.
 
-### Adım 5 — geçerli çıktının ne sıklıkla yanlış olduğunu sayın
+### Adım 5: geçerli çıktının ne sıklıkla yanlış olduğunu sayın
 
 Garanti varken bu adımı atlamak cazip gelir. *Değerleri* etiketlerinizle
-karşılaştırın ve görev doğruluğunu hem tüm maddelerde (geçersiz çıktılar için
-önceden belirlenen kuralla) hem yalnızca şema-geçerli maddelerde raporlayın;
-böylece biçim başarısı ile geçerli yanıtların içerik doğruluğu ayrılır.
-Geçerliliği ve doğruluğu iki ayrı sayı olarak raporlayın, çünkü bir hat birincide %100 ve ikincide kötü
-olabilir ve kayıtlarınızda yalnızca biri görünür.
+karşılaştırın ve üç sayıyı ayrı raporlayın:
 
-### Adım 6 — çekimserlik ekleyin
+- **biçim hata oranı:** ayrışmayan ya da şemaya uymayan çıktıların oranı;
+- **anlam hata oranı:** şema-geçerli çıktılar içinde değeri yanlış olanların
+  oranı (görev doğruluğunu ayrıca bütün maddelerde, geçersiz çıktılar için
+  önceden belirlenen kuralla da verin);
+- **uydurulan alan oranı:** `null` olabilen her alan için, kaynakta o alanın
+  bulunmadığı maddelerde alanın dolu dönme oranı.
+
+Bir işlem hattı birinci sayıda %0, ikincide kötü olabilir ve kayıtlarınızda
+yalnız birincisi görünür.
+
+### Adım 6: çekimserlik ekleyin
 
 Bilgi çıkarma çıktısı çok alanlıysa önce hangi karar için çekimserlik
 gerektiğini tanımlayın; çıktıyı tek bir token'a zorlamak gerçek görevi
 değiştirebilir. O karar için ayrı bir etiket skoru (örneğin tek token'lık bir
 etiketin logprob'u) ya da bir doğrulayıcı kullanın ve skorun ayırt etmesini ve
-kalibrasyonunu etiketli veride ölçün. Eşiği geliştirme kümesinde seçin —
-raporladığınız veride değil —, doğruluk–kapsam eğrisini nihai kümede raporlayın
+kalibrasyonunu etiketli veride ölçün. Eşiği raporladığınız veride değil,
+geliştirme kümesinde seçin. Doğruluk–kapsam eğrisini nihai kümede raporlayın
 ve hangi kapsamda yayına aldığınızı belirtin.
 
 ### Neyi teslim edeceksiniz
 
-Tam şema ve prompt'lar; model digest'i ve üretim ayarları; her madde için
-zorlamalı ve zorlamasız ham çıktı ile ayrıştırma sonucu; tüm ve şema-geçerli
-çıktılardaki görev doğruluğu; tekrarlı gecikme dağılımı; Adım 3'teki kısıt
-etkinliği testleri; ayrı veride seçilmiş eşikle doğruluk–kapsam sonucu; ret,
-kesinti ve yanlış değer örnekleri; ve garantinizin hangi kusurları kapsamadığına
-dair bir paragraf.
+- tam şema ve prompt'lar, model digest'i ve üretim ayarları;
+- her madde için zorlamalı ve zorlamasız ham çıktı ile ayrıştırma sonucu;
+- biçim hata oranı, anlam hata oranı ve uydurulan alan oranı, üç ayrı sayı
+  olarak;
+- tüm çıktılarda ve yalnız şema-geçerli çıktılarda görev doğruluğu;
+- tekrarlı gecikme dağılımı ve Adım 3'teki kısıt etkinliği testleri;
+- ayrı veride seçilmiş eşikle doğruluk–kapsam sonucu;
+- ret, kesinti ve yanlış değer örnekleri;
+- garantinizin hangi kusurları kapsamadığına dair bir paragraf.
 
 ## Alıştırmalar {#sec-cozumleme-alistirmalar}
 
-1. Pozitif bir sıcaklıkta $z_i/\tau$ dönüşümünün argmax token'ı koruduğunu
-   cebirsel olarak gösterin; eşit puanların ve sıcaklıktan sonra uygulanan
-   kesimlerin etkisini ayrıca belirtin. Bu, greedy kod çözme hakkında ne ima
-   ediyor?
-2. Etkileşimli araçta $\tau = 1$ ve top-k $= 12$ ayarlayın. Aracın 0,05'lik top-p
-   adımları arasında en az dört token'ı hâlâ tutan ilk ayarı bulun ve
-   cevabınızın arkasındaki kümülatif kütle mantığını açıklayın; sonuç aracın 12
-   temsili logit'i için geçerli.
-3. Sıcaklığı 0 yapın ve aynı prompt'u barındırılan bir API üzerinde 20 kez
-   çalıştırın. Ham metni ve ayrıştırılmış sonucu ayrı karşılaştırın; bulduğunuzu
-   açıklayın.
-4. Kendi bilgi çıkarma görevinizde, aynı maddeler üzerinde zorlamasız ve
-   zorlamalı kiplerin biçim, içerik ve gecikme sonuçlarını raporlayın; yeni
-   hata biçimlerini de not edin.
+1. **Argmax'ı koruyan dönüşüm.** Pozitif bir sıcaklıkta $z_i/\tau$
+   dönüşümünün argmax token'ı koruduğunu cebirsel olarak gösterin; eşit
+   puanların ve sıcaklıktan sonra uygulanan kesimlerin etkisini ayrıca
+   belirtin. **Teslim:** kısa bir ispat ve greedy kod çözme için çıkardığınız
+   sonuç. **Başarı ölçütü:** $1/\tau$ ile çarpmanın ve $\exp$'in tekdüze artan
+   olduğu kullanılmış; eşitlikte argmax'ın bir eşitlik bozma kuralına bağlı
+   olduğu ve top-p ile tutulan kümenin τ'ya göre değişebildiği (üç adaylı
+   örnekte τ = 2'de tırnağın çekirdeğe girmesi) belirtilmiş.
+2. **Top-p eşiğini bulun.** Etkileşimli araçta bilet senaryosunu seçin;
+   τ = 1, top-k = 12, şema maskesi kapalı. Aracın 0,05'lik top-p adımları
+   arasında en az dört token'ı tutan ilk ayarı bulun. Sonra maskeyi açıp aynı
+   soruyu tekrarlayın. **Teslim:** iki eşik ve kümülatif kütle hesabı.
+   **Başarı ölçütü:** sonuçlar aracın 12 temsilî logit'i için gerekçelendirilmiş;
+   iki eşiğin neden farklı olduğu maskeden sonraki yeniden normalleştirmeyle
+   açıklanmış.
+3. **Üç testi yazın.** Bilet kaydı için şu şemayı kullanın: `adet` tam sayı
+   ve zorunlu, `gun` metin ya da `null`. Mesaj: "Cumartesi için iki bilet
+   istiyorum." Altı çıktı için beklenen sonucu önce kâğıda yazın, sonra kodla
+   sınayın: eksik alan (`{"gun": "cumartesi"}`), yanlış tip
+   (`{"adet": "2", "gun": "cumartesi"}`), `{"adet": true, "gun": null}`,
+   yanlış adet (`{"adet": 3, "gun": "cumartesi"}`), yarım belge ve doğru
+   kayıt. **Teslim:** her çıktı için ayrıştırma, şema ve iş kuralı
+   testlerinin sonucunu gösteren bir tablo ve kod. **Başarı ölçütü:** her
+   hatanın hangi testte yakalandığı belirtilmiş; geçerli JSON'ın doğruluk
+   anlamına gelmediği bir örnekle gösterilmiş; `true` tip testinde elenmiş.
+   **Bağlantı:** @sec-arac-tasarimi aynı alanı bir araç argümanı olarak
+   doğruluyor; orada hata mesajını modelin düzeltebileceği biçimde
+   yazacaksınız.
+4. **Uydurulan alan oranını ölçün.** Yarısında sipariş kodu geçen, yarısında
+   geçmeyen en az 20 kısa müşteri mesajı yazın. Yerel bir modelle (ücretli
+   bir API gerekmez) `siparis_kodu` alanını iki koşulda çıkarın: bağlamda bir
+   sipariş kaydı varken ve yokken. **Teslim:** iki koşulun uydurulan alan
+   oranı, kaçırılan kod oranı ve beş hatalı çıktı örneği. **Başarı ölçütü:**
+   oranın paydası yalnız kodsuz mesajlar; iki koşul aynı mesajlarda
+   karşılaştırılmış; örneklem küçük olduğu için sonuç keşifsel diye
+   etiketlenmiş.
+5. **Sıcaklık 0 her seferinde aynı mı?** Sıcaklığı 0 yapın ve aynı prompt'u
+   bir model sunucusunda (yerel ya da barındırılan) 20 kez çalıştırın. Ham
+   metni ve ayrıştırılmış sonucu ayrı karşılaştırın. **Teslim:** farklı ham
+   çıktı sayısı, farklı ayrıştırılmış sonuç sayısı ve ortam bilgisi (model
+   dosyası, sunucu sürümü, seed). **Başarı ölçütü:** ham metnin ve görev
+   çıktısının değişkenliği ayrı raporlanmış; yirmi aynı çıktının veri
+   kümesinden gelen belirsizliği ortadan kaldırmadığı not edilmiş.
+6. **Zorlamalı ve zorlamasız kip.** Kendi bilgi çıkarma görevinizde, aynı
+   maddeler üzerinde zorlamasız ve zorlamalı kiplerin biçim, içerik ve
+   gecikme sonuçlarını raporlayın. **Teslim:** Lab'daki sütunlarla bir
+   tablo: ayrıştırma, şema uyumu, biçim ve anlam hata oranları, tekrarlı
+   gecikme. **Başarı ölçütü:** biçim hata oranı ile anlam hata oranı ayrı
+   sayılar; zorlamayla ortaya çıkan yeni hata biçimleri (ör. anlamsız ama
+   geçerli değerler) örnekle not edilmiş.
 
 ## Daha derine {#sec-cozumleme-derinlesme}
 
-Okumadan önce: bir prompt alın ve sıcaklık 0'da on kez üretin. Ham metin ya da
-görev çıktısı değişiyorsa değişkenliği tekrarlar üzerinden raporlayın.
-Değişmiyorsa da veri kümesinden gelen belirsizliği ve üretim ortamının sürümünü
-ayrıca belirtin; on aynı çıktı bunları ortadan kaldırmaz.
+**İlk önce bunlar**
+
+- **[How to generate text: using different decoding methods for language generation with Transformers](https://huggingface.co/blog/how-to-generate)**
+  · Patrick von Platen, Hugging Face · blog, çalıştırılabilir kodla ·
+  başlangıç. Greedy, beam, sıcaklık, top-k ve top-p'yi aynı prompt üzerinde
+  karşılaştırıyor; bu bölümün ilk kısmını kodla tekrar etmek için. Greedy ve
+  beam çıktılarındaki tekrar örneklerine dikkat edin.
+- **[dottxt-ai/outlines](https://github.com/dottxt-ai/outlines)** · .txt ·
+  kod deposu · başlangıç-orta. README'deki ilk örnekler bir `Literal`
+  seçimden, bir tam sayıdan ve bir Pydantic modelinden kısıtlı üretim
+  kuruyor. Şemanın token maskesine dönüştüğü yer, bu bölümün şeklindeki
+  ikinci aşama.
+- **[Let's build GPT: from scratch, in code, spelled out](https://www.youtube.com/watch?v=kCc8FmEb1nY)**
+  · Andrej Karpathy · video (yaklaşık iki saat) · başlangıç. Başlarında
+  bigram modeli için yazılan `generate` işlevi, olabilecek en basit örnekleme
+  döngüsü: softmax, ardından bir token çekmek. nanoGPT'deki sürümü buna
+  sıcaklık ve top-k ekler.
+
+**Uygulama yapmak isteyenler için**
+
+- **[Structured Outputs](https://docs.vllm.ai/en/latest/features/structured_outputs/)**
+  · vLLM projesi · dokümantasyon · orta. `choice`, `regex`, `json` ve
+  `grammar` kısıtlarının bir sunucuda nasıl istendiği. Aralık 2026
+  itibarıyla desteklenen arka uçlar `xgrammar` ve `guidance`.
+- **[Structured outputs](https://ollama.com/blog/structured-outputs)** ·
+  Ollama · blog (Aralık 2024) · başlangıç. Bu bölümün ölçümlerinde
+  kullanılan `format` parametresine JSON Schema vermek ve şemayı Pydantic ile
+  üretmek.
+- **[Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)**
+  · OpenAI · dokümantasyon · orta. JSON kipi ile şemaya sıkı uyum ayrımı,
+  desteklenmeyen şema özellikleri ve ret (`refusal`) alanı; barındırılan bir
+  API'de garantinin nerede bittiğini okumak için.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[The Curious Case of Neural Text Degeneration](https://arxiv.org/abs/1904.09751)**
+  · Holtzman vd. · makale (ICLR 2020) · orta [@holtzman2020curious]. Top-p'nin
+  kaynağı ve en olası metnin neden tekrarlı olabildiği; bölümün yozlaşma
+  kısmının dayanağı.
+- **[Efficient Guided Generation for Large Language Models](https://arxiv.org/abs/2307.09702)**
+  · Willard ve Louf · makale (2023) · ileri [@willard2023efficient]. Regex ve
+  JSON Schema'yı token düzeyinde bir otomata derlemek; `outlines`'ın
+  algoritması.
+- **[Let Me Speak Freely?](https://arxiv.org/abs/2408.02442)** · Tam vd. ·
+  makale (EMNLP 2024 Industry Track) · orta [@tam2024format]. Format
+  kısıtlarının sınıflandırma ve akıl yürütme görevlerindeki farklı etkisi; bu
+  bölümün fark bulmayan sonucunu doğru okumak için.
+- **[On Calibration of Modern Neural Networks](https://proceedings.mlr.press/v70/guo17a.html)**
+  · Guo vd. · makale (ICML 2017) · orta [@guo2017calibration]. Güvenilirlik
+  diyagramı, ECE ve sıcaklık ölçekleme.
+
+### Bölümde geçen diğer kaynaklar
 
 | kaynak | ne olduğu |
 |:--|:--|
-| [`outlines`](https://github.com/dottxt-ai/outlines) | kısıtlı üretim kütüphanesi; kaynak kodu @sec-cozumleme-kisitli'teki otomatın bir uygulamasını gösteriyor |
-| [How to generate text](https://huggingface.co/blog/how-to-generate) — Hugging Face | blog yazısı; kod çözme stratejileri, çalıştırılabilir kod ve başarısız örneklerle |
-| [Controllable Text Generation](https://lilianweng.github.io/posts/2021-01-02-controllable-text-generation/) — Lilian Weng | derleme niteliğinde blog yazısı; kontrollü metin üretimi alanını tarıyor |
-| [`vllm`](https://github.com/vllm-project/vllm) | sunucu kütüphanesi; yapılandırılmış çıktı desteği var, hangi ayarların açıldığını görmek için örnekleme parametrelerini okuyun |
+| [Controllable Text Generation](https://lilianweng.github.io/posts/2021-01-02-controllable-text-generation/) · Lilian Weng | derleme niteliğinde blog yazısı; kontrollü metin üretimi alanını tarıyor |
+| [`vllm`](https://github.com/vllm-project/vllm) | sunucu kütüphanesi; hangi ayarların açıldığını görmek için örnekleme parametrelerini okuyun |
+| [`xgrammar`](https://github.com/mlc-ai/xgrammar) | bağlamdan bağımsız gramerler için verimli maskeleme kütüphanesi |
 | [Stanford CS336](https://stanford-cs336.github.io/spring2025/) | ders; çıkarım ve kod çözmeyi uygulama tarafından da ele alıyor |
-| [Let's build GPT: from scratch](https://www.youtube.com/watch?v=kCc8FmEb1nY) — Andrej Karpathy | video; başlarında bigram baseline'ı için yazılan `generate` işlevi, olabilecek en basit örnekleme döngüsüdür (softmax, ardından bir token çekmek); duraklatıp düzenleyebileceğiniz kod hâlinde. nanoGPT'deki sürümü buna sıcaklık ve top-k ekler |
 
 : Araçlar ve öğretici kaynaklar {tbl-colwidths="[42,58]"}
 
 | konu | kaynak |
 |:--|:--|
-| en yüksek olasılıklı metnin neden en iyi metin olmadığı | @holtzman2020curious |
 | dağılımla ölçeklenen bir kesim | @nguyen2024minp |
-| bir şemayı token maskesine derlemek | @willard2023efficient |
-| genel yapılandırılmış görevler için aynı fikir | @geng2023grammar |
+| genel yapılandırılmış görevler için gramer kısıtlı kod çözme | @geng2023grammar |
 | modellerin ne bildiklerini bilip bilmedikleri | @kadavath2022language |
 | adım adım maskelemenin modelin dağılımını nasıl bozduğu | @park2024grammar |
-| format kısıtının sınıflandırma ve akıl yürütme görevlerindeki etkisi | @tam2024format |
-| sıcaklık ölçeklemeyle kalibrasyon | @guo2017calibration |
 | tekrar cezasının kaynağı | @keskar2019ctrl |
 
-: Araştırma makaleleri {tbl-colwidths="[46,54]"}
+: Araştırma makaleleri (ana listedekilere ek olarak) {tbl-colwidths="[46,54]"}
 
 ## Akılda kalması gerekenler {#sec-cozumleme-ozet}
 
+- **Yapılandırılmış bir çıktının üç ayrı testi vardır.** Söz dizimi (eksiksiz
+  JSON mu), alan tipi (`adet` tam sayı mı; `true` değil) ve alan doğruluğu
+  (değer kaynakla ve iş kurallarıyla uyuşuyor mu). `{"adet": 20}` ilk ikisini
+  geçer, üçüncüsünde kalır.
+
 - **Pozitif sıcaklık tek başına token sırasını korur.** Sıcaklıktan sonra
   uygulanan kesimler aday kümesini değiştirebilir; örneklenen çıktının
-  doğruluğu görevde ölçülmeli. Sıcaklık düştükçe örneklenen çıktı greedy'ninkine
-  yaklaşır; greedy bir maddede yanılıyorsa, daha düşük bir sıcaklık onun daha
-  tutarlı biçimde yanılmasını sağlar.
+  doğruluğu görevde ölçülmeli. Sıcaklık düştükçe örneklenen çıktı
+  greedy'ninkine yaklaşır; greedy bir maddede yanılıyorsa daha düşük bir
+  sıcaklık onun daha tutarlı biçimde yanılmasını sağlar.
 
-- **Kod çözme politikasını görev ölçütüyle sınayın.** Sınıflandırmada kısa bir
-  etiket, çeviride birden fazla kabul edilebilir ifade, açık uçlu metinde çok
-  sayıda iyi cevap olabilir. @sec-makine-cevirisi'in koşusunda 1,0 sıcaklıkla
-  örnekleme BLEU'yu 30,17'den 14,34'e düşürdü; bu fark o model ve veriyle
-  sınırlı.
+- **Sıcaklık ile şema kısıtı iki ayrı işlemdir.** Sıcaklık kütleyi adaylar
+  arasında taşır; maske gramere uymayan adayları erişilemez kılar. Temsilî
+  örnekte maske tırnağı her sıcaklıkta sıfırladı, `20`'nin payını ise τ = 2'de
+  %40,1'e kadar bıraktı. `20`'yi yalnız modelin dışındaki doğrulayıcı eler.
 
-- **Tekrar döngüleri bazı modellerde yüksek olasılıklı olabilir**; greedy'nin bu
-  döngülere düşebilmesinin nedeni bu. Cezalar gerekli tekrarı gereksiz
-  tekrardan ayırt etmez; tekrarlanan anahtarların ve parantezlerin doğru olduğu
-  yapılandırılmış çıktıda geçerli devamları da engelleyebilirler.
+- **Kod çözme politikasını görev ölçütüyle sınayın.** Sınıflandırmada kısa
+  bir etiket, çeviride birden fazla kabul edilebilir ifade, açık uçlu metinde
+  çok sayıda iyi cevap olabilir. @sec-makine-cevirisi'in koşusunda 1,0
+  sıcaklıkla örnekleme BLEU'yu 30,17'den 14,34'e düşürdü; bu fark o model ve
+  veriyle sınırlı.
 
-- **Kısıtlı üretim biçim hatalarını azaltabilir.** Bu deneyde iki modelin dört
-  şemasında zorlamalı kip %100 şema uyumu verdi. `qwen3.5:9b` yalnızca
+- **Tekrar döngüleri bazı modellerde yüksek olasılıklı olabilir**; greedy'nin
+  bu döngülere düşebilmesinin nedeni bu. Cezalar gerekli tekrarı gereksiz
+  tekrardan ayırt etmez; tekrarlanan anahtarların ve parantezlerin doğru
+  olduğu yapılandırılmış çıktıda geçerli devamları da engelleyebilirler.
+
+- **Kısıtlı üretim biçim hatalarını azaltabilir.** Bu deneyde iki modelin
+  dört şemasında zorlamalı kip %100 şema uyumu verdi. `qwen3.5:9b` yalnız
   istendiğinde de %98–99,3 uyumluydu; gözlenen doğruluk farkları ±0,7 puan ya
   da sıfırdı.
 
 - **Zayıf modelde fark büyüktü.** `llama3.2:3b` iç içe bir şemada **%79,3**
-  uyumda kaldı; zorlamayla %100 uyumlu oldu ve 150 yorumdaki doğruluk **%70,7 →
-  %88,0** yükseldi. Geçersiz çıktıların yanlış sayılması olası bir neden; farkın
-  ne kadarının biçimden geldiği madde düzeyinde ayrıca incelenmeli.
+  uyumda kaldı; zorlamayla %100 uyumlu oldu ve 150 yorumdaki doğruluk **%70,7
+  → %88,0** yükseldi. Geçersiz çıktıların yanlış sayılması olası bir neden;
+  farkın ne kadarının biçimden geldiği madde düzeyinde ayrıca incelenmeli.
 
 - **Gecikme kendi kurulumunuzda ölçülmeli.** Bu tek koşuda ek yük 1,01 kat ile
   **17,5 kat** arasındaydı ve şema karmaşıklığıyla düzenli olarak artmadı;
   nedeni ve kararlılığı için tekrarlı zamanlama gerekir.
 
-- **Bir şema biçimi garanti eder, asla doğruluğu değil.** Fransa'nın başkenti
-  için `{"answer": 1}` geçerli, tipli ve anlamsızdır. Kısıtlı kod çözme
-  ayrıştırma kusurlarını önlerken içerik kusurlarını olduğu gibi bırakabilir.
+- **Bir şema biçimi garanti eder, doğruluğu değil.** Fransa'nın başkenti için
+  `{"answer": 1}` geçerli, tipli ve anlamsızdır. Şemaya `null` eklemek onu
+  yazılabilir kılar, seçileceğini garanti etmez; uydurulan alan oranını
+  yalnız alanın kaynakta bulunmadığı maddeler üzerinden ölçün.
 
 - **Araç argümanlarını kısıtlayın ve yürütmeden önce doğrulayın.** %98 şema
   uyumu bin çağrıda yaklaşık yirmi geçersiz argüman demektir; ret, yeniden
-  deneme ve geçerli ama yanlış eylem ayrı hata türleridir.
+  deneme ve geçerli ama yanlış eylem ayrı hata türleridir. Kaynakla uyum ve
+  yetki her zaman uygulamada denetlenir.
 
-- **Etiket logprob'unu önce bir skor olarak kullanın.** Bu 400 yorumda sıralama
-  AUC'leri **0,9492** (etikete göre) ve **0,8268** (kendi doğruluğunu
-  öngörmede), on kutulu ECE **%7,04** idi; 0,90–0,95 kutusundaki 25 yanıtın
-  %68,0'ı doğruydu. Kalibre edilmeden onları olasılık diye aktarmayın; başka
-  görev ve veride yeniden doğrulayın.
+- **Etiket logprob'unu önce bir skor olarak kullanın.** Bu 400 yorumda
+  sıralama AUC'leri **0,9492** (etikete göre) ve **0,8268** (kendi
+  doğruluğunu öngörmede), on kutulu ECE **%7,04** idi; 0,90–0,95 kutusundaki
+  25 yanıtın %68,0'ı doğruydu. Kalibre edilmeden onları olasılık diye
+  aktarmayın; başka görev ve veride yeniden doğrulayın.
 
 - **Çekimserlikte kapsamı ve tutulan doğruluğu birlikte raporlayın.** Bu 400
   yorumda en az emin olunan %20 dışarıda bırakıldığında tutulan 320 maddedeki
   doğruluk **%92,50** oldu (tamamında **%86,75**; kapsam %80). Diğer %20'nin
   maliyeti ayrıca ölçülmeli; eşiği ayrı bir geliştirme kümesinde seçin.
 
-- **Güven sinyalini görev tasarımıyla kurun ve sınayın.** Burada iki token'lık bir
-  alfabeden tek bir token olan cevap bunu kolaylaştırdı. Serbest metinde token
-  logprob'larının ortalamasını doğruluk olasılığı saymayın.
+- **Akışta yarım çıktı yalnız önizlemedir.** `{"adet": 2` henüz 2 değildir;
+  sonraki token onu 20 yapabilir. İşlemi yalnız tamamlanmış ve doğrulanmış
+  belgeye bağlayın.
 
-Modelin bağlamında bulunmayan bir olguyu örnekleme ayarları güvenilir biçimde
-ekleyemez; @sec-erisim, üretimden önce ilgili belgeleri bulup bağlama koyan
-adıma, erişime geçiyor.
+Bu bölümün bütün araçları modelin bağlamında zaten bulunan bilgiyle
+çalışıyor. Bilet mesajındaki "iki" kelimesi bağlamdaydı; doğrulayıcı onu
+oradan okudu. Bağlamda bulunmayan bir olguyu ise örnekleme ayarları da şema
+da güvenilir biçimde ekleyemez. @sec-erisim, üretimden önce ilgili belgeleri
+bulup bağlama koyan adıma, erişime geçiyor.
+
+*Bu bölümün İngilizce sürümü: [Chapter 18 — Decoding and Structured Output](../../en/chapters/18-decoding-structured-output.html).*

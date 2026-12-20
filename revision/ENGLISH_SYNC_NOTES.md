@@ -370,7 +370,7 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
 | Mülakat / Sezgi / Alıştırma | 10 soru, 8 sezgi, 6 alıştırma | S2, S5, S7, S9; Sezgi 2 ve 5; Alıştırma 3 ve 4 | §9 biçimi; şirket adı yok | Yok | — |
 
 **Sözlük önerileri.** - **logit** (logit): softmax'tan önceki ham puan. Bölümde sık geçiyor, glossary'de yok.
-- **softmax** (softmax), **greedy decoding** (açgözlü kod çözme), **top-p / nucleus sampling** (top-p / çekirdek örnekleme): glossary'de yok; bu bölüm ve 6. bölüm kullanıyor.
+- **softmax** (softmax), **greedy decoding** (açgözlü kod çözme), **top-p / nucleus sampling** (top-p / çekirdek örnekleme): glossary'de yok. softmax 6. ve 7. bölümde, greedy 6. bölümde de geçiyor; top-p yalnız bu bölümde.
 - **grammar-aligned decoding** (gramerle hizalanmış kod çözme).
 - **fabricated field rate** (uydurulan alan oranı): 1. ve 18. bölümde kullanılıyor; tanım için paydaya dikkat.
 - **incremental parsing** (artımlı ayrıştırma) ve **streaming** (akış).

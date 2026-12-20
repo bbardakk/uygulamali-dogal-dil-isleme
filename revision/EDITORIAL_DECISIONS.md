@@ -345,3 +345,8 @@ raporuna (`revision/progress/NN.md`) ve buradaki karar günlüğüne yazılır.
 | 2026-12-20 | Genel | Sözlüğe terim ekleme ertelendi | `glossary.csv` iki baskıyı birden besliyor |
 | 2026-12-20 | Genel | pipeline → "işlem hattı" | Bölüm 5 raporu; 2, 5, 7, 8, 12, 16, 22'de "işlem hattı", yalnız 35'te "boru hattı" |
 | 2026-12-20 | 01 | Sezgi 3'teki tıbbi tarama benzetmesi ürün yorumu etiketleyicilerine çevrildi | Bölüm 5 raporu: sektörel/tıbbi örnekler e-ticarete taşındı; aritmetik (%90,5) aynı |
+| 2026-12-20 | 19–22 | Ortak kütüphane derlemi K1–K7 koordinatör tarafından tanımlandı (CROSS_CHAPTER_NOTES) | Paralel çalışan bölümler aynı belge kimliklerini kullansın |
+| 2026-12-20 | 23–30 | Ortak oda ayırma vakası (şubeler MK/MF, dört araç, hata türleri, onay kuralı) koordinatör tarafından tanımlandı | Aynı gerekçe; revizyon notlarındaki `oda_ara`/`oda_ayir` adlarıyla uyumlu |
+| 2026-12-20 | Genel | İsim "söz dizimi" (TDK yazımı); sıfat "sözdizimsel" yerleşik kullanımla kalır | 03, 07, 08, 18'de "sözdizimi" → "söz dizimi"; 18'deki kod çıktısı yeniden çalıştırılıp eşleştirildi |
+| 2026-12-20 | 17/18 | Yapılandırılmış çıktının üç katmanı: 18 "söz dizimi / alan tipi / alan doğruluğu", 17 "söz dizimi / şema / içerik" ve 18'e eşleme notu | 17 prompt sözleşmesini, 18 kod çözme düzeyini anlatıyor; 17'ye köprü cümlesi eklendi |
+| 2026-12-20 | Genel | Kutu içindeki kod blokları için `tr-styles.html`'e taşma kuralı | Bölüm 13 raporu; tema dosyaları EN ile aynı kalmalı |
