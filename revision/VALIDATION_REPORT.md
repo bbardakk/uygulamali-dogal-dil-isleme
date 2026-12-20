@@ -904,6 +904,36 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Parasuraman & Manzey'in SAGE DOI'si ve Goddard'ın OUP DOI'si botlara 403 döndürüyor. Bağlantı yayıncı sayfasında elle açılmadı; meta veri Crossref'ten.
 - Llama Guard 4'ün dil listesi ve Qwen3Guard'ın dil sayısı sürüme bağlı. Metin “Aralık 2026 itibarıyla” diyor.
 
+### 38 · Yönetişim, Uyum ve FinOps
+
+- **`make -k check`:** kendi dosyama ait satır yok. Tek hata `check-suffixes`, o da başka dosyada:
+
+  ```text
+  tr/chapters/37-korkuluklar-gozetim.qmd:732: @sec-yonetisim-kvkk'te → 'de  (prints 38.1)
+  ```
+
+  Diğer bütün kontroller geçti: glossary, renumber, links, glossary-use, ojs, themes, tables, markdown. Uncited `mikolov2018advances` notu önceden vardı.
+- **`qa_chapter.py 38`:** status_box=False, method_note=True, short_path=True, goals=True, sezgi=True, mulakat_q=10, exercises=True, deeper_links=18, deeper_groups=3, takeaways=True, en_link=True, svg=1, domain_hits=0, todo=0, dash_per_1k=0,1, not_but_per_1k=2,0.
+- **Sandbox render** (scratchpad, quarto 1.11.9): exit 0.
+  - 54 uyarının hepsi başka bölümlere giden `@sec-` atıfları; tek bölüm render'ında beklenen durum.
+  - 15 ana bölüm numarası doğru, bütün `sec-yonetisim-*` id'leri var, 5 atıf çözülmüş. Sandbox silindi.
+- **SVG:** ElementTree ile ayrıştı, hata yok.
+- **Başsız Chrome, 375 px ve koyu tema:**
+  - yatay taşma yok (`scrollWidth` = 375);
+  - SVG temanın “yana kaydırabilirsiniz” kabının içinde;
+  - OJS kartları alt alta diziliyor;
+  - tahmin seçilmeden hüküm gizli kalıyor, seçimden sonra açılıyor;
+  - masaüstünde (1280 px) SVG metinlerinin hepsi kutulara sığıyor.
+
+**Bekleyen / doğrulanamayan.**
+
+- **ISO/IEC 42001.** iso.org 403 döndüğü için güncel durum (değişiklik ya da revizyon) doğrulanamadı. Metinde açıkça yazıyor.
+- **NIST AI 600-1'in “on iki risk kategorisi”.** PDF indirilmediği için yalnız ikincil kaynaklarla doğrulandı. Yayım tarihi (26.7.2024) NIST sayfasından doğrulandı.
+- **BDDK yönetmeliği.** Yalnız RG'deki ilk metin okundu; sonraki değişiklikler metinde “kontrol edin” notuyla bırakıldı.
+- **VERBİS muafiyet eşikleri.** Somut rakam verilmeden genel ifadeyle bırakıldı.
+- **Yeniden doğrulanamayan tarih yok.** Hiçbir tarih “Eylül 2026'da kontrol edildi, 20 Aralık 2026'da yeniden doğrulanamadı” notunu gerektirmedi; AB, KVKK ve RG tarihlerinin hepsi 20.12.2026'da resmî metinden doğrulandı.
+- **İnsan süresi, ücret ve çözüm oranları** öğretim varsayımı. Gerçek veriyle hesap yapılmadı.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

@@ -671,6 +671,17 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
   | neden kodları | `teslim_itirazi`, `hasarli_urun` |
   | takip no ve TCKN | kurgusal `40217735196` ve `12345678950` |
 
+### 38 · Yönetişim, Uyum ve FinOps
+
+- **Ch37 L732.** `@sec-yonetisim-kvkk'te` → `'de` olmalı (38.1). Ch37 editörüne iletilmeli. `@sec-yonetisim-yzyasasi'te` doğru (38.4).
+- **Yeni numaralar.** kvkk 38.1, akis 38.1.1, denetim 38.2, ikametgah 38.3, yzyasasi 38.4, cerceveler 38.5, birim 38.6, selale 38.7, orgut 38.8. Ch26 ve ch39'un `kvkk'de` ekleri geçerli kaldı.
+- **Yeni çapa `sec-yonetisim-akis`** (veri akışı tablosu ve iki şeritli şekil). Ch34 (izlerde kişisel veri) ve ch37 (eşleme tablosu) isterse buraya bağlanabilir.
+- **Ch31 L1215** (“40.000 konuşma varsayımıyla aylık token'ları ve faturayı @sec-yonetisim hesaplıyor”) artık karşılanıyor: 209,9 milyon token, 24.242 $, temsilî. Ch31'in TR-42 token tablosu ve kurgusal fiyatları değiştirilmeden kullanıldı; ch31 bunları değiştirirse 38'deki tablo, kod ve SVG de güncellenmeli.
+- **Ch32.** litellm 1.114.2, iki bölümde aynı.
+- **Ch39.** Kullandığı cascade sayıları, kayıt defteri, “yeterlilik kararı yok / Yönetmelik 14/3 / beş iş günü” ve 40.000 konuşma değişmedi. Ch39 L363'teki “O bölüm yazıldığında” ifadesi 20.12.2026 itibarıyla hâlâ doğru.
+- **Ch26.** İşleme şartı seçimi için @sec-yonetisim-kvkk'ye işaret ediyor. 38 artık “rıza nadiren” genellemesi yapmıyor; şartlar tarafsız anlatılıyor.
+- **Terim.** Bu bölümde “aktarma” modelden modele escalation (glossary: escalation = aktarma), “devir” insana handoff için kullanıldı. Bu ayrım bir margin notunda yazıyor. Diğer bölümler “insana devretmek” ve “insana aktarma” biçimlerini karışık kullanıyor; merkezi bir karar yararlı olur.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

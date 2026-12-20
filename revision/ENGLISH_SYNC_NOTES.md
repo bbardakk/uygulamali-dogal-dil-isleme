@@ -770,6 +770,29 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
   - “kill switch” → “acil durdurma düğmesi”;
   - “handle (token)” → “tutamak”.
 
+### 38 · Yönetişim, Uyum ve FinOps
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 38 · sec-yonetisim (açılış) | aynı konuşmada üç soru: kim gördü, hangi kayıt, toplam maliyet | TR-42 teslimat itirazı | maliyetin %99'undan fazlası insan süresi (temsilî) | yok (temsilî) | yok |
+| 38 · sec-yonetisim-akis | kopyalar dâhil veri akışı tablosu | 7 satırlık tablo | her kopya = ayrı işleme faaliyeti; takma adlandırma ≠ anonimleştirme | yok | SVG iki şeritli veri/para şekli |
+| 38 · sec-yonetisim-kvkk | dört rejim × dört soru; işleme şartı amaca göre | “ameliyattaydım” özel nitelikli veri | “rıza nadiren” genellemesinin kaldırılması | tarihler 20.12.2026'da doğrulandı | tarihli kutu |
+| 38 · sec-yonetisim-denetim | ham mesaj taşımayan denetim kaydı satırı | `gonderi_kontrol` satırı | denetim kaydı yetkiyi kaydeder, içeriği değil | yok | yok |
+| 38 · sec-yonetisim-yzyasasi | önce kapsam, sonra kademe, en son tarih | TR-42 → 50. madde sorusu | tarih tablosu (2026/1744) | tarihler 20.12.2026 | tarihli kutu |
+| 38 · sec-yonetisim-cerceveler | bağlayıcılık türleri | 5 satırlık tablo | NIST 2026 taslağı notu | yok | yok |
+| 38 · sec-yonetisim-birim | çağrı / konuşma / çözülen talep paydaları; duyarlılık | 40.000 konuşma, %30 devir | fiyat ×2 → +%1,0; devir +10 puan → +%31,5 | yok (temsilî) | OJS aracı, Python çıktısı |
+| 38 · sec-yonetisim-selale | cascade yöntemini TR-42'ye taşıma (temsilî) | 4. adım doğrulayıcısı | ölçülen sayılar akışa taşınmaz | yok | yok |
+
+**Sözlük önerileri.** - audit log → denetim kaydı
+- data controller / data processor → veri sorumlusu / veri işleyen
+- cross-border transfer → yurt dışına aktarım
+- standard contractual clauses → standart sözleşme
+- unit economics → birim ekonomisi
+- DPIA (data protection impact assessment) → veri koruma etki değerlendirmesi
+- pseudonymisation → takma adlandırma
+- regulatory sandbox → düzenleyici kum havuzu
+- handoff (to a human) → devir (insana)
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
