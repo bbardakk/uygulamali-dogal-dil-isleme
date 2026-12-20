@@ -41,7 +41,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 14 | Özetleme | `14-ozetleme.qmd` | 1962 | NOT_STARTED | | | | | | | |
 | 15 | Makine Çevirisi | `15-makine-cevirisi.qmd` | 1564 | NOT_STARTED | | | | | | | |
 | 16 | Türkçe ve Morfolojik Olarak Zengin Diller | `16-turkce-nlp.qmd` | 1614 | NOT_STARTED | | | | | | | |
-| 17 | Prompting ve Bağlam İçi Öğrenme | `17-promptlama.qmd` | 1411 | NOT_STARTED | | | | | | | |
+| 17 | Prompting ve Bağlam İçi Öğrenme | `17-promptlama.qmd` | 1411 | REVISED | [rapor](progress/17.md) | 2479 satır · mülakat 11 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 18 | Kod Çözme ve Yapılandırılmış Çıktı | `18-cozumleme.qmd` | 1445 | NOT_STARTED | | | | | | | |
 | 19 | Erişim: Üretimden Önce Arama | `19-erisim.qmd` | 1478 | NOT_STARTED | | | | | | | |
 | 20 | Erişimle Zenginleştirilmiş Üretim (RAG) | `20-erisimle-uretim.qmd` | 1467 | NOT_STARTED | | | | | | | |

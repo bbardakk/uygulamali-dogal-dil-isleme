@@ -97,6 +97,15 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - Bölüm numaraları değişti: karar ağacı 9.9 → 9.2, damıtma 9.7 → 9.8, unutma 9.10 → 9.7, lab 9.11 → 9.10; rlaif artık 9.6.7. Başka bölümlerde bu çapalara **ek** yazılırsa yeni etiketlere göre okunmalı (9.2 “iki”, 9.7 “yedi”, 9.8 “sekiz”, 9.9 “dokuz”, 9.10 “on”). Şu anki dış atıflar `check-suffixes`'ten geçiyor.
 - 10. bölüm için: 9. bölümün kapanışı, “model ne kadar uzun düşünürse kullanım anı bedeli o kadar büyür” cümlesiyle 10. bölüme devrediyor; 11. alıştırma 10. bölümde istek başına hesap maliyetine bağlanıyor.
 
+### 17 · Prompting ve Bağlam İçi Öğrenme
+
+- Bölüm 22 ve 33 bu bölümden 14,67, %30,7 ve seed bulgusunu aktarıyor; üçü de aynen korundu.
+- Bölüm 12 (`#sec-siniflandirma-llm`): 17 artık oradaki sayıları tekrarlamıyor; 12'deki sayılar değişirse 17'nin güncellenmesi gerekmez.
+- Bölüm 4 (`#sec-karsilastirma`): doğal dağılım tuzağı için ona bağlanıyor (“Hangi değişken sabit?” tablosu).
+- Bölüm 18 (`#sec-cozumleme`): geçiş paragrafı ve Alıştırma 4 çıktı sözleşmesi, kısıtlı kod çözme, logprob ve kalibrasyonu oraya devrediyor; 18'in açılışı bunu karşılıyor.
+- `TR-42` ortak vakası 17.1'de şartname örneği olarak kullanıldı (kayıt ≠ beyan).
+- Alt bölüm numaraları değişti (şartname 17.3 → 17.1, neden 17.1 → 17.2, örüntüler 17.2 → 17.3). Başka dosya alt çapalara bağlanmadığı için ek düzeltmesi gerekmedi.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

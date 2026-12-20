@@ -191,6 +191,24 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - advantage (RL) · avantaj
 - Bölümün terim bütçesi 10/10 dolu olduğu için bunlar bölümde sözlük kutusu almadı; ilk geçtikleri yerde metin içinde tanımlandılar.
 
+### 17 · Prompting ve Bağlam İçi Öğrenme
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-prompting` | Bir isteğin modele hangi kararları bıraktığını görmek | “Bu yorumu değerlendir.” v1/v2, “Kargo hızlı geldi ama ürün iki gün sonra bozuldu.” | Odak soru: puanı model mi prompt'un yazılışı mı değiştirdi | Yok (temsilî) | SVG 1 (sol/sağ kararlar) |
+| Şartname bölümü | Biçim, şema ve içerik denetimini ayırmak; “geçti ≠ doğru” | `TR-42` şartnamesi + 3 katmanlı denetleyici | Kayıt ile müşteri beyanı ayrımı özet kuralında | Yok (temsilî, deterministik) | Kod bloğu |
+| ICL bölümü | Bağlam ile ağırlık ayrımı; geçmiş yeniden eklenirse etki geri gelir | Tek örnekli v2 | ICL gloss'unda “kalıcı eğitim” izlenimi verilmemeli | Yok | SVG 2 |
+| Ölçüm bölümü | Prompt etkisini örneklem değişiminden ayırmak | “Hangi değişken sabit?” tablosu | Bölüm 12 sayılarını 17'de tekrarlamama kararı | Yok | Tablo |
+| Ölçüm bölümü | 2×2 eşleştirme; eşit doğrulukta düzelen/bozulan kayıtlar | 103/32/10/5 (103 ve 5 türetilmiş) + 6 yorumlu temsilî veri | McNemar yalnız 42 ayrışmaya bakar | 104 oybirliği doğruluğu, permütasyon testi, Cochran Q | SVG 3 (dört hücre) + OJS 2×2 aracı |
+| Ölçüm bölümü | Wilson aralığı için atıf | `@wilson1927probable`, `@mcnemar1947note`, `@barmanbay2020turkishreviews` | EN'de atıfsız geçen yöntemler | Yok | Yok |
+| Değerlendirme bölümü | Sürüm + şablon özeti + hata günlüğü | `duygu/v4`, özet `81ec1418e971` | Ayrıştırılamayan cevap sessizce sınıflanmaz | Yok (deterministik) | Kod bloğu |
+| Daha derine | Multi-prompt değerlendirme, ayrılmış küme | `@mizrahi2024state`, `@perez2021true`, `@khattab2023dspy` (tr/references.bib) | EN bib'e taşınabilir | Yok | Yok |
+| Mülakat | §9 biçiminde 11 soru | Mülakat 11: karşı örnek isteyen karar sorusu | Şirket atfı yok | Yok | Yok |
+
+**Sözlük önerileri.** - Gerekmedi: kullanılan 8 terim glossary.csv'de var. Öneri (isteğe bağlı): `paired comparison / eşleştirilmiş karşılaştırma` ve `label bias / etiket yanlılığı` terimleri birden çok bölümde (12, 17, 18, 22) geçiyor; sözlüğe eklenirse 17'de kutu açılabilir.
+
+Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya da ücretli API çağrılmadı. Bağlantılar yalnız HEAD isteğiyle doğrulandı.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

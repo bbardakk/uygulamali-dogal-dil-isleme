@@ -256,6 +256,21 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Tam kitap render'ı (`quarto render tr`) koordinatöre bırakıldı; tek dosya render'ı yapıldı.
 - Dört eksik türü kutusu 375 px'te 2 px taşıyor (tema düzeyinde, ihmal edilebilir). Koyu tema görsel olarak ayrıca sınanmadı.
 
+### 17 · Prompting ve Bağlam İçi Öğrenme
+
+- **make check:** zincir `check-links`'te duruyor; 13 sorunun hiçbiri bu bölüme ait değil (09, 12, 16, Ek E, Ek F: `sec-turkce-nlp-*` çapaları ve `@TPLC`). Kalan hedefler tek tek çalıştırıldı: glossary-check, check-numbering, check-glossary-use (312 gloss, hepsi çözülüyor), check-ojs (577 hücre ayrışıyor, yineleme yok), check-themes, check-tables, check-markdown temiz. check-suffixes: 17'de sorun yok (6 ek düzeltildi); kalan 1 elle bakılacak satır `35-uretim-degerlendirme.qmd`. `--strict` uyarısındaki 3 atıfsız girdi (ester1996density, mikolov2018advances, wattenberg2016how) başka bölümlerin.
+- **qa_chapter.py 17:** `lines=2479 status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=10 deeper_groups=3 takeaways=True en_link=True svg=3 domain_hits=0 todo=0 dash_per_1k=0.6 not_but_per_1k=1.7` (son düzenleme sonrası dosya 2478 satır).
+- **Sandbox render:** `quarto render chapters/17-promptlama.qmd` çıkış 0. Uyarıların tamamı tek bölüm render'ında beklenen başka bölüm çapaları (`Unable to resolve crossref @sec-egitim-sonrasi` vb., 35 satır); bölüm içi `@sec-promptlama-*` çapalarının hepsi çözüldü; atıf uyarısı yok. Sandbox silindi.
+- **SVG XML ayrıştırma:** 3/3 geçti.
+- **Terim kutuları:** 8 (in-context-learning, instruction-tuning, demonstration, few-shot, abstention, prompt-injection, format-sensitivity, prompt-template); her terim metinde bir kez işaretli. OJS ve kod hücrelerinde `@sec-` yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Tarayıcıda görsel sınama yapılamadı:** yerel sunucuya gezinme tarayıcı panelinde reddedildi. Dar ekran (≤375 px), koyu tema, iki OJS aracının varsayılan ve uç durumları (CI kapalı + “değişikliğin türü”; “temsilî” + “ikisi de yanlış”) görsel olarak kontrol edilmeli. SVG metin genişlikleri 11 px yazı boyuna göre hesapla kontrol edildi.
+- On iki prompt'un tam metni, model digest'i, oybirliğine varılan 104 yorumun doğruluğu, varyant başına olumlu tahmin oranı ve madde düzeyindeki tahminler yok; permütasyon testi, Cochran Q ve Holm bu yüzden çalıştırılamadı. Metin bunları açıkça eksik ölçüm olarak işaretliyor.
+- `khattab2023dspy` yazar alanı “Khattab, Omar and others”; tam yazar listesi sayfa içeriği indirilmeden doğrulanamadığı için kısaltıldı.
+- Dosya büyüdü (+%75 satır). Artışın çoğu zorunlu yeni bileşenlerden: 11 §9 mülakat sorusu (~300 satır), 2 yeni SVG ve 2×2 aracı (~250 satır), 3 yeni çalıştırılmış kod bloğu, kapalı İleri ayrıntı kutuları. Ana anlatı kısa yol kutusuyla izlenebilir.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
