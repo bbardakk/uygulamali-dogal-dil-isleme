@@ -1,363 +1,856 @@
 # Ajanlar için Gözlemlenebilirlik {#sec-gozlemlenebilirlik}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 34. bölüm](../../en/chapters/34-observability.html). Tek bir küçük
-deney: ölçüm düzeneği kurulmuş (instrumentation: koda iz ve metrik kaydı ekleme)
-beş ajan koşusu. Span'ler OpenTelemetry GenAI uzlaşımlarına (semantic conventions: span, metrik ve
-öznitelik adları için ortak adlandırma kuralları) göre biçimlendirildi. Amaç, bir
-iz (trace) kaydının span ve bayt cinsinden gerçekte neye mal olduğunu
-öğrenmekti. Uzlaşım ayrıntıları hatırlanarak değil, şartnameden okundu:
-şartname 2026'da depo değiştirdi ve büyük kısmı hâlâ kararsız; bu da başlı
-başına hesaba katılması gereken bir durum. Yazılım: `ollama` 0.24.0, `llama3.2:3b`
-servis ediyor; Python 3.14.5, Apple Silicon; uzlaşımlar
-`open-telemetry/semantic-conventions-genai` deposundan 2026-08-27 tarihinde
-okundu. İlgili commit kimliği kaydedilmediği için aşağıdaki kararlılık sayımı
-aynı kaynak sürümünde yeniden üretilemez; depoda 3 Kasım 2026 itibarıyla da
-etiketlenmiş bir sürüm yok.
+Bir müşteri, e-ticaret sitesinin destek asistanına yazıyor:
+
+> Siparişim teslim edilmiş görünüyor ama paket bende yok.
+
+Asistan sipariş kodunu (`TR-42`) buluyor, kargo kaydına bakıyor ve şöyle
+cevap veriyor: “Kargo kaydında teslim edildi görünüyor. İade talebiniz açıldı;
+ekibimiz iki iş günü içinde size dönecek.” İki gün geçiyor, kimse dönmüyor.
+Müşteri yeniden yazıyor: “Talebim açıldı dendi ama hiçbir haber yok.”
+
+Ekip panoya bakıyor ve hata göremiyor. O konuşmanın bütün kayıtları
+`status=OK`: model çağrıları başarıyla dönmüş, araçlar cevap vermiş, gecikme
+olağan. Cevap yine de yanlış. Ya `iade_talebi_ac` aracı hiç çağrılmadı ya da
+çağrıldı ama iade sisteminde bir kayıt oluşmadı.
+
+**Devam etmeden önce tahmin edin.** Bu şikâyeti çözmek için önce hangi kaydın
+peşine düşerdiniz?
+
+1. Son model çağrısının prompt'u ve tamamlaması.
+2. Gecikme grafiği ve ilk token'a kadar geçen süre.
+3. O konuşmadaki araç çağrılarının listesi.
+4. İade sisteminde `TR-42` için bir talep kaydı olup olmadığı.
+
+İlk akla gelen genellikle birinci seçenek: yanlış cümleyi model yazdı,
+öyleyse modelin ne okuduğuna bakalım. Bu kayıt çoğu zaman elinizde olmaz,
+çünkü içerik kaydı varsayılan olarak kapalı tutulmalıdır
+(@sec-gozlemlenebilirlik-mahremiyet). Olsa bile size yalnız modelin ne
+söylediğini gösterir, işin yapılıp yapılmadığını göstermez. İkinci seçenek
+başka bir birimi ölçer ve süre zaten olağandı. En kısa yol dördüncü ve
+üçüncü seçenekten geçer: önce iş sonucuna (talep kaydı var mı?), sonra o
+sonucu yazması gereken araç çağrısına bakarsınız. Bu bölüm o yolu
+tekrarlanabilir bir yordama çeviriyor.
+
+Bölümün ana dersi şu ayrım: **“bütün çağrılar başarılı” ile “iş sonucu doğru”
+farklı iddialardır.** Bir iz (trace) birincisini kanıtlar. İkincisini
+kanıtlamak için izin, iş sistemindeki kayıtla aynı kimlik üzerinden
+birleşmesi gerekir. Bu yüzden bölüm boyunca beş birimi ayrı tutacağız:
+
+| birim | sorduğu soru | TR-42'de nereden okunur |
+|:--|:--|:--|
+| süre | ne kadar sürdü? (ilk token ms, toplam s) | her çağrının başlangıç ve bitiş zamanı |
+| kullanım | kaç token harcandı? (giriş, çıkış) | model çağrılarının token sayaçları |
+| kullanıcı etkisi | sorun çözüldü mü, müşteri yeniden yazdı mı? | koşudan sonra gelen bir olay, konuşma kimliğiyle bağlanır |
+| izin | bu rol bu aracı çağırabilir mi? | ajanın rolü ve araç politikası |
+| nihai durum | iddia edilen kayıt gerçekten var mı? | iade sistemindeki talep kaydı |
+
+: Bu bölümde birbirine karıştırılmayan beş birim. TR-42 vakası temsilîdir {tbl-colwidths="[16,40,44]"}
+
+Senaryo, kitabın ortak e-ticaret vakasının üretimdeki hâli: yönlendirme,
+`siparis_bul`, `gonderi_kontrol`, bir yanıt taslağı ve gerektiğinde
+`iade_talebi_ac` ya da `insana_aktar`. Bu adlar temsilîdir; gerçek bir şirkete
+ya da API'ye ait değildir. İade talebi açmak bir kayıt yazmaktır. Para
+iadesine karar vermek ise ajanın yetkisinde değildir, o kararı ayrı bir servis
+verir (@sec-vaka). @sec-servis aynı konuşmanın ilk token süresini, @sec-dagitim
+de `iade_talebi_ac` çağrısının güvenle yeniden denenmesini ele aldı. Bu bölüm
+aynı konuşmanın izini kuruyor.
+
+Bölümün tek ölçümü ise başka bir soruya cevap arıyor: bir iz kaydı span ve
+bayt cinsinden ne kadar yer tutar? O ölçüm bu vakadan önce, kendi
+görevleriyle yapıldı. Sayıları kendi girdileriyle kalıyor ve TR-42 vakasına
+aktarılmıyor (@sec-gozlemlenebilirlik-maliyet).
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir kullanıcı şikâyetini konuşma kimliğinden koşuya, koşudan ilk sapan
+  adıma kadar izlemek ve iddia edilen işlemi iş kaydıyla doğrulamak;
+- süreyi, kullanımı, kullanıcı etkisini, izni ve nihai durumu ayrı alanlarda
+  tutmak; “bütün çağrılar başarılı” ile “iş sonucu doğru” arasındaki farkı bir
+  iz üzerinde göstermek;
+- bir ajan izinin sıradan dağıtık izden ayrıldığı üç noktayı söylemek ve
+  konuşma, koşu ve çağrı kimliklerini doğru düzeye yerleştirmek;
+- OpenTelemetry GenAI uzlaşımlarıyla ölçüm düzeneği kurarken kullandığınız
+  sürümü ve hâlâ deneysel olan kısımları kaydetmek;
+- iz hacmini bayt olarak ölçüp depolama faturasından ayırmak; faturayı ancak
+  açık varsayımlarla tahmin etmek;
+- token harcamasını takıma ve özelliğe bağlamak; içerik kaydında maskeleme,
+  örnekleme ve saklama sınırlarını uygulamak.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz şu: *bir kullanıcı şikâyetini hangi
+işleme kadar izleyebiliriz?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılış ve beş birim tablosu.
+2. TR-42 izi aracı ve altı adımlık yordam (@sec-gozlemlenebilirlik-kokneden).
+3. Bir ajan izinin üç farkı (@sec-gozlemlenebilirlik-ayni) ve kimlik
+   düzeylerini gösteren şekil (@sec-gozlemlenebilirlik-hiyerarsi).
+4. Hassas veri kısmının ilk üç paragrafı (@sec-gozlemlenebilirlik-mahremiyet)
+   ile iz boyutu ölçümünün tablosu ve “bayt fatura değildir” paragrafı
+   (@sec-gozlemlenebilirlik-maliyet).
+
+İlk okumada atlayabilecekleriniz: “İleri ayrıntı” ve “Bu kısmın sınırları”
+kutuları, maliyet atfının ayrıntıları (@sec-gozlemlenebilirlik-atif),
+uzlaşımların öznitelik ve metrik kataloğu ve lab. Kısa yolun sonunda TR-42'de
+cevabın neden yanlış olduğunu hangi kayıtla kanıtladığınızı ve hangi birimlerin
+bunu gösteremeyeceğini söyleyebilmelisiniz.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-- bir ajan izinin sıradan dağıtık izlemeden hangi noktalarda ayrıldığını
-  söyleyebilirsiniz;
-- GenAI uzlaşımlarıyla ölçüm düzeneği kurabilir, kullandığınız uzlaşım
-  sürümünü ve kararlılık durumunu kaydedebilirsiniz;
-- bir ajan koşusunu oturumdan tek bir araç çağrısına kadar span hiyerarşisiyle
-  izleyebilirsiniz;
-- iz hacmini ve token maliyetini, telemetriyi açmadan önce tahmin edip sonra
-  ölçebilirsiniz;
-- token harcamasını bir kullanıcıya, bir takıma ve bir özelliğe
-  bağlayabilirsiniz;
-- bir kullanıcı şikâyetini tekrarlanabilir bir yordamla ilgili koşuya ve araca
-  bağlayabilirsiniz;
-- içerik kaydında mahremiyet ve saklama sınırlarını uygulayabilir, izlemenin
-  neyi kapsamadığını söyleyebilirsiniz.
+- **Özgün ölçüm.** Bölümdeki tek ölçüm, ölçüm düzeneği kurulmuş
+  (instrumentation: koda iz ve metrik kaydı ekleme) beş ajan koşusu. Span'ler
+  OpenTelemetry GenAI uzlaşımlarına (semantic conventions: span, metrik ve
+  öznitelik adları için ortak adlandırma kuralları) göre biçimlendirildi. Amaç,
+  bir iz kaydının span ve bayt cinsinden ne kadar yer tuttuğunu görmekti.
+  Yazılım: `ollama` 0.24.0, `llama3.2:3b` servis ediyor; Python 3.14.5,
+  Apple Silicon. Görev metinleri ve ölçüm düzeneğinin kodu yayımlanmadı.
+  Bölümün önceki sürümündeki örnek adlar (`maintenance-bot` ajanı, `lookup`
+  aracı), görevlerin kitabın eski bakım senaryosundan geldiğini düşündürüyor.
+  Bu yüzden ölçüm “özgün ölçüm” etiketiyle kendi girdileriyle kalıyor;
+  sayıları TR-42 vakasına aktarılmadı.
+- **Uzlaşım sayımı (Ağustos 2026).** Uzlaşımlar
+  `open-telemetry/semantic-conventions-genai` deposundan 27 Ağustos 2026'da
+  okundu. Commit kimliği kaydedilmediği için oradaki kararlılık sayımı aynı
+  kaynak sürümünde yeniden üretilemez. 3 Kasım 2026'daki kontrolde depoda
+  henüz etiketlenmiş bir sürüm yoktu.
+- **Sürüm doğrulaması (20 Aralık 2026).** Depo GitHub'da duruyor;
+  opentelemetry.io'daki eski GenAI sayfaları artık yalnız bir taşınma notu
+  taşıyor. Deponun ilk etiketli sürümü `v0.1.0`, 21 Kasım 2026'da yayımlandı
+  (commit `d0e74ba`). Sürüm notu, uzlaşımların ana depodaki son sürümü olan
+  `semantic-conventions` v1.41.0'dan bu yana yapılan değişiklikleri listeliyor
+  ve `semantic-conventions` v1.45.0'a dayanıyor. `v0.1.0`'daki bütün GenAI
+  belgeleri belge düzeyinde `Development` olarak işaretli. `Stable` rozeti
+  yalnız çekirdek uzlaşımlardan gelen genel özniteliklerde (`error.type`,
+  `server.address`, `server.port`, `exception.*`) var; hiçbir `gen_ai.*`
+  özniteliğinde yok. Ana dal sürümden sonra da değişmeye devam ediyor (son
+  bakılan commit: `2c35770`, 19 Aralık 2026). Bölümdeki ad ve metrik bilgileri
+  `v0.1.0`'a göre güncellendi; Ağustos anlık görüntüsüne ait olanlar öyle
+  işaretlendi.
+- **Bu revizyonda eklenenler (Aralık 2026).** TR-42 vakası, beş birim
+  tablosu, span ağacı aracı, hiyerarşi şekli ve Python örneği temsilî öğretim
+  örnekleridir; ölçüm değildir. Python örneği Python 3.13.13 ile çalıştırıldı
+  ve çıktısı birebir aktarıldı. Hiçbir model ya da ücretli API çağrılmadı.
+  Özgün ölçüm yeniden yapılmadı. Makinede `ollama` 0.40.21 ve `llama3.2:3b`
+  kurulu, ama özgün düzeneğin kodu ve görevleri olmadan alınacak yeni bir
+  sayı özgün tabloyla karşılaştırılamazdı. Kütüphane sürümleri 20 Aralık
+  2026'da PyPI'de, bağlantılar aynı gün kontrol edildi.
+:::
 
-## Bir ajan izi, üç farkla, bir dağıtık izdir {#sec-gozlemlenebilirlik-ayni}
+## Bir kullanıcı şikâyetini hangi işleme kadar izleyebiliriz? {#sec-gozlemlenebilirlik-kokneden}
 
-Önce iyi haber, çünkü sizi tekerleği yeniden icat etmekten kurtarıyor. Bir ajan
-koşusu, iç içe geçmiş işlemlerden oluşan bir ağaçtır: işlemlerin ebeveynleri,
-çocukları, zamanlamaları ve hataları vardır. Dağıtık izleme de tam bunun için geliştirildi.
-Span'ler, iz bağlamının yayılması, örnekleme ve dışa aktarıcılar gibi kavramları
-yeniden kullanabilirsiniz. Zaten işlettiğiniz arka uç da çoğunlukla iş görür.
+Önce iki sözcük. **İz** (trace), tek bir isteğin sistemin içinden geçişinin
+kaydıdır. Bir iz, bir [**span**](#gloss-span){#term-span .term-ref}
+ağacından oluşur: her span, zamanlanmış tek bir işlemdir (bir model çağrısı,
+bir araç çağrısı) ve bir adı, başlangıç ve bitiş zamanı, bir ebeveyni, bir
+durumu ve bir dizi anahtar–değer **özniteliği** vardır. Durum (`status`)
+çağrının teknik olarak hatasız dönüp dönmediğini söyler. İşin doğru yapılıp
+yapılmadığını söylemez.
 
 ::: {#gloss-span .column-margin .term-gloss}
-**span** — bir izdeki zamanlanmış tek bir iş birimi: bir adı, başlangıç ve bitiş
-zamanı, bir ebeveyni, anahtar–değer öznitelikleri ve bir durumu vardır.
+**span**: bir izdeki zamanlanmış tek bir iş birimi. Bir adı, başlangıç ve
+bitiş zamanı, bir ebeveyni, anahtar–değer öznitelikleri ve bir durumu vardır.
 [↩](#term-span){.term-back}
 :::
 
-Bu sözcükler size yeniyse, bütün sözlük tek paragrafta şöyle. **İz** (trace),
-tek bir isteğin sistemin içinden geçişinin kaydıdır. Bu bölümde bir kullanıcı
-isteğinin izi bir [**span**](#gloss-span){#term-span .term-ref} ağacıdır:
-her span, zamanlanmış tek
-bir işlemdir (bir model çağrısı, bir araç çağrısı) ve bir adı, başlangıç ve bitiş
-zamanı, bir ebeveyni, bir durumu ve bir dizi anahtar–değer **özniteliği** vardır.
-**Ölçüm düzeneği** (instrumentation) bu span'leri üreten koddur; bir programa
-ölçüm düzeneği kurmak, ona bu kodu eklemek demektir. **OpenTelemetry** (OTel), bu
-iş için açık, satıcıdan bağımsız standart ve kütüphaneler bütünüdür. **Bağlamın
+TR-42 konuşmasındaki koşunun izi küçük bir ağaçtır. Kökte ajanın kendisi
+(`invoke_agent destek-ajani`) durur. Altında önce yönlendirme yapan küçük bir
+model çağrısı, sonra iki okuma aracı gelir: `siparis_bul` ve `gonderi_kontrol`.
+Bu ikisi birbirine bağlı olmadığı için aynı anda başlar
+([**paralel araç çağırma**](#gloss-parallel-tool-calling){#term-parallel-tool-calling .term-ref}).
+Ardından cevabı yazan model çağrısı gelir. Doğru giden bir koşuda bu çağrı,
+yanıttan önce `iade_talebi_ac` aracını ister.
+
+::: {#gloss-parallel-tool-calling .column-margin .term-gloss}
+**paralel araç çağırma**: modelin birbirinden bağımsız birkaç araç çağrısını
+tek adımda istemesi; çağrılar aynı anda yürür, izde aynı anda başlayan
+kardeş span'ler olarak görünür.
+[↩](#term-parallel-tool-calling){.term-back}
+:::
+
+Aşağıdaki araç bu koşunun temsilî izini iki vakayla gösteriyor. **A**
+vakasında ajan `iade_talebi_ac`'ı hiç çağırmadan “iade talebiniz açıldı”
+diyor. **B** vakasında araç çağrılıyor, `OK` dönüyor ve bir talep numarası
+veriyor, ama kayıt iade sistemine hiç ulaşmıyor. Önce yalnız durum sütununa
+bakın ve tahmin edin: **yanlış cevaba hangi span yol açtı?** Sonra katmanları
+tek tek açın.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">TR-42 koşusunun izi: yanlış cevap hangi span'den geliyor?</div>
+```
+
+```{ojs}
+//| echo: false
+viewof izVaka = Inputs.radio(
+  ["A: araç hiç çağrılmadı", "B: araç OK döndü, kayıt oluşmadı"],
+  {label: "vaka", value: "A: araç hiç çağrılmadı"})
+```
+
+```{ojs}
+//| echo: false
+izVeri = {
+  // Temsilî değerler. Süreler ms, kullanım token.
+  const A = izVaka.startsWith("A");
+  const modelIzni = "model çağrısı; araç izni gerekmez";
+  const sabit = [
+    {ad: "chat kucuk-model", tur: "model", d: 1, bas: 0, bit: 310, ttft: 140, giris: 180, cikis: 6,
+     izin: modelIzni, nihai: "yönlendirme etiketi teslimat_itirazi: doğru"},
+    {ad: "execute_tool siparis_bul", tur: "arac", d: 1, bas: 330, bit: 410,
+     izin: "okuma · izinli", nihai: "TR-42 bulundu"},
+    {ad: "execute_tool gonderi_kontrol", tur: "arac", d: 1, bas: 330, bit: 620,
+     izin: "okuma · izinli",
+     nihai: "kargo kaydı “teslim edildi”: müşteri beyanıyla çelişiyor (vakanın kendisi, hata değil)"}
+  ];
+  const sonA = [
+    {ad: "chat ana-model", tur: "model", d: 1, bas: 640, bit: 4060, ttft: 820, giris: 1310, cikis: 58,
+     izin: modelIzni,
+     nihai: "finish_reasons = [\"stop\"]: araç istemeden bitirdi; yanıt talep açıldığını söylüyor"},
+    {ad: "execute_tool iade_talebi_ac", tur: "arac", d: 1, eksik: true, kusurlu: true,
+     izin: "yazma · izinli (müşteri onayı ve istek kimliğiyle)",
+     nihai: "ağaçta yok: hiç çağrılmadı, talep kaydı oluşmadı"}
+  ];
+  const sonB = [
+    {ad: "chat ana-model (1. çağrı)", tur: "model", d: 1, bas: 640, bit: 2300, ttft: 790, giris: 1310, cikis: 41,
+     izin: modelIzni,
+     nihai: "finish_reasons = [\"tool_calls\"]: iade_talebi_ac'ı istedi (doğru karar)"},
+    {ad: "execute_tool iade_talebi_ac", tur: "arac", d: 1, bas: 2320, bit: 2520, kusurlu: true,
+     izin: "yazma · izinli · müşteri onayı var",
+     nihai: "sonuç talep_no = IT-3107, ama iade sisteminde IT-3107 yok: kaydı kuyruktan işleyen servis reddetti"},
+    {ad: "chat ana-model (2. çağrı)", tur: "model", d: 1, bas: 2540, bit: 5980, ttft: 860, giris: 1420, cikis: 62,
+     izin: modelIzni,
+     nihai: "finish_reasons = [\"stop\"]: aracın döndürdüğü numaraya dayanarak yanıt yazdı"}
+  ];
+  const cocuk = [...sabit, ...(A ? sonA : sonB)];
+  const modeller = cocuk.filter(s => s.tur === "model");
+  const kok = {ad: "invoke_agent destek-ajani", tur: "ajan", d: 0, bas: 0, bit: A ? 4120 : 6050,
+    giris: modeller.reduce((t, s) => t + s.giris, 0),
+    cikis: modeller.reduce((t, s) => t + s.cikis, 0),
+    izin: "rol: destek-ajani",
+    nihai: A ? "yanıt “İade talebiniz açıldı.” diyor; iade sisteminde TR-42 için talep yok"
+             : "yanıt “IT-3107 numaralı iade talebiniz açıldı.” diyor; iade sisteminde IT-3107 yok"};
+  return {A, spanlar: [kok, ...cocuk], son: kok.bit};
+}
+```
+
+```{ojs}
+//| echo: false
+viewof izTahmin = Inputs.radio(
+  [...izVeri.spanlar.slice(1).filter(s => !s.eksik).map(s => s.ad), "ağaçta olmayan bir adım"],
+  {label: "Tahmininiz: yanlış cevaba hangi span yol açtı?", value: null})
+```
+
+```{ojs}
+//| echo: false
+viewof izKatman = Inputs.checkbox(
+  ["süre", "kullanım (token)", "izin", "kullanıcı etkisi", "nihai durum"],
+  {label: "açık katmanlar", value: []})
+```
+
+```{ojs}
+//| echo: false
+izGenislik = Generators.observe(notify => {
+  // Çizimi sayfanın değil kutunun iç genişliğine göre kur
+  const baslik = [...document.querySelectorAll(".widget-title")]
+    .find(e => e.textContent.startsWith("TR-42 koşusunun izi"));
+  const kutu = baslik ? baslik.closest(".anlp-widget") : null;
+  const olc = () => {
+    if (!kutu) return notify(width);
+    const st = getComputedStyle(kutu);
+    notify(Math.floor(kutu.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)));
+  };
+  olc();
+  const ro = new ResizeObserver(olc);
+  if (kutu) ro.observe(kutu);
+  return () => ro.disconnect();
+})
+```
+
+```{ojs}
+//| echo: false
+izSureMetni = sp => {
+  const d = sp.bit - sp.bas;
+  const t = d >= 1000 ? (d / 1000).toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " s" : d + " ms";
+  return sp.ttft ? `${t} · ilk token ${sp.ttft} ms` : t;
+}
+```
+
+```{ojs}
+//| echo: false
+izKullanimMetni = sp => sp.tur === "model"
+  ? `${sp.giris.toLocaleString("tr-TR")} giriş · ${sp.cikis} çıkış token`
+  : sp.tur === "ajan"
+    ? `${sp.giris.toLocaleString("tr-TR")} · ${sp.cikis} (model span'lerinin toplamı; yeniden eklenmez)`
+    : "token yok"
+```
+
+```{ojs}
+//| echo: false
+izCizim = {
+  const sure = izKatman.includes("süre");
+  const nihai = izKatman.includes("nihai durum") && izTahmin !== null;
+  const satirlar = izVeri.spanlar.filter(s => !s.eksik || nihai);
+  const W = Math.max(260, Math.min(izGenislik, 760));
+  const dar = W < 560;
+  const fs = dar ? 11 : 12;
+  const mono = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+  const sagPay = 40;
+  const x0 = dar ? 6 : 250, x1 = W - sagPay - 8;
+  const olcek = t => x0 + (x1 - x0) * t / izVeri.son;
+  const ust = 22, satirH = dar ? 46 : 30;
+  const H = ust + satirlar.length * satirH + 6;
+  const sureYaz = d => d >= 1000 ? (d / 1000).toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " s" : d + " ms";
+  const dolgu = {ajan: "var(--fig-navy-wash)", model: "var(--fig-wash)", arac: "var(--fig-warm-wash)"};
+  const kenar = {ajan: "var(--fig-navy)", model: "var(--fig-accent)", arac: "var(--fig-warm)"};
+  const aria = `TR-42 koşusunun temsilî span ağacı, vaka ${izVeri.A ? "A" : "B"}. `
+    + `${izVeri.spanlar.filter(s => !s.eksik).length} span'in hepsinin durumu OK. `
+    + (sure ? `Kök span ${sureYaz(izVeri.son)} sürüyor; siparis_bul ve gonderi_kontrol aynı anda başlıyor. ` : "")
+    + (nihai ? (izVeri.A ? "Beklenen execute_tool iade_talebi_ac span'i ağaçta yok." :
+                           "execute_tool iade_talebi_ac OK döndü ama kayıt oluşmadı.") : "");
+  const s = d3.create("svg")
+    .attr("width", W).attr("height", H).attr("viewBox", `0 0 ${W} ${H}`)
+    .attr("role", "img").attr("aria-label", aria)
+    .attr("style", "display:block;max-width:100%;height:auto");
+  if (sure) {
+    for (let t = 0; t <= izVeri.son; t += 1000) {
+      s.append("line").attr("x1", olcek(t)).attr("x2", olcek(t)).attr("y1", ust - 4).attr("y2", H - 2)
+        .attr("style", "stroke:var(--fig-border);stroke-width:1;stroke-dasharray:2 3");
+      s.append("text").attr("x", olcek(t)).attr("y", 12).attr("text-anchor", t === 0 ? "start" : "middle")
+        .attr("style", `font-size:${fs - 1}px;fill:var(--fig-muted)`).text(t === 0 ? "0" : `${t / 1000} s`);
+    }
+  }
+  satirlar.forEach((sp, i) => {
+    const y = ust + i * satirH;
+    if (nihai && sp.kusurlu) {
+      s.append("rect").attr("x", 1).attr("y", y).attr("width", W - 2).attr("height", satirH - 3).attr("rx", 5)
+        .attr("style", "fill:var(--fig-rose-wash);stroke:var(--fig-rose);stroke-width:1.4;stroke-dasharray:5 3");
+    }
+    s.append("text").attr("x", 6 + sp.d * (dar ? 10 : 14)).attr("y", y + 15)
+      .attr("style", `font-size:${fs}px;font-family:${mono};fill:${sp.eksik ? "var(--fig-rose)" : "var(--fig-ink)"};font-weight:${sp.d === 0 ? 700 : 400}`)
+      .text((nihai && sp.kusurlu ? "✗ " : "") + sp.ad + (sp.eksik && !dar ? " (beklenen)" : ""));
+    if (sp.eksik && dar) {
+      s.append("text").attr("x", 6 + sp.d * 10).attr("y", y + 35)
+        .attr("style", `font-size:${fs - 1}px;fill:var(--fig-rose)`).text("beklenen span; ağaçta yok");
+    }
+    const cx = W - sagPay;
+    s.append("rect").attr("x", cx).attr("y", y + 3).attr("width", sagPay - 4).attr("height", 17).attr("rx", 4)
+      .attr("style", sp.eksik
+        ? "fill:none;stroke:var(--fig-rose);stroke-width:1.2;stroke-dasharray:3 2"
+        : "fill:var(--fig-chip);stroke:var(--fig-border);stroke-width:1");
+    s.append("text").attr("x", cx + (sagPay - 4) / 2).attr("y", y + 15).attr("text-anchor", "middle")
+      .attr("style", `font-size:${fs - 1}px;fill:${sp.eksik ? "var(--fig-rose)" : "var(--fig-ink)"}`)
+      .text(sp.eksik ? "yok" : "OK");
+    if (sure && !sp.eksik) {
+      const by = dar ? y + 23 : y + 5;
+      const bx0 = olcek(sp.bas), bx1 = Math.max(olcek(sp.bit), bx0 + 3);
+      s.append("rect").attr("x", bx0).attr("y", by).attr("width", bx1 - bx0).attr("height", 15).attr("rx", 3)
+        .attr("style", `fill:${dolgu[sp.tur]};stroke:${kenar[sp.tur]};stroke-width:1.2`);
+      if (sp.ttft) {
+        const tx = olcek(sp.bas + sp.ttft);
+        s.append("line").attr("x1", tx).attr("x2", tx).attr("y1", by - 2).attr("y2", by + 17)
+          .attr("style", `stroke:${kenar[sp.tur]};stroke-width:2`);
+      }
+      const yazi = sureYaz(sp.bit - sp.bas);
+      const sagda = bx1 + 6 + yazi.length * 6.5 < x1 + sagPay - 4;
+      s.append("text").attr("x", sagda ? bx1 + 5 : bx1 - 5).attr("y", by + 12)
+        .attr("text-anchor", sagda ? "start" : "end")
+        .attr("style", `font-size:${fs - 1}px;fill:var(--fig-ink)`).text(yazi);
+    }
+  });
+  return s.node();
+}
+```
+
+```{ojs}
+//| echo: false
+izTablo = {
+  const k = izKatman;
+  const tahminVar = izTahmin !== null;
+  const nihaiAcik = k.includes("nihai durum");
+  const sutunlar = [];
+  if (k.includes("süre")) sutunlar.push(["süre", sp => sp.eksik ? "çağrılmadı" : izSureMetni(sp)]);
+  if (k.includes("kullanım (token)")) sutunlar.push(["kullanım", sp => sp.eksik ? "çağrılmadı" : izKullanimMetni(sp)]);
+  if (k.includes("izin")) sutunlar.push(["izin", sp => sp.izin]);
+  if (nihaiAcik) sutunlar.push(["nihai durum", sp => tahminVar ? sp.nihai : "tahminden sonra gösterilir"]);
+  const satirlar = izVeri.spanlar.filter(sp => !sp.eksik || (nihaiAcik && tahminVar));
+  const p = "font-size:0.86em;margin:0.4rem 0";
+  const etki = k.includes("kullanıcı etkisi")
+    ? html`<p style=${p}><b>Kullanıcı etkisi (konuşma düzeyi, kon-5821):</b> Müşteri iki gün sonra yeniden yazdı: “Talebim açıldı dendi ama hiçbir haber yok.” Çözüldü: hayır. Bu bilgi koşu bittikten sonra gelir; koşunun izine değil, konuşma kimliğine bağlanır. Hiçbir span'in süresi ya da token sayısı onu taşımaz.</p>`
+    : "";
+  if (sutunlar.length === 0) {
+    return html`<div><p style=${p}>Şu an yalnız durum görünüyor: bütün span'ler <code>OK</code>. Katmanları açtıkça her span'in ayrı birimleri burada listelenir.</p>${etki}</div>`;
+  }
+  const td = "padding:4px 6px;border-top:1px solid var(--fig-border);vertical-align:top";
+  if (izGenislik < 560) {
+    return html`<div style="font-size:0.84em;margin:0.4rem 0">${satirlar.map(sp => html`<div style="border-top:1px solid var(--fig-border);padding:5px 2px">
+      <b><code>${sp.ad}</code></b> · durum: ${sp.eksik ? "span yok" : "OK"}${sutunlar.map(([ad, f]) => html`<br>${ad}: ${f(sp)}`)}</div>`)}</div>${etki}`;
+  }
+  return html`<div><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:0.84em;margin:0.4rem 0">
+    <thead><tr><th style="text-align:left;padding:4px 6px">span</th><th style="text-align:left;padding:4px 6px">durum</th>
+      ${sutunlar.map(([ad]) => html`<th style="text-align:left;padding:4px 6px">${ad}</th>`)}</tr></thead>
+    <tbody>${satirlar.map(sp => html`<tr><td style=${td}><code>${sp.ad}</code></td><td style=${td}>${sp.eksik ? "span yok" : "OK"}</td>
+      ${sutunlar.map(([, f]) => html`<td style=${td}>${f(sp)}</td>`)}</tr>`)}</tbody></table></div>${etki}</div>`;
+}
+```
+
+```{ojs}
+//| echo: false
+izSonuc = {
+  const p = "font-size:0.9em;margin:0.35rem 0";
+  if (izTahmin === null) {
+    return html`<p style=${p}>Önce tahmininizi işaretleyin. Süre, kullanım, izin ve kullanıcı etkisi katmanlarını tahminden önce de açabilirsiniz; nihai durum ve açıklama tahminden sonra görünür.</p>`;
+  }
+  const ortak = {
+    "chat kucuk-model": "Yönlendirme doğru etiketi (teslimat_itirazi) verdi ve sonraki araçlar doğru seçildi. Sorun burada başlamıyor.",
+    "execute_tool siparis_bul": "Araç TR-42'yi buldu; okuma doğru. Sorun daha sonra başlıyor.",
+    "execute_tool gonderi_kontrol": "Kargo kaydı “teslim edildi” dedi ve müşteri beyanıyla çelişti. Bu çelişki bir hata değil, vakanın kendisi: araç doğru çalıştı ve çelişkiyi doğru bildirdi."
+  };
+  const geriA = {
+    ...ortak,
+    "chat ana-model": "Yanlış cümleyi bu span yazdı, ama span'in içinde hata yok: durumu OK, süresi ve token sayısı olağan. Asıl ipucu nihai durum katmanında: model araç istemeden bitirdi (finish_reasons = stop) ve onu izlemesi gereken iade_talebi_ac span'i ağaçta yok.",
+    "ağaçta olmayan bir adım": "Doğru. Hata bir span'in içinde değil, hiç oluşmamış bir span'de: execute_tool iade_talebi_ac. Süre, kullanım ya da izin katmanı bunu gösteremez; ancak iş kaydıyla (TR-42 için talep var mı?) karşılaştırınca görünür."
+  };
+  const geriB = {
+    ...ortak,
+    "chat ana-model (1. çağrı)": "Bu çağrı doğru kararı verdi: iade_talebi_ac'ı istedi (finish_reasons = tool_calls). Model tarafında sorun yok.",
+    "execute_tool iade_talebi_ac": "Doğru. Araç OK döndü ve bir talep numarası verdi, ama kayıt iade sistemine hiç ulaşmadı: yazmayı kuyruktan işleyen servis reddetti. Span'in OK olması aracın cevap verdiğini söyler, kaydın oluştuğunu söylemez.",
+    "chat ana-model (2. çağrı)": "Yanıtı bu çağrı yazdı, ama aracın döndürdüğü numaraya dayanarak; elindeki bilgiyle tutarlı bir cümle kurdu. Yanlış bilgi bir adım önce geldi.",
+    "ağaçta olmayan bir adım": "Kısmen doğru. Beklenen araç bu kez ağaçta var ve hatalı olan o. Ama reddi gösterecek span, yani kuyruğu işleyen servisin span'i, bu ize bağlı değil. Bağlam kuyruktan geçirilmediyse reddi ancak o servisin kendi kayıtlarında görürsünüz."
+  };
+  const geri = (izVeri.A ? geriA : geriB)[izTahmin];
+  const ozet = izVeri.A
+    ? "Beş birim bu vakada şöyle: süre olağan (4,12 s), kullanım olağan (1.490 giriş token), izin sorun değil (araç izinliydi ama çağrılmadı), kullanıcı etkisi olumsuz (müşteri yeniden yazdı), nihai durum yanlış (talep kaydı yok). Onarım modelde ve prompt'ta başlar; ayrıca yanıt bir işlemi iddia ediyorsa o işlemin span'ini ve kaydını aynı koşuda arayan bir kontrol yazılmalı."
+    : "Beş birim bu vakada şöyle: süre olağan (6,05 s), kullanım olağan (2.910 giriş token), izin sorun değil (araç izinliydi, onay vardı), kullanıcı etkisi olumsuz (müşteri yeniden yazdı), nihai durum yanlış (IT-3107 yok). Onarım araçta başlar: yazma aracı ancak kayıt kalıcı olduktan sonra numara döndürmeli ya da talebin yalnız kuyruğa bırakıldığını açıkça söylemeli. Kuyruğu işleyen servis de iz bağlamını taşımalı.";
+  return html`<div><p style=${p}><b>Tahmininiz: ${izTahmin}.</b> ${geri}</p><p style=${p}>${ozet}</p></div>`;
+}
+```
+:::
+
+Araçta üç şeyi görmeniz bekleniyor. Birincisi, süre ve kullanım katmanları iki
+vakada da olağan değerler gösteriyor. Bu katmanlar yanlış ölçülmüyor; başka bir
+soruya cevap veriyor. İkincisi, izin katmanı sorunun izinle ilgili olmadığını
+söylüyor: `destek-ajani` rolü `iade_talebi_ac`'ı çağırabiliyordu. Üçüncüsü,
+yanlışlığı gösteren bilgi izin içinde değil, iki ayrı yerde duruyor: iade
+sistemindeki kayıt ve müşterinin iki gün sonra yeniden yazması. İz bu iki
+bilgiye ancak ortak bir kimlik üzerinden bağlanabilir. A vakasında hatalı
+olan, hiç oluşmamış bir span. B vakasında ise `OK` dönen bir araç span'i. İki
+vakada da “bütün çağrılar başarılı” cümlesi doğru, “iş sonucu doğru” cümlesi
+yanlış.
+
+Bu gözlemden işe yarar bir yordam çıkıyor:
+
+1. **Konuşmayı bulun.** Destek talebinden konuşma kimliğine
+   (`gen_ai.conversation.id`) ulaşın. Bu kimliğin yalnız panonuza değil,
+   destek sisteminize de yazılması gerekir; yoksa şikâyetten ize giden yol
+   kopar.
+2. **Koşuyu bulun.** Her koşunun bir izi var ve izler zamana göre sıralı.
+   Şikâyet “yanlıştı” diyorsa aranan koşu genellikle şikâyetten hemen önceki
+   koşudur. Log'larınız iz kimliğini taşıyorsa, log'ları da o kimlikle süzün.
+3. **Önce nihai durumu, sonra araç span'lerini okuyun.** Yanıt bir işlemi
+   iddia ediyorsa (“talebiniz açıldı”) o işlemin kaydı var mı? Yoksa, onu
+   yazması gereken araç span'i ağaçta var mı? Araç kullanan bir akışta ajanın
+   *ne yaptığı* `gen_ai.tool.name` ve argümanlarda görünür; bunları taramak
+   prompt'ları taramaktan çok daha hızlıdır. Araçsız bir akışta ya da yanlışlık
+   güncel olmayan veriden geliyorsa model ve veri sürümüne bakın.
+4. **Ajanın izlediği adımlarda ilk sapmayı bulun.** Ajanın çağrıları,
+   argümanları, sonuçları ve kararlarından oluşan diziye
+   [**trajectory**](#gloss-trajectory){#term-trajectory .term-ref} denir.
+   @sec-ajan-degerlendirme'daki ayrım burada da geçerli: yanlış cevap
+   genellikle yanlış karardan birkaç adım sonra gelir. A vakasında sapma,
+   `gonderi_kontrol` çelişkiyi bildirdikten sonraki model çağrısı. B vakasında
+   ise yazma aracının kendisi.
+5. **Ancak ondan sonra, kaydedilmişse, o span'in prompt'unu ve tamamlamasını
+   okuyun.** İçerik kaydedilmemişse vakayı güvenli biçimde yeniden üretin ya
+   da sentetik bir vaka kurun. Hassas bir izi doğrudan bir teste kopyalamayın.
+6. **Bunu bir teste çevirin.** Az önce okuduğunuz iz bir test senaryosunun
+   hammaddesidir, kendisi değil (@sec-ajan-degerlendirme-regresyon). Kişisel
+   veri, sırlar, değişen dış durum ve yan etkiler yüzünden ham iz doğrudan
+   test olamaz. Olaydan tekrar üretilebilir bir senaryo çıkarın, kişisel
+   veriyi sentetikleştirin, araç yanıtlarını sabitleyin ve sınanacak koşulu
+   açıkça yazın. A vakası için koşul şu olabilir: “Yanıt bir talep açıldığını
+   söylüyorsa, aynı koşuda bir `execute_tool iade_talebi_ac` span'i ve iade
+   sisteminde bir kayıt bulunmalı.”
+
+::: {#gloss-trajectory .column-margin .term-gloss}
+**trajectory**: bir ajanı cevabına götüren kararlar, araç çağrıları,
+gözlemler ve yeniden denemeler dizisi. İki koşu aynı cevaba farklı yollardan
+ulaşabilir.
+[↩](#term-trajectory){.term-back}
+:::
+
+Yordamın 3. adımı, izin tek başına yetmediğini kabul ediyor. Bunu tasarıma
+yansıtmanın iki ucuz yolu var. Kök span'e kendi alanlarınızı yazın: hangi
+özellik, hangi talep numarası, ajanın kendi gözünden sonuç (ör.
+`destek.talep_no`, `destek.sonuc`; bunlar OpenTelemetry'nin değil, sizin
+adlarınız). Kullanıcı etkisi gibi koşudan sonra gelen bilgiyi ise ayrı bir olay
+olarak, konuşma kimliğiyle kaydedin. Yanıttaki iddiayı kayıtla karşılaştıran
+bir kontrol de bu yordamın otomatik hâlidir; @sec-korkuluklar bu tür
+kontrolleri korkuluk olarak ele alıyor.
+
+::: {.callout-tip collapse="true"}
+## Kendin dene: birimleri ayrı toplayın
+
+Aşağıdaki kod A vakasının temsilî span'lerini bir listede tutuyor. Çalıştırmadan
+önce üç şeyi tahmin edin: çocuk span'lerin süre toplamı kök span'in
+süresinden büyük mü, küçük mü? Bütün span'lerin giriş token'larını toplarsanız
+ne olur? Kod, yanıttaki iddiayı doğrulayabilir mi?
+
+```python
+# TR-42 koşusunun temsilî izi (A vakası). Süreler ms, kullanım token.
+# (ad, tür, başlangıç, bitiş, durum, giriş token, çıkış token)
+spanlar = [
+    ("invoke_agent destek-ajani",    "ajan",  0,   4120, "OK", 1490, 64),  # kök; toplamı tekrar taşır
+    ("chat kucuk-model",             "model", 0,    310, "OK",  180,  6),
+    ("execute_tool siparis_bul",     "arac",  330,  410, "OK",    0,  0),
+    ("execute_tool gonderi_kontrol", "arac",  330,  620, "OK",    0,  0),
+    ("chat ana-model",               "model", 640, 4060, "OK", 1310, 58),
+]
+# İzden ayrı iki kaynak: iade sistemindeki kayıtlar ve konuşma kaydı
+iade_kayitlari = {}          # TR-42 için hiç talep yazılmamış
+yanit_iddiasi = "iade talebiniz açıldı"
+
+kok, cocuklar = spanlar[0], spanlar[1:]
+
+# 1) Durum: bütün çağrılar başarılı mı?
+ok = sum(s[4] == "OK" for s in spanlar)
+print(f"status=OK olan span: {ok}/{len(spanlar)}")
+
+# 2) Süre: çocukların süre toplamı, kapladıkları aralık ve kök süresi
+toplam = sum(b - a for _, _, a, b, *_ in cocuklar)
+aralik, son = 0, -1
+for _, _, a, b, *_ in sorted(cocuklar, key=lambda s: s[2]):
+    if a > son:
+        aralik += b - a
+    elif b > son:
+        aralik += b - son
+    son = max(son, b)
+print(f"çocuk süreleri toplamı: {toplam} ms")
+print(f"çocukların kapladığı süre: {aralik} ms")
+print(f"kök span süresi: {kok[3] - kok[2]} ms")
+
+# 3) Kullanım: token'ı yalnız model span'lerinden topla
+print(f"giriş token, bütün span'ler (çift sayım): {sum(s[5] for s in spanlar)}")
+print(f"giriş token, yalnız model span'leri: {sum(s[5] for s in spanlar if s[1] == 'model')}")
+print(f"çıkış token, yalnız model span'leri: {sum(s[6] for s in spanlar if s[1] == 'model')}")
+
+# 4) Nihai durum: iddia edilen işlem gerçekten oldu mu?
+cagrildi = any(s[0] == "execute_tool iade_talebi_ac" for s in spanlar)
+print(f"iade_talebi_ac çağrıldı mı: {cagrildi}")
+print(f"TR-42 için talep kaydı: {iade_kayitlari.get('TR-42', 'yok')}")
+print(f"'{yanit_iddiasi}' iddiası kayıtla uyumlu mu: {cagrildi and 'TR-42' in iade_kayitlari}")
+```
+
+Çıktı:
+
+```text
+status=OK olan span: 5/5
+çocuk süreleri toplamı: 4100 ms
+çocukların kapladığı süre: 4020 ms
+kök span süresi: 4120 ms
+giriş token, bütün span'ler (çift sayım): 2980
+giriş token, yalnız model span'leri: 1490
+çıkış token, yalnız model span'leri: 64
+iade_talebi_ac çağrıldı mı: False
+TR-42 için talep kaydı: yok
+'iade talebiniz açıldı' iddiası kayıtla uyumlu mu: False
+```
+
+Çocukların süre toplamı (4.100 ms), kapladıkları süreden (4.020 ms) büyük,
+çünkü iki okuma aracı aynı anda koştu ve 80 ms iki kez sayıldı. Kök span
+(4.120 ms) ikisinden de uzun; aradaki 100 ms ajanın kendi kodunda geçti. Yani
+çocuk sürelerini toplayarak duvar saatini bulamazsınız. Token'da tersine bir
+tuzak var: kök span toplamı yeniden taşıdığı için bütün span'leri toplamak
+giriş token'ını iki katına çıkarıyor. Token'ı yalnız model span'lerinden
+toplayın. Son üç satır ise ilk satırla çelişiyor: beş span'in beşi `OK`, ama
+iddia kayıtla uyuşmuyor. Bu son kontrol izin değil, iade sisteminin verisine
+dayanıyor.
+:::
+
+## Bir ajan izi, sıradan bir dağıtık izden üç noktada ayrılır {#sec-gozlemlenebilirlik-ayni}
+
+Önce iyi haber, çünkü sizi tekerleği yeniden icat etmekten kurtarıyor. Bir
+ajan koşusu, iç içe geçmiş işlemlerden oluşan bir ağaçtır: işlemlerin
+ebeveynleri, çocukları, zamanlamaları ve hataları vardır. Dağıtık izleme de
+tam bunun için geliştirildi [@sigelman2010dapper]. Kavramları ve çoğu zaman
+işlettiğiniz arka ucu yeniden kullanabilirsiniz.
+
+Bu kavramlar size yeniyse, sözlüğün geri kalanı şöyle. **Ölçüm düzeneği**
+(instrumentation), span'leri üreten koddur; bir programa ölçüm düzeneği
+kurmak, ona bu kodu eklemek demektir. **OpenTelemetry** (OTel), bu iş için
+açık ve satıcıdan bağımsız standartlar ve kütüphaneler bütünüdür. **Bağlamın
 yayılması** (context propagation), iz kimliğini çağırandan onun çağırdığı her
-şeye — süreçler arasında bile — taşır; böylece alt span'ler ebeveynlerini bulur.
-**Dışa aktarıcı** (exporter), biten span'leri bir **arka uca** gönderir; arka uç,
-onları aradığınız ve okuduğunuz depolama ve arayüzdür. **Örnekleme** (sampling),
-izlerin yalnızca bir kısmını saklamaktır. İzler, OpenTelemetry'nin diğer iki
-sinyalinin yanında durur: **metrikler** (zaman içinde toplulaştırılmış sayılar,
-örneğin bir gecikme histogramı) ve **log'lar** (kütük).
+şeye, süreçler arasında bile, taşır; böylece alt span'ler ebeveynlerini bulur.
+**Dışa aktarıcı** (exporter), biten span'leri bir **arka uca** gönderir. Arka
+uç, onları aradığınız ve okuduğunuz depolama ve arayüzdür. **Örnekleme**
+(sampling), izlerin yalnız bir kısmını saklamaktır. İzler, OpenTelemetry'nin
+diğer iki sinyalinin yanında durur: **metrikler** (zaman içinde
+toplulaştırılmış sayılar, örneğin bir gecikme histogramı) ve **log'lar**
+(kütük kayıtları).
 
-Üç şey gerçekten farklı ve GenAI uzlaşımlarının var olma nedeni de bu üçü:
+Üç şey gerçekten farklı ve GenAI uzlaşımlarının var olma nedeni de bu üçü.
 
-**İlginç olan payload metindir ve büyüktür.** Payload, span'in taşıdığı asıl
-veri demek. Bir HTTP span'i bir yöntem ve bir durum kaydeder. Bir LLM span'inin
-hata ayıklamada en çok işe yarayabilecek içeriği ise prompt ile tamamlamadır
-(completion: modelin ürettiği yanıt metni); bunlar kilobaytlarca tutar ve
-kullanıcı ne yazdıysa onu — kişisel veri ve sırlar dâhil — içerir. Bu yüzden
-model span'lerinde önce model sürümünü, token sayılarını, süreyi ve sonuç
-durumunu kaydedin; olayların çoğu bunlarla ve araç durumuyla çözülür. Prompt ve
-tamamlama içeriğini yalnızca açık bir amaç, erişim, maskeleme ve saklama kuralı
-varsa ekleyin.
-Bunun hacme etkisini @sec-gozlemlenebilirlik-maliyet ölçüyor, yükümlülüklerinize
-etkisini ise @sec-gozlemlenebilirlik-mahremiyet ele alıyor.
+**İlginç olan içerik metindir ve büyüktür.** Bir HTTP span'i bir yöntem ve bir
+durum kaydeder. Bir LLM span'inin hata ayıklamada en çok işe yarayabilecek
+içeriği ise prompt ile tamamlamadır (completion: modelin ürettiği yanıt
+metni). Bunlar kilobaytlarca tutar ve kullanıcı ne yazdıysa onu içerir, kişisel
+veri ve sırlar dâhil. Bu yüzden model span'lerinde önce model sürümünü, token
+sayılarını, süreyi ve sonuç durumunu kaydedin. TR-42'de olduğu gibi olayların
+çoğu bunlarla ve araç durumuyla çözülür. Prompt ve tamamlama içeriğini yalnız
+açık bir amaç, erişim, maskeleme ve saklama kuralı varsa ekleyin. Bunun hacme
+etkisini @sec-gozlemlenebilirlik-maliyet ölçüyor, yükümlülüklerinize etkisini
+@sec-gozlemlenebilirlik-mahremiyet ele alıyor.
 
-**Maliyet bir öznitelik, sonradan akla gelen bir şey değil.** Sıradan span'lerin
-bir süresi vardır. LLM span'lerinin ayrıca girdi ve çıktı token sayıları vardır ve
-bunlar paraya çevrilir. Bu da izi, "bu özellik neye mal oldu?" sorusunun doğal
-cevap yeri yapıyor. İzleme sistemlerine daha önce sorulmayan bir soru bu.
+**Maliyet bir özniteliktir.** Sıradan span'lerin bir süresi vardır. LLM
+span'lerinin ayrıca giriş ve çıkış token sayıları vardır ve bunlar paraya
+çevrilir. Bu da izi, “bu özellik neye mal oldu?” sorusunun doğal cevap yeri
+yapıyor. İzleme sistemlerine daha önce pek sorulmayan bir soru bu.
 
-**Arıza çoğu zaman bir hata değil.** `status=OK` olan bir span, kendinden emin
-ama yanlış bir cevabı, uydurulmuş bir araç argümanını ya da adım tavanına
-çarptığı için durmuş bir ajanı içerebilir. @sec-dagitim tavana çarpmayı tam da
-bu nedenle ayrı ve açıkça raporlanan bir sonuç türü yaptı: taşıma katmanındaki
-hiçbir şey koşunun başarısız olduğunu bilmiyor.
-
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
-
-- Zaten işlettiğiniz arka uç çoğunlukla iş görse de GenAI içeriği öznitelik
-  boyutu, örnekleme, depolama ve mahremiyet ayarlarını zorlayabilir; bunları
-  ayrıca doğrulayın.
-- Asenkron kuyruklarda ve fan-out düzenlerinde span ağacına ek olarak span
-  bağlantıları (span links) da gerekebilir; konuşma kimliği ise farklı
-  koşuları ilişkilendirir, onları tek bir iz yapmaz.
-:::
-
-## Uzlaşımlar ve ne kadarının oturmuş olduğu {#sec-gozlemlenebilirlik-semconv}
-
-Kendi öznitelik adlarınızla ölçüm düzeneği kurmak, bir satıcının arayüzünü
-kullanmak, paylaşılan bir pano kurmak ya da başka bir sisteme geçmek isteyene kadar
-işe yarar. OpenTelemetry'nin **GenAI semantic conventions** (GenAI anlamsal
-uzlaşımları; bu bölümde kısaca "uzlaşımlar") belgeleri, üzerinde anlaşılmış
-ortak sözlüktür: span'ler, öznitelikler ve metrikler için standart adlar; böylece
-her araç aynı şeyi aynı adla kaydeder. Bu alt bölümün ana mesajı kısaca şu:
-adlar hâlâ değişiyor, bu yüzden hedeflediğiniz sürümü sabitleyin; ama biçim
-öğretilecek kadar oturmuş. Aşağıdaki listeleri ezberlenecek değil, başvurulacak
-bir şey olarak okuyun. Bugünkü durumlarıyla ilgili iki olgu, tek tek öznitelik
-adlarından daha önemli.
-
-**Taşındılar.** 2026 itibarıyla GenAI uzlaşımları, ana `semantic-conventions`
-deposundan ayrılarak kendi deposunda,
-`open-telemetry/semantic-conventions-genai` içinde yaşıyor; ana depodaki eski
-yollarda artık yalnızca bir yönlendirme notu var. Ayrılıktan önce yazılmış
-belgeler, blog yazıları ve ölçüm düzeneği kütüphaneleri, artık şartnameyi barındırmayan
-sayfaları gösteriyor.
-
-**Çoğu kararlı değil.** Şartnamedeki her kalem bir kararlılık rozeti taşır.
-`Development` rozeti, kalemin hâlâ geliştirme aşamasında olduğunu ve
-değişebileceğini söyler; `Stable` daha güçlü bir uyumluluk taahhüdü taşır ama
-sonsuza dek değişmezlik anlamına gelmez — kararlı öznitelikler de zamanla
-kullanımdan kaldırılabilir. Kullandığınız belge revizyonunu bir commit ya da
-sürümle sabitleyin. Bu bölüm için deponun
-2026'daki bir anlık görüntüsünde span, ajan span'i ve metrik belgelerindeki
-rozetler sayıldı (ayrı öznitelikler değil işaretli kalemler, çünkü bir
-öznitelik birden çok belgede işaretli olabilir). O tarihli anlık görüntüde
-**span uzlaşımlarındaki 308 işaretli kalemin 286'sı `Development`,
-yalnızca 22'si `Stable`** idi; ajan ve metrik belgelerinde de oran aşağı yukarı
-aynıydı. Üstelik bu 22 kalem umduğunuz şey de
-değil: güncel depoda span belgesindeki her `Stable` rozeti, çekirdek
-uzlaşımlardan ödünç alınmış genel bir özniteliğe (`error.type`,
-`server.address`, `server.port`) ait; hiçbiri bir `gen_ai.*` adına ait değil. O
-anlık görüntüde yeni deponun etiketlenmiş (tagged) bir sürümü yoktu.
-
-::: {.callout-warning appearance="simple"}
-[`Development` işaretli bir uzlaşım, öznitelik adlarını sürümler arasında
-değiştirebilir ve incelenen anlık görüntünün span belgesinde bu kalemlerin
-kabaca onda dokuzu — `gen_ai.*` olarak işaretli kalemlerin hepsi dâhil —
-öyleydi.]{.hl} Güncel durum için resmî uzlaşım belgesini ve kullandığınız SDK
-sürümünü birlikte kontrol edin. Bu, onlardan kaçınmak için bir neden değil (hâlâ tek
-ortak sözlük onlar); ama ölçüm düzeneğini hangi sürüme göre kurduysanız o sürümü
-sabitlemek, bunu kaydetmek ve bir sürüm geçişine hazırlıksız yakalanmak yerine
-onu önceden beklemek için bir neden.
-:::
-
-Bununla birlikte biçim, öğretilecek kadar kararlı. Span adları serbest metin
-değil, kalıplı; aşağıdaki tablo incelemede kullanılan uzlaşım revizyonundaki
-önerilen adları gösteriyor:
-
-| işlem | span adı | örnek |
-|:--|:--|:--|
-| bir model çağrısı | `{gen_ai.operation.name} {gen_ai.request.model}` | `chat llama3.2:3b` |
-| bir araç çağrısı | `execute_tool {gen_ai.tool.name}` | `execute_tool lookup` |
-| bir erişim | `{gen_ai.operation.name} {gen_ai.data_source.id}` | `retrieval kb-main` — aramanın kendisi için erişim işlemini kullanın, `embeddings`'i vektörleri üreten çağrıya bırakın; bunlar tek span değil iki span |
-| bir ajan çağrısı | `invoke_agent {gen_ai.agent.name}` | `invoke_agent maintenance-bot`; ajanın adı yoksa yalnızca `invoke_agent` |
-
-: İncelenen uzlaşım revizyonundaki önerilen span adları {tbl-colwidths="[20,42,38]"}
-
-İşlem adları **açık** bir enum'dur: iyi bilinen değerlerden oluşan ama
-genişletilebilen bir liste. İncelenen revizyondaki ifadeyle, listedeki
-değerlerden biri uyuyorsa onu kullanmak ZORUNDASINIZ (MUST); uymuyorsa kendi
-değerinizi tanımlayabilirsiniz (MAY). O liste, çalışma grubunun bir ajanı *ne* olarak
-gördüğünü ortaya koyuyor: `chat`,
-`text_completion`, `generate_content`, `embeddings`, `retrieval`,
-`execute_tool`, `plan`, `invoke_agent`, `create_agent`, `invoke_workflow`,
-`fetch_response`, artı bir bellek işlemleri ailesi (oluşturma, arama, güncelleme,
-silme). Bir izleme şartnamesine bir planlama aşamasının, embedding
-çağrısından ayrı bir erişim işleminin ve bellek işlemlerinin girmesi,
-@sec-ajan-anatomisi, @sec-rag ve @sec-bellek'nın vardığı yeri adilce özetliyor.
-
-Yalnızca span belgesinde 65 öznitelik var; akılda tutulması gerekenler ise
-birkaç tane:
-
-```text
-gen_ai.operation.name        chat, execute_tool, invoke_agent, ...
-gen_ai.provider.name         kimin servis ettiği
-gen_ai.request.model         ne istediğiniz
-gen_ai.response.model        neyin cevapladığı — her zaman aynısı değil
-gen_ai.usage.input_tokens    prompt ağırlıklı iş yüklerinde baskın maliyet (31. bölüm)
-gen_ai.usage.output_tokens
-gen_ai.conversation.id       bir oturumu birbirine diken şey
-gen_ai.agent.name            birkaç taneniz varken hangi ajan
-gen_ai.tool.name             hangi araç
-gen_ai.input.messages        prompt — bkz. "Telemetride hassas veri"
-gen_ai.output.messages       tamamlama
-```
-
-Bunlardan ikisi daha yakından bakmayı hak ediyor. Bir takma adla ("latest" gibi
-sürümsüz bir adla) çağırdığınızda `gen_ai.request.model` o takma adı,
-`gen_ai.response.model` ise sağlayıcının isteği karşılayan model olarak
-bildirdiği adı gösterir; bu çoğu zaman tarihli bir sürümdür. Asıl sinyal, sağlayıcı
-takma adı yeni bir sürüme kaydırdığında `gen_ai.request.model` aynı kalırken
-`gen_ai.response.model`'in değişmesidir. Bu, @sec-gecit'de ele alınan sabitleme
-(pinning) problemidir: ikisini de kaydederseniz izlerinizde görünür, yalnızca
-istediğiniz modeli kaydederseniz görünmez. `gen_ai.conversation.id` ise bir span yığınını
-gezilebilir bir oturuma çeviren şey.
-
-Metrikler de benzer biçimde kalıplı ve içlerinden biri tanıdık gelmeli. Aşağıdaki
-liste bu bölümün anlık görüntüsündeki adları veriyor:
-
-```text
-gen_ai.client.token.usage             türe göre token
-gen_ai.client.operation.duration      çağrı başına uçtan uca
-gen_ai.server.time_to_first_token     31. bölümün TTFT'si, metrik olarak
-gen_ai.server.time_per_output_token   token başına decode süresi (1 / decode hızı)
-gen_ai.execute_tool.duration
-gen_ai.invoke_agent.duration
-```
-
-*Geçiş notu.* İlk satır şimdiden değişti; bu da kararsız adlar konusunda
-yukarıda söyleneni kanıtlıyor. Bu bölümün anlık görüntüsünden sonra şartnamenin ana dalı, girdi ve çıktı
-token'larını tek bir histogramda karıştıran `gen_ai.client.token.usage` yerine
-`gen_ai.client.inference.usage.input_tokens` ve
-`gen_ai.client.inference.usage.output_tokens` gibi ayrı sayaçlar getirdi; bunlara
-önbellekten okunan girdi ve akıl yürütme çıktısı için alt kümeler de eşlik ediyor.
-
-Süre metrikleri histogramdır, bu yüzden bir pano onları yüzdelikler olarak
-gösterir: tipik istek için medyan (p50), kullanıcıların asıl şikâyet ettiği yavaş
-kuyruk için p95 ya da p99. Ortalamayı değil kuyruğu izleyin; birkaç çok uzun ajan
-koşusu, kaç kullanıcının beklediğini söylemeden ortalamayı kaydırır.
-
-[@sec-servis'deki servis ölçümlerinin kullanıcıya görünen iki yönü standart
-metriklerden ikisiyle izlenebilir.]{.hl} `gen_ai.server.time_to_first_token`
-ve `time_per_output_token` gecikmenin iki yüzünü bir pano olarak verir; ama
-TTFT kuyruğu ve ilk decode'u da içerir, token başına süre ise bir ortalamadır,
-dolayısıyla ikisi tek başına prefill/decode ayrımını vermez. Prefill, kuyruk ve
-decode sürelerini ayrı görmek için sunucu içinde ek ölçüm gerekir.
-
-İki çekince var. Birincisi, `gen_ai.server.*` metriklerini model
-sunucusunun kendisi raporlar; yani bunları yalnızca kendi işlettiğiniz ve
-uzlaşımı uygulayan bir sunucudan alırsınız. Barındırılan bir API'yi çağırırken
-yalnızca istemci tarafını görürsünüz — sağlanan kullanım bilgisini ve istemci
-zamanlarını raporlayın; güncel şartname orada akışlı çağrılar için
-`gen_ai.client.operation.time_to_first_chunk` metriğini tanımlıyor. İkincisi,
-TTFT prefill süresiyle aynı şey değil: şartnamenin kendi tanımına göre TTFT (ilk token'a
-kadar geçen süre), prefill'in yanı sıra sunucu kuyruğunda beklenen süreyi de
-içerir; istemciden ölçüldüğünde buna ağ da eklenir. Dolayısıyla yükselen bir
-TTFT'nin nedeni uzayan bir prompt da olabilir, meşgul bir sunucu da; ikisini
-ancak sunucu tarafındaki bir ayrıştırma birbirinden ayırabilir.
+**Arıza çoğu zaman bir hata olarak görünmez.** `status=OK` olan bir span,
+kendinden emin ama yanlış bir cevabı, uydurulmuş bir araç argümanını ya da
+adım tavanına takıldığı için durmuş bir ajanı içerebilir. TR-42'nin iki vakası
+bunun örneği. @sec-dagitim adım tavanına ulaşmayı tam da bu yüzden ayrı ve açıkça
+raporlanan bir sonuç türü yaptı: taşıma katmanındaki hiçbir şey koşunun
+başarısız olduğunu bilmiyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Rozet sayımının commit kimliği kaydedilmedi; o anlık görüntü yeniden
-  üretilemez ve sonraki sürümlerin farklı olmasını bekleyin.
-- Span adı tablosu ve işlem adı listesi incelenen revizyona aittir ve liste
-  büyüyor: işlem adlarını ve ad kalıplarını uyguladığınız revizyondan alın,
-  yeni işlem türlerinde sürüm değişimini doğrulayın.
-- `gen_ai.response.model` sağlayıcıya göre eksik, yine bir takma ad ya da
-  istenenle aynı olabilir; tarihli ve değişmez bir sürüm verip vermediğini
-  sağlayıcının API belgesinden doğrulayın, gerekirse dağıtım ya da digest
-  kimliğini ayrıca saklayın.
-- Metrik adları bu bölümün anlık görüntüsüne aittir: panoları kullandığınız
-  SDK'nın gerçekten ürettiği adlara bağlayın ve kurmadan önce güncel adları
-  kontrol edin.
+- İşlettiğiniz arka uç çoğu zaman iş görse de GenAI içeriği öznitelik boyutu,
+  örnekleme, depolama ve mahremiyet ayarlarını zorlayabilir; bunları ayrıca
+  doğrulayın.
+- Asenkron kuyruklarda ve birden çok işe dağılan (fan-out) düzenlerde span
+  ağacına ek olarak span bağlantıları (span links) da gerekebilir. TR-42'nin B
+  vakasında kuyruğu işleyen servis ize böyle bir bağlantıyla eklenebilirdi.
+  Konuşma kimliği ise farklı koşuları ilişkilendirir, onları tek bir iz yapmaz.
 :::
 
 ## Hiyerarşi ve her kimliğin hangi düzeyde kaydedileceği {#sec-gozlemlenebilirlik-hiyerarsi}
 
-Bir iz, ancak düzeyler tutarlıysa gezilebilir. Beş düzey var: **oturum** (bir
-kullanıcının, belki günlere yayılan konuşması), **koşu** (tek bir kullanıcı
-isteği), onu karşılayan **ajan** ve ajanın içinde yaptığı **model çağrıları** ile
-**araç çağrıları**. Oturum tek, günlerce süren bir span değildir: her kullanıcı
-isteği ya da asenkron iş koşusu kendi izini alır ve günlere yayılan konuşma
-bunları kalıcı bir `gen_ai.conversation.id` ile ilişkilendirir. Şekildeki gibi tek ajanlı bir sistemde koşu ile ajan aynı
-`invoke_agent` span'idir; birden çok ajan varsa her biri koşunun içinde kendi
-`invoke_agent` span'ini alır.
+Bir iz, ancak düzeyler tutarlıysa gezilebilir. Beş düzey var: **konuşma**
+(bir kullanıcının, belki günlere yayılan oturumu), **koşu** (tek bir kullanıcı
+isteği), onu karşılayan **ajan** ve ajanın içinde yaptığı **model
+çağrıları** ile **araç çağrıları**. Bu düzeyler üç kimlik taşır: konuşma
+kimliği, koşu başına bir iz kimliği ve çağrı başına bir span kimliği.
+
+Konuşma, günlerce süren tek bir span değildir. Her kullanıcı isteği ya da
+asenkron iş koşusu kendi izini alır; günlere yayılan konuşma bunları kalıcı
+bir `gen_ai.conversation.id` ile ilişkilendirir. `v0.1.0` bu alan için açık bir
+kural koyuyor: değer, uygulamanın ya da kütüphanenin zaten bildiği bir konuşma
+kimliğinden gelmeli; iz kimliği, rastgele bir UUID ya da içerik özeti gibi
+yedek değerlerle doldurulmamalı. TR-42'de destek sisteminin kendi konuşma
+kimliği var (`kon-5821`, temsilî); doğru değer o. Şekildeki gibi tek ajanlı bir
+sistemde koşu ile ajan aynı `invoke_agent` span'idir. Birden çok ajan varsa her
+biri koşunun içinde kendi `invoke_agent` span'ini alır.
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Bir ajan koşusu, span'ler olarak</div>
-<svg viewBox="0 0 760 268" role="img" aria-label="Tek bir ajan koşusu için iç içe span şeması; oturum, koşu, ajan, model çağrısı ve araç çağrısı düzeylerini gösteriyor">
-  <text x="8" y="18" class="t-xs t-muted t-b">OTURUM &#183; gen_ai.conversation.id &#183; &#231;ok koşu, tek kullanıcı</text>
+<div class="fig-title">TR-42 koşusu span'ler olarak: hangi kimlik ve hangi alan hangi düzeyde durur?</div>
+<svg viewBox="0 0 760 312" role="img" aria-label="TR-42 koşusu için iç içe span şeması. En üstte konuşma kimliği kon-5821, altında invoke_agent destek-ajani koşusu, onun altında altı adım: chat kucuk-model, aynı anda başlayan execute_tool siparis_bul ve execute_tool gonderi_kontrol, chat ana-model, yazma aracı execute_tool iade_talebi_ac ve son chat ana-model. Altta hangi alanların model span'lerinde, araç span'lerinde ve kök span'de durduğu yazıyor.">
+  <text x="8" y="18" class="t-xs t-muted t-b">KONUŞMA &#183; gen_ai.conversation.id &#183; aynı müşterinin birden çok koşusu</text>
   <rect x="8" y="26" width="744" height="32" rx="6" class="box"/>
-  <text x="20" y="47" class="t-sm t-mono">conv-042</text>
-  <text x="736" y="47" class="t-xs t-muted t-end">g&#252;nler</text>
+  <text x="20" y="47" class="t-sm t-mono">kon-5821</text>
+  <text x="736" y="47" class="t-xs t-muted t-end">günler sürebilir</text>
 
-  <text x="28" y="80" class="t-xs t-muted t-b">KOŞU &#183; tek kullanıcı isteği</text>
+  <text x="28" y="80" class="t-xs t-muted t-b">KOŞU &#183; tek kullanıcı isteği &#183; bir iz kimliği</text>
   <rect x="28" y="88" width="704" height="32" rx="6" class="box"/>
-  <text x="40" y="109" class="t-sm t-mono">invoke_agent maintenance-bot</text>
-  <text x="716" y="109" class="t-xs t-muted t-end">2,6 s</text>
+  <text x="40" y="109" class="t-sm t-mono">invoke_agent destek-ajani</text>
+  <text x="716" y="109" class="t-xs t-muted t-end">toplam süre (s) &#183; rol &#183; sizin alanlarınız</text>
 
-  <text x="48" y="142" class="t-xs t-accent t-b">ADIMLAR &#183; d&#246;n&#252;şümlü model &#231;ağrısı ve ara&#231; &#231;ağrısı</text>
+  <text x="48" y="142" class="t-xs t-accent t-b">ADIMLAR &#183; her biri bir span kimliği &#183; soldan sağa sırayla</text>
 
-  <rect x="48"  y="150" width="150" height="30" rx="5" class="box-accent"/>
-  <text x="58"  y="170" class="t-xs t-mono">chat llama3.2:3b</text>
-  <rect x="206" y="150" width="118" height="30" rx="5" class="box"/>
-  <text x="216" y="170" class="t-xs t-mono">execute_tool</text>
-  <rect x="332" y="150" width="150" height="30" rx="5" class="box-accent"/>
-  <text x="342" y="170" class="t-xs t-mono">chat llama3.2:3b</text>
-  <rect x="490" y="150" width="118" height="30" rx="5" class="box"/>
-  <text x="500" y="170" class="t-xs t-mono">execute_tool</text>
-  <rect x="616" y="150" width="116" height="30" rx="5" class="box-accent"/>
-  <text x="626" y="170" class="t-xs t-mono">chat</text>
+  <rect x="48" y="150" width="108" height="40" rx="5" class="box-accent"/>
+  <text x="56" y="166" class="t-xs t-mono">chat</text>
+  <text x="56" y="181" class="t-xs t-mono">kucuk-model</text>
 
-  <path d="M8,200 H752" class="ln-thin"/>
-  <text x="8"   y="222" class="t-xs t-muted t-b">MODEL SPAN'LERİNDE</text>
-  <text x="8"   y="240" class="t-xs t-mono">usage.input_tokens &#183; usage.output_tokens &#183; response.model</text>
-  <text x="8"   y="256" class="t-xs t-muted">maliyet burada kaydedilir, her &#252;st d&#252;zeye toplanır</text>
-  <text x="440" y="222" class="t-xs t-muted t-b">ARA&#199; SPAN'LERİNDE</text>
-  <text x="440" y="240" class="t-xs t-mono">tool.name &#183; s&#252;re &#183; durum</text>
-  <text x="440" y="256" class="t-xs t-muted">arg&#252;man ve sonu&#231;: isteğe bağlı, maskeli</text>
+  <rect x="163" y="150" width="108" height="40" rx="5" class="box"/>
+  <text x="171" y="166" class="t-xs t-mono">execute_tool</text>
+  <text x="171" y="181" class="t-xs t-mono">siparis_bul</text>
+
+  <rect x="278" y="150" width="108" height="40" rx="5" class="box"/>
+  <text x="286" y="166" class="t-xs t-mono">execute_tool</text>
+  <text x="286" y="181" class="t-xs t-mono">gonderi_kontrol</text>
+
+  <rect x="394" y="150" width="108" height="40" rx="5" class="box-accent"/>
+  <text x="402" y="166" class="t-xs t-mono">chat</text>
+  <text x="402" y="181" class="t-xs t-mono">ana-model</text>
+
+  <rect x="509" y="150" width="108" height="40" rx="5" class="box-warm"/>
+  <text x="517" y="166" class="t-xs t-mono">execute_tool</text>
+  <text x="517" y="181" class="t-xs t-mono">iade_talebi_ac</text>
+
+  <rect x="624" y="150" width="108" height="40" rx="5" class="box-accent"/>
+  <text x="632" y="166" class="t-xs t-mono">chat</text>
+  <text x="632" y="181" class="t-xs t-mono">ana-model</text>
+
+  <path d="M163,198 V203 H386 V198" class="ln"/>
+  <text x="274" y="215" class="t-xs t-muted t-mid">aynı anda başlar (paralel)</text>
+  <text x="563" y="208" class="t-xs t-warm t-mid">yazma: talep_no döner</text>
+
+  <path d="M8,226 H752" class="ln-thin"/>
+  <text x="8" y="246" class="t-xs t-muted t-b">MODEL SPAN'LERİNDE</text>
+  <text x="8" y="264" class="t-xs t-mono">usage.input_tokens &#183; usage.output_tokens</text>
+  <text x="8" y="280" class="t-xs t-mono">response.model &#183; response.finish_reasons</text>
+  <text x="8" y="298" class="t-xs t-muted">token yalnız bu span'lerden toplanır</text>
+
+  <text x="262" y="246" class="t-xs t-muted t-b">ARAÇ SPAN'LERİNDE</text>
+  <text x="262" y="264" class="t-xs t-mono">tool.name &#183; süre &#183; durum</text>
+  <text x="262" y="280" class="t-xs t-mono">tool.call.arguments / .result</text>
+  <text x="262" y="298" class="t-xs t-muted">isteğe bağlı; açılırsa maskeli</text>
+
+  <text x="516" y="246" class="t-xs t-muted t-b">KÖK SPAN'DE (sizin alanlarınız)</text>
+  <text x="516" y="264" class="t-xs t-mono">destek.ozellik &#183; destek.talep_no</text>
+  <text x="516" y="280" class="t-xs t-mono">destek.sonuc &#183; destek.rol</text>
+  <text x="516" y="298" class="t-xs t-muted">kullanıcı etkisi sonradan, ayrı olayla</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-Beş düzey ve onları gezilebilir kılan iki kimlik: koşular boyunca aynı kalan
-bir konuşma kimliği ve koşu başına bir iz kimliği. Token sayıları model
-span'lerinde durur ve yukarı doğru toplanır; üst düzeylerdeki her şey bu
-sayılarla yapılan basit bir aritmetik. Öznitelik adları `gen_ai.` ön eki olmadan
-gösterildi. Araç argümanları ve sonuçları hassas veri taşıyabilir; şekilde
-temel alanlar gösterildi, içerik alanlarının gerçek anahtarlarını (incelenen
-revizyonda isteğe bağlı `gen_ai.tool.call.arguments` ve
-`gen_ai.tool.call.result`) uyguladığınız revizyondan alın ve maskeleyin.
-Burada ölçülen koşular ortalama 4,8 span tuttu: bir ajan span'i,
-2,4 model çağrısı ve 1,4 araç çağrısı. Kutular süreyi değil sırayı gösteriyor;
-iz arayüzleri aynı ağacı zaman ekseninde kayan çubuklarla (şelale görünümü)
-çizer ve orada her çubuğun uzunluğu o span'in süresidir.
+Şematik ve temsilî: doğru giden bir TR-42 koşusu. Beş düzey ve onları
+gezilebilir kılan üç kimlik var: koşular boyunca aynı kalan bir konuşma
+kimliği, koşu başına bir iz kimliği ve çağrı başına bir span kimliği. Kutular
+süreyi değil sırayı gösteriyor; iz arayüzleri aynı ağacı zaman ekseninde kayan
+çubuklarla (şelale görünümü) çizer, yukarıdaki araç da öyle. Token sayıları
+model span'lerinde durur. Bazı ölçüm düzenekleri toplamı ajan span'ine de
+yazar; bu yüzden token'ı farklı türden span'ler boyunca toplamayın, yalnız
+model span'lerinden toplayın. OpenTelemetry öznitelik adları `gen_ai.` ön eki
+olmadan gösterildi. `destek.*` alanları uygulamanın kendi adlarıdır,
+OpenTelemetry'nin değil. Araç argümanları ve sonuçları (`v0.1.0`'da isteğe
+bağlı `gen_ai.tool.call.arguments` ve `gen_ai.tool.call.result`) adres gibi
+kişisel veri taşıyabilir; açarsanız maskeleyin.
 :::
 ::::
 
+Beş birim, bu ağaçta farklı yerlerde durur. Aşağıdaki tablo hangisinin nereye
+yazıldığını gösteriyor. Ayrımın pratik sonucu şu: bir birimi başka bir birimin
+alanından türetmeye çalışmayın. Hızlı bir koşu başarılı bir koşu değildir;
+ucuz bir koşu da çözülmüş bir talep değildir.
+
+| birim | alan (örnek) | nerede | kaynak |
+|:--|:--|:--|:--|
+| süre | span başlangıç ve bitişi; ilk token için `gen_ai.response.time_to_first_chunk` | her span; ilk token model span'inde | ölçüm düzeneği |
+| kullanım | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | model span'leri | sağlayıcının bildirdiği sayılar |
+| kullanıcı etkisi | `destek.cozuldu`, `destek.yeniden_yazdi` | ayrı bir olay, konuşma kimliğiyle | destek sistemi, sonradan |
+| izin | `destek.rol`, araç politikasının kararı | kök span ve araç span'i | yetki katmanı |
+| nihai durum | `destek.talep_no` ve iade sistemindeki kayıt | kök span ve iş sistemi | iş sistemi |
+
+: Beş birimin alanları. `gen_ai.*` adları `v0.1.0`'dan; `destek.*` adları temsilî uygulama alanları {tbl-colwidths="[16,38,24,22]"}
+
 Yaygın hata, iz sınırını yanlış düzeyde çizmektir ve bunun iki biçimi var.
-Birincisi, bütün koşuları tek bir ize koymak: bir
-haftalık konuşma gezilemeyen tek bir ağaca dönüşür. İkincisi, her adıma ayrı
-bir iz vermek: bu kez koşunun kendisi kaybolur. Hem "bana bu isteği göster" hem
-de "bana bu kullanıcının haftasını göster" sorularını destekleyen biçim **koşu
-başına bir iz, koşular boyunca tek bir konuşma kimliğidir**. Konuşma kimliği
-koşuları bulmayı, iz kimliği adımları gezilebilir kılar.
+Birincisi, bütün koşuları tek bir ize koymak: bir haftalık konuşma
+gezilemeyen tek bir ağaca dönüşür. İkincisi, her adıma ayrı bir iz vermek: bu
+kez koşunun kendisi kaybolur. Hem “bana bu isteği göster” hem de “bana bu
+müşterinin haftasını göster” sorularını destekleyen biçim **koşu başına bir iz,
+koşular boyunca tek bir konuşma kimliğidir**. Konuşma kimliği koşuları bulmayı,
+iz kimliği adımları gezmeyi sağlar.
 
 Ağaç süreç ve ağ sınırlarında da kopmamalı. Çok ajanlı bir sistemde başka bir
-serviste çalışan bir alt ajan (@sec-cok-ajanli) ya da bir MCP sunucusu (@sec-mcp)
-ayrı bir süreçtir; onun span'leri ancak iz bağlamı çağrıyla birlikte taşınırsa
-aynı ize bağlanır. Bu kendiliğinden olmaz: iz bağlamını iki uçta da açıkça
-enjekte edip çıkarın (inject/extract). HTTP çağrılarında W3C Trace Context'in
-`traceparent` başlığı ancak bir propagator ya da ölçüm düzeneği etkinse
-kullanılır; GenAI deposundaki MCP uzlaşımı ise bağlamı her MCP isteğinin
-`params._meta` alanında taşımayı öngörüyor.
+serviste çalışan bir alt ajan (@sec-cok-ajanli) ya da bir MCP sunucusu
+(@sec-mcp) ayrı bir süreçtir. Onun span'leri ancak iz bağlamı çağrıyla
+birlikte taşınırsa aynı ize bağlanır. Bu kendiliğinden olmaz: iz bağlamını iki
+uçta da açıkça ekleyip çıkarın (inject/extract). HTTP çağrılarında W3C Trace
+Context'in `traceparent` başlığı ancak bir propagator ya da ölçüm düzeneği
+etkinse kullanılır. GenAI deposundaki MCP uzlaşımı ise bağlamı her MCP
+isteğinin `params._meta` alanında taşımayı öngörüyor; `v0.1.0`, MCP tarafındaki
+bir öneriye (SEP-414) dayanarak `traceparent`, `tracestate` ve `baggage`
+anahtarlarını orada ön eksiz kullanıyor. TR-42'nin B vakası aynı sorunun kuyruk
+hâli: talebi kuyruktan işleyen servis bağlamı taşımadığı için reddi izde
+görünmüyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Konuşma ve iz kimlikleri bir koşuyu yeniden yürütmeye yetmez; bunun için
-  girdileri, model, araç ve veri sürümlerini, araç yanıtlarını ve güvenli
-  tekrar koşullarını ayrıca saklamanız gerekir.
-- MCP isteklerinde bağlamı `params._meta` alanında taşımanın, kullandığınız
-  MCP sürümünde uygulandığını ve iki uçta da yayılmanın çalıştığını
-  doğrulayın.
+- Konuşma ve iz kimlikleri bir koşuyu yeniden yürütmeye yetmez. Bunun için
+  girdileri; model, araç ve veri sürümlerini; araç yanıtlarını ve güvenli
+  tekrar koşullarını ayrıca saklamanız gerekir. `iade_talebi_ac` gibi bir yazma
+  aracını yeniden yürütmek ayrıca
+  [**idempotency**](#gloss-idempotency){#term-idempotency .term-ref} ister
+  (@sec-dagitim).
+- MCP isteklerinde bağlamı `params._meta` alanında taşımanın kullandığınız MCP
+  sürümünde uygulandığını ve iki uçta da yayılmanın çalıştığını doğrulayın.
 :::
 
-## Bir iz neye mal olur {#sec-gozlemlenebilirlik-maliyet}
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency**: etkisini tekrarlamadan yinelenebilen çağrı. Aynı istek
+kimliğiyle `iade_talebi_ac` kaç kez çağrılırsa çağrılsın tek bir talep oluşur.
+[↩](#term-idempotency){.term-back}
+:::
 
-Ölçüm düzeneği çoğu zaman maliyeti önceden tahmin edilmeden kurulur; fatura da
-sonra gelir. Aşağıda beş ajan koşusu var; span'ler yukarıdaki gibi
-biçimlendirildi:
+## Telemetride hassas veri {#sec-gozlemlenebilirlik-mahremiyet}
+
+TR-42'nin izi neleri taşıyabilir? Müşterinin mesajı adını ve adresini
+içerebilir. `siparis_bul` ve `gonderi_kontrol` sonuçlarında sipariş kodu,
+teslim adresi ve teslim alan kişinin adı durabilir. Müşteri ara sıra kart
+bilgisini de sohbete yazar. Sipariş kodu tek başına masum görünür, ama başka
+kayıtlarla birleşince bir kişiye götürür. Dolayısıyla prompt'u
+(`gen_ai.input.messages`) ya da araç sonucunu (`gen_ai.tool.call.result`)
+kaydetmek, kişisel veriyi gecikme histogramları için tasarlanmış bir sisteme
+kopyalamak demektir.
+
+Bundan üç sonuç çıkıyor ve üçü de politika beyanı değil, mühendislik işi.
+
+**İçerik kaydını varsayılan olarak kapalı tutun ve sınırda, dışa aktarmadan
+önce maskeleyin.** `v0.1.0` bunu standart bir ayara bağladı: içerik yakalama
+ayarı `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` varsayılan olarak
+`NO_CONTENT`; içeriği yalnız açıkça `SPAN_ONLY`, `EVENT_ONLY` ya da
+`SPAN_AND_EVENT` seçerek açarsınız. Uzlaşıma uymayan bir SDK ise farklı
+davranabilir (@sec-gozlemlenebilirlik-maliyet). Dışa aktarmadan önce çalışıp
+veriyi temizleyen ortak bir adım, bu işin tek seferde yapılabileceği yerdir.
+Ama tek savunma hattı olmamalı. Uygulama log'ları, istisna (exception)
+mesajları, metrik etiketleri, baggage ve üçüncü taraf SDK'lar içeriği
+Collector'a gelmeden sızdırabilir; Collector'ın tamponu da veriyi kopyalar.
+Gerekli alanları uygulama çıkışında ve Collector'da katmanlı olarak maskeleyin;
+log, hata, span ve baggage kanallarını birlikte sınayın ve verinin dış ağa
+çıkışını denetleyin. Arka uçta maskelemek, verinin çoktan iletildiği anlamına
+gelir. Her ölçüm düzeneğinde ayrı ayrı maskelemek ise aynı işi beş kez yazmak
+demektir. Bu, @sec-gecit'nin tek geçiş noktası (choke point) için yaptığı
+argümanın telemetriye uygulanmış hâli. Pratik bir pürüz var: Python SDK'sında
+span, işlemcinin bitiş kancasına ulaştığında artık salt okunurdur. Bu yüzden
+temizleme adımı çoğu zaman dışa aktarıcıyı saran bir katman olarak yazılır ya
+da kendi ağınızdaki bir OpenTelemetry Collector'da çalıştırılır (Collector'ın
+bir maskeleme, yani redaction işlemcisi var). Her iki durumda da kural aynı:
+metin, sizin denetiminizden çıkmadan önce temizlenir. Kişisel veri
+dedektörünün neyi kaçırdığını nasıl ölçeceğiniz ve geri alınabilir maskeleme
+@sec-korkuluklar'nin konusu (@sec-korkuluklar-kisisel-veri,
+@sec-korkuluklar-maskeleme).
+
+**Telemetrinin de veri yerleşimi (data residency) ve saklama yükümlülükleri
+var.** Veri yerleşimi, verinin hangi ülke ya da bölgede tutulup
+işlenebileceğine dair kurallardır. Telemetri, veri tabanınızdaki kişisel
+verinin bir kopyasıdır. Bir izleme satıcısında duruyor olması onu bu
+yükümlülüklerden muaf kılmaz. Hukuki çerçeve @sec-yonetisim'de; burada
+tekrarlamıyoruz. Hangi hukuki dayanağın gerektiği ve bir silme talebinin iz
+arka ucuna da ulaşması gerektiği KVKK ve GDPR kısmında
+(@sec-yonetisim-kvkk) ele alınıyor. İzleme satıcısıyla yapılan veri işleme
+sözleşmesinin ve bölge taahhüdünün gerçekte ne vaat ettiği ayrı bir kısmın
+konusu (@sec-yonetisim-ikametgah). İzin “ne oldu?” sorusuna, denetim log'unun
+ise “bunu kim yetkilendirdi?” sorusuna cevap verdiği ayrım da aynı bölümde
+(@sec-yonetisim-denetim).
+
+**İçeriği örneklemek bir maliyet önlemi olduğu kadar bir mahremiyet
+denetimidir.** @sec-gozlemlenebilirlik-maliyet konuyu bir depolama meselesi
+olarak ölçüyor. Ama bu aynı zamanda her müşterinin metnini saklamakla küçük
+bir örneklemi saklamak arasındaki farktır. Örnekleme saklanan içerik
+miktarını azaltır, mahremiyet yükümlülüğünü kaldırmaz: küçük bir örneklem de
+kişisel veri taşır. Amacı, veri en aza indirmeyi, maskelemeyi, erişimi,
+saklamayı ve silme politikasını ayrıca uygulayın.
+
+TR-42'ye dönersek: iki vakanın teşhisi için içerik gerekmedi. Span adları,
+durumlar, `finish_reasons`, talep numarası ve iade sistemindeki kayıt yetti.
+İçeriksiz bir izle ne kadar ileri gidebileceğinizi önce deneyin; içerik
+kaydını ancak bu yetmediğinde, sınırlı bir payda açın.
+
+## Bir iz kaç bayt tutar, fatura neden ayrı hesaplanır? {#sec-gozlemlenebilirlik-maliyet}
+
+Ölçüm düzeneği çoğu zaman hacmi önceden tahmin edilmeden kurulur; fatura da
+sonra gelir. Bu kısım önce bir izin kaç span ve kaç bayt tuttuğunu ölçüyor,
+sonra bu baytın neden doğrudan fatura olmadığını gösteriyor.
+
+**Özgün ölçüm (TR-42 değil).** Aşağıdaki beş ajan koşusu bu revizyondan önce,
+kendi görevleriyle yapıldı; görev metinleri yayımlanmadı (yöntem notu).
+Span'ler OpenTelemetry GenAI uzlaşımlarına göre biçimlendirildi. Sütunlar:
+görev numarası, span sayısı, model (`chat`) ve araç (`tool`) span'leri, iz
+boyutu (bayt) ve içerik çıkarılmış iz boyutu (`w/o content`).
 
 ```text
  task  spans  chat  tool    bytes  w/o content
@@ -373,15 +866,17 @@ bytes per run        3,167
 content share        48.3%
 ```
 
-Burada "içerik", prompt ve tamamlama metni demek (`gen_ai.input.messages` ve
-`gen_ai.output.messages`); "yapı" ise geri kalan her şey — adlar, kimlikler,
-zamanlamalar, token sayıları. Hacmin yarısı içerik — ve [bunlar küçük
-prompt'lar: burada içerik %48,3'tü ve yapı sabitken yalnızca prompt büyüdüğünde
-bile içeriğin payı hızla artıyor; aşağıdaki izdüşüm bunu gösteriyor]{.hl}.
-Yukarıdaki koşularda prompt çağrı başına ortalama 301 token tuttu. @sec-ozetleme gerçekçi, tek seferlik bir
+Koşular ortalama 4,8 span tuttu: bir ajan span'i, 2,4 model çağrısı ve 1,4
+araç çağrısı. Burada “içerik”, prompt ve tamamlama metni demek
+(`gen_ai.input.messages` ve `gen_ai.output.messages`). “Yapı” ise geri kalan
+her şey: adlar, kimlikler, zamanlamalar, token sayıları. Hacmin yarısı içerik.
+[Bunlar küçük prompt'lardı: içerik %48,3 tuttu ve yapı sabitken yalnız prompt
+büyüdüğünde içeriğin payı hızla artıyor.]{.hl} Bu koşularda prompt çağrı
+başına ortalama 301 token tuttu. @sec-ozetleme gerçekçi, tek seferlik bir
 isteği **890 prompt token'ı** olarak ölçtü; @sec-servis'in ana örnek prompt'u
 ise 4.247 token'dı. Ölçülen yapı koşu başına 1.636 baytta sabit tutulup ölçülen
-1.531 baytlık içerik prompt boyutuyla doğru orantılı ölçeklendiğinde:
+1.531 baytlık içerik prompt boyutuyla doğru orantılı ölçeklendiğinde şu tablo
+çıkıyor:
 
 | çağrı başına prompt boyutu | koşu başına bayt | içerik payı | yalnız yapının katı |
 |:--|--:|--:|--:|
@@ -389,38 +884,82 @@ ise 4.247 token'dı. Ölçülen yapı koşu başına 1.636 baytta sabit tutulup 
 | 890 token (@sec-ozetleme) | 6.163 | %73,4 | 3,8 |
 | 4.247 token (@sec-servis) | 23.238 | %93,0 | 14,2 |
 
-: Prompt boyutuna karşı iz hacmi, yapı sabit tutulmuş. Yalnızca 301 token'lık
+: Prompt boyutuna karşı iz hacmi, yapı sabit tutulmuş. Yalnız 301 token'lık
 satır ölçüldü; diğerleri aynı yapıyı ve çıktı dâhil içerik baytını prompt'la
 orantılı varsayan senaryolardır {tbl-colwidths="[34,22,22,22]"}
 
-İzdüşümü bir tahmin değil, bir büyüklük mertebesi olarak okuyun: ayda bir
-milyon koşuda bu, 4,8 milyon span ve **yalnızca yapı için 1,6 GB'a
-karşılık gerçekçi prompt'lar da kaydedildiğinde 6,2 GB** demek. Aradaki dört
-kata yakın farkın tamamı içeriği kaydetme kararından geliyor; uzun bağlamda bu
-fark on dört kata çıkıyor.
+İzdüşümü bir tahmin olarak değil, bir büyüklük mertebesi olarak okuyun. Ayda
+bir milyon koşuda bu, 4,8 milyon span ve **yalnız yapı için 1,6 GB'a karşılık
+gerçekçi prompt'lar da kaydedildiğinde 6,2 GB** demek. Aradaki dört kata yakın
+farkın tamamı içeriği kaydetme kararından geliyor; uzun bağlamda fark on dört
+kata çıkıyor.
 
-Yani prompt'ları kaydetme kararı aynı anda bir depolama kararı, bir saklama
-kararı ve bir mahremiyet kararıdır; bir varsayılanı açık bırakarak değil,
-bilinçli olarak verilmelidir. Uzlaşımlar mesaj özniteliklerini *Opt-In* (isteğe
-bağlı, açıkça etkinleştirilen) olarak işaretler; yani uzlaşıma uyan bir ölçüm
-düzeneği, siz açana kadar içeriği kaydetmez. Ama aralarında OpenLLMetry'nin de
-bulunduğu bazı satıcı SDK'ları içeriği varsayılan olarak kaydeder. Alışıldık
-çözüm örneklemektir: her koşuda içeriksiz yapı ve token sayıları, içerik ise
-yalnızca sınırlı bir payda. İçerikli izler için amaç, açık izin, maskeleme,
-erişim ve kısa bir saklama süresi belirleyin; hatalı bir koşulda bile prompt'un
-tamamını otomatik olarak saklamayın — bir hata, içerik saklamak için kendiliğinden
-bir yetki vermez.
+**Bayt fatura değildir.** Bu tablo iz *boyutunu* ölçüyor. Fatura başka
+birimlerle kesilir: alınan GB, saklanan GB-ay, indekslenen span ya da olay
+sayısı, bazen kullanıcı ya da koltuk başına ücret. Sıkıştırma, indeks ve
+saklama süresi aynı baytı farklı tutarlara çevirir. Dolayısıyla faturayı ancak
+açık varsayımlarla tahmin edebilirsiniz ve bu varsayımları sayının yanına
+yazmanız gerekir. Aşağıdaki kutu bunu ortak vakanın hacim varsayımıyla yapıyor.
 
-Bu çözümü anlatmak için bir terim daha gerekiyor, çünkü bir OpenTelemetry
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: bayttan faturaya, açık varsayımlarla (temsilî)
+
+Bütün sayılar temsilîdir, ölçüm değildir. Özgün ölçümdeki 3.167 bayt başka bir
+görev kümesine ait olduğu için burada kullanılmadı. MB = 10⁶ bayt.
+
+| varsayım | değer |
+|:--|--:|
+| konuşma / ay (31–38'in ortak varsayımı) | 40.000 |
+| koşu / konuşma | 2 |
+| span / koşu | 6 |
+| içeriksiz yapı, bayt / koşu | 2.000 |
+| maskelenmiş içerikli iz, bayt / koşu | 8.000 |
+| içerik örnekleme payı | %5 |
+| saklama: yapı / içerik | 30 gün / 7 gün |
+
+: Temsilî varsayımlar {tbl-colwidths="[70,30]"}
+
+- Koşu sayısı: 40.000 × 2 = 80.000 koşu/ay; span sayısı 480.000/ay.
+- İçeriksiz yol: 80.000 × 2.000 bayt = 160 MB/ay alım. 30 gün saklamada
+  depoda yaklaşık 160 MB durur.
+- İçerikli yol: 80.000 × 0,05 × 8.000 bayt = 32 MB/ay alım. 7 gün saklamada
+  depoda yaklaşık 32 × 7/30 ≈ 7,5 MB durur.
+- Karşılaştırma: aynı içerik bütün koşularda 90 gün tutulsaydı alım 640
+  MB/ay, depoda yaklaşık 1,9 GB olurdu.
+
+Fatura, her kalemin hacmi çarpı o kalemin birim fiyatıdır. Birim fiyat
+satıcıya, bölgeye ve sözleşmeye göre değiştiği için burada verilmedi. Bu
+ölçekte bayt kalemi küçük kalabilir. Span başına ücretlendiren bir arka uçta
+ise belirleyici sayı bayt değil, 480.000 span'dir. İçerikli izin asıl bedeli
+çoğu zaman faturada değil, taşıdığı kişisel veride ortaya çıkar
+(@sec-gozlemlenebilirlik-mahremiyet).
+:::
+
+Yani prompt'ları kaydetme kararı aynı anda bir depolama, bir saklama ve bir
+mahremiyet kararıdır. Bu karar bir varsayılanı açık bırakarak verilmemeli.
+Uzlaşımlar mesaj özniteliklerini *Opt-In* (isteğe bağlı, açıkça
+etkinleştirilen) olarak işaretler; uzlaşıma uyan bir ölçüm düzeneği siz
+açana kadar içeriği kaydetmez. Ama bazı satıcı SDK'ları içeriği varsayılan
+olarak kaydeder: OpenLLMetry'nin belgesi, prompt'ları, tamamlamaları ve
+embedding'leri varsayılan olarak span özniteliklerine yazdığını söylüyor ve
+bunun `TRACELOOP_TRACE_CONTENT=false` ile kapatıldığını belirtiyor (20 Aralık
+2026'da kontrol edildi). Alışılmış çözüm örneklemektir: her koşuda içeriksiz
+yapı ve token sayıları, içerik ise yalnız sınırlı bir payda. İçerikli izler
+için amaç, açık izin, maskeleme, erişim ve kısa bir saklama süresi belirleyin.
+Hatalı bir koşuda bile prompt'un tamamını otomatik olarak saklamayın; bir hata,
+içerik saklamak için kendiliğinden bir yetki vermez.
+
+Bu çözümü kurmak için bir ayrıntı daha gerekiyor. Bir OpenTelemetry
 örnekleyicisi (sampler) *izlerin tamamını* tutar ya da atar; içeriği atıp geri
-kalanı tutamaz. **Baş örneklemesi** (head sampling) kararını iz başlarken verir;
-o anda koşunun başarısız olup olmayacağını henüz kimse bilmez. **Kuyruk örneklemesi**
-(tail sampling) iz tamamlandıktan sonra karar verir — genellikle telemetriyi alan,
-dönüştüren ve ileten ayrı bir süreç olan OpenTelemetry Collector'da — bu yüzden
-hata içeren her izi tutabilir. Dolayısıyla içerik örneklemesi genellikle iki yoldan
-kurulur: her iz, içerik öznitelikleri silinmiş olarak dışa aktarılır; kuyruk
-örneklemeli ikinci bir yol ise hatalı izlerden ve küçük bir rastgele paydan
-maskelenmiş içerikli olanları tutar. Alıştırma 7 bunu kurmanızı istiyor.
+kalanı tutamaz. **Baş örneklemesi** (head sampling) kararını iz başlarken
+verir; o anda koşunun başarısız olup olmayacağını henüz kimse bilmez. **Kuyruk
+örneklemesi** (tail sampling) iz tamamlandıktan sonra karar verir. Bu karar
+genellikle telemetriyi alan, dönüştüren ve ileten ayrı bir süreçte,
+OpenTelemetry Collector'da verilir; bu yüzden hata içeren her izi tutabilir.
+Dolayısıyla içerik örneklemesi genellikle iki yoldan kurulur. Her iz, içerik
+öznitelikleri silinmiş olarak dışa aktarılır. Kuyruk örneklemeli ikinci bir
+yol ise hatalı izlerden ve küçük bir rastgele paydan maskelenmiş içerikli
+olanları tutar. Alıştırma 8 bunu kurmanızı istiyor.
 
 | yol | neyi tutar | nasıl |
 |:--|:--|:--|
@@ -429,254 +968,417 @@ maskelenmiş içerikli olanları tutar. Alıştırma 7 bunu kurmanızı istiyor.
 
 : İçerik örneklemesinin iki yolu {tbl-colwidths="[18,44,38]"}
 
-İki yolun mahremiyet sonuçları ayrı ayrı düşünülmeli. Kuyruk örneklemesi kararı
-iz tamamlandıktan sonra verdiği için, içerik silinmeden Collector'a ulaşan her
-iz örnekleyicinin tamponunda zaten bir kopya oluşturmuştur; iki yol ayrıca çift
-kayıt ve maliyet demektir. Her yolun erişim, bölge ve saklama sınırını ayrı
-belirleyin ve tam içeriği yalnızca yetkili bir iç ağda işleyin.
+TR-42 burada bir uyarı daha veriyor: iki vakada da hiçbir span hatalı değildi.
+“Hatalı izleri tut” kuralı bu koşuları seçmezdi. Kuyruk örneklemesine,
+sonradan gelen kullanıcı etkisini ya da nihai durum kontrolünün sonucunu
+ekleyemezsiniz, çünkü bunlar iz kapandıktan günler sonra gelir. Böyle vakalar
+için içeriksiz yolun her izi tutması ve olayın konuşma kimliğiyle sonradan
+bağlanması gerekir.
+
+İki yolun mahremiyet sonuçları ayrı ayrı düşünülmeli. Kuyruk örneklemesi
+kararı iz tamamlandıktan sonra verdiği için, içerik silinmeden Collector'a
+ulaşan her iz örnekleyicinin tamponunda zaten bir kopya oluşturmuştur. İki yol
+ayrıca çift kayıt ve çift maliyet demektir. Her yolun erişim, bölge ve saklama
+sınırını ayrı belirleyin ve tam içeriği yalnız yetkili bir iç ağda işleyin.
 
 Bu ayrımın maliyet atfı için de bir sonucu var. Token sayıları izlerde durduğu
-için izlerin yalnızca bir kısmını tutan bir örnekleme, harcamanın da yalnızca
-bir kısmını gösterir. Maliyeti izlerden hesaplayacaksanız her izi (içeriksiz
-yolun yaptığı gibi) tutun; ya da maliyeti örneklemeden etkilenmeyen token
-metriklerinden (`gen_ai.client.token.usage` ya da onun yerini alan sayaçlar)
-ya da sağlayıcının fatura kayıtlarından hesaplayın.
+için izlerin yalnız bir kısmını tutan bir örnekleme, harcamanın da yalnız bir
+kısmını gösterir. Maliyeti izlerden hesaplayacaksanız her izi (içeriksiz yolun
+yaptığı gibi) tutun. Ya da maliyeti örneklemeden etkilenmeyen token
+metriklerinden (`v0.1.0`'da `gen_ai.client.inference.usage.input_tokens` ve
+`gen_ai.client.inference.usage.output_tokens` sayaçları) ya da sağlayıcının
+fatura kayıtlarından hesaplayın.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Beş küçük koşu üretimdeki prompt ve çıktı dağılımını, sıkıştırmayı,
-  depolama endeksini ya da servis fiyatını temsil etmez; gerçek telemetri
+- Beş küçük koşu, üretimdeki prompt ve çıktı dağılımını, sıkıştırmayı,
+  depolama indeksini ya da servis fiyatını temsil etmez. Gerçek telemetri
   faturası için kendi iş yükünüzde serileştirme, indeksleme ve saklama
   maliyetini ölçün.
-- İz hacmi izdüşümü tamamlamaları da prompt'larla birlikte ölçekliyor, oysa
-  cevaplar bağlamla büyümez (içeriği biraz abartır); ajanın büyüyen geçmişini
-  her adımda yeniden göndermesini ise hesaba katmıyor (içeriği olduğundan az
-  gösterir). Uzun bağlamda gerçek çıktı uzunluğunu ve geçmiş tekrarını ayrı
-  ölçmeniz gerekir.
-- İzlerden türetilen maliyet rakamı kesin fatura değildir: ücretli araçları,
+- İz hacmi izdüşümü tamamlamaları da prompt'larla birlikte ölçekliyor; oysa
+  cevaplar bağlamla büyümez, bu da içeriği biraz abartır. Ajanın büyüyen
+  geçmişini her adımda yeniden göndermesini ise hesaba katmıyor, bu da
+  içeriği olduğundan az gösterir. Uzun bağlamda gerçek çıktı uzunluğunu ve
+  geçmiş tekrarını ayrı ölçmeniz gerekir.
+- İzlerden türetilen maliyet rakamı kesin fatura değildir. Ücretli araçları,
   önbellek yazımını ve fiyat sürümünü içermeyebilir; onu sağlayıcının
   kayıtlarıyla uzlaştırın.
 :::
 
 ## Maliyeti kullanıcıya, takıma ve özelliğe bağlamak {#sec-gozlemlenebilirlik-atif}
 
-Model span'lerindeki token sayıları, @sec-yonetisim'in birim ekonomisini
-mümkün kılan şeydir; mekanizması da gösterişsiz: gruplamak isteyeceğiniz
-boyutları span'e koyun, çünkü onları geriye dönük ekleyemezsiniz.
+Model span'lerindeki token sayıları, @sec-yonetisim'deki birim ekonomisini
+mümkün kılar. Mekanizma gösterişsizdir: gruplamak isteyeceğiniz boyutları
+span'e koyun, çünkü onları geriye dönük ekleyemezsiniz.
 
-Şuna dikkat edin: uzlaşımlar parayı değil token'ı kaydeder. Maliyet, token
-sayısı çarpı token başına fiyattır ve fiyat girdi, çıktı ve önbellekten okunan
-girdi için farklıdır. Şartnamedeki `gen_ai.usage.cache_read.input_tokens`,
-girdinin önbellekten karşılanan kısmını sayar; bu kısım
-`gen_ai.usage.input_tokens`'ın içindedir ve barındırılan sağlayıcılar onu
-indirimli faturalar (@sec-servis). Fiyat tablosu izde değil,
-kodunuzda ya da arka ucunuzda durur. Onu tarihli ve sürümlü tutun — fiyatlar
-değişir ve geçen ayın harcaması geçen ayın fiyatlarıyla hesaplanmalıdır — ve
-fiilî faturayla uzlaştırın.
+Uzlaşımlar parayı değil token'ı kaydeder. Maliyet, token sayısı çarpı token
+başına fiyattır ve fiyat giriş, çıkış ve önbellekten okunan giriş için
+farklıdır. Şartnamedeki `gen_ai.usage.cache_read.input_tokens`, girişin
+önbellekten karşılanan kısmını sayar. Bu kısım `gen_ai.usage.input_tokens`'ın
+içindedir ve barındırılan sağlayıcılar onu indirimli faturalar (@sec-servis).
+Önbelleğe yazım `v0.1.0`'da `gen_ai.usage.cache_write.input_tokens` adını
+taşıyor (önceki adı `cache_creation`). Fiyat tablosu izde değil, kodunuzda ya
+da arka ucunuzda durur. Onu tarihli ve sürümlü tutun ve fiilî faturayla
+uzlaştırın: fiyatlar değişir ve geçen ayın harcaması geçen ayın fiyatlarıyla
+hesaplanmalıdır.
 
-Neredeyse her zaman istenen dört boyut var ve hiçbiri GenAI uzlaşımlarında yok,
-çünkü bunlar modelin değil sizin boyutlarınız: kullanıcı kimliği, takım ya da
-kiracı (tenant), özellik ve ortam.
+Neredeyse her zaman istenen dört boyut var ve hiçbiri GenAI uzlaşımlarında
+yok, çünkü bunlar modelin değil sizin boyutlarınız: kullanıcı kimliği, takım ya
+da kiracı (tenant), özellik ve ortam. TR-42'de özellik `teslimat_itirazi`,
+takım destek ekibi, ortam `uretim` olabilir.
 
-**Bunları iliştirmek kulağa geldiği kadar basit değil ve bariz yol işe
-yaramıyor.** OpenTelemetry'de span öznitelikleri *miras alınmaz*: kök span'e
-`user.id` yazmak onu hiçbir alt span'e koymaz ve ne SDK ne de protokol bunu
-yayar. Bağlamla birlikte yayılan şey **Baggage**'dır (çağrılar boyunca bağlamla
-birlikte taşınan anahtar–değer çiftleri). Yani dış çağrılara taşınması onaylanmış,
-düşük hassasiyetli anahtarları kökte baggage'e koyun ve gördüğü her span'e o baggage
-anahtarlarını kopyalayan bir **span işlemcisi** (span processor) kurun;
-`opentelemetry-python`'ın contrib paketlerindeki `BaggageSpanProcessor` bunu
-yapıyor. Kullanıcı kimliği ise baggage'e girmemeli, çünkü baggage sürecinizin
-*dışına* da, her giden çağrıyla birlikte yolculuk eder. Onu süreç içi durumdan
-(Python'da kökte ayarlanan bir `contextvars` değişkeninden) okuyup her span'e
-yazan kendi span işlemcinizle ekleyin. Labın 3. adımı ikisini de kurduruyor.
-Ortam istisnadır:
-o, SDK'nın ürettiği her span'e *iliştirilen* **Resource**'a (telemetriyi üreten
-servisi ve ortamı tanımlayan ortak öznitelikler) aittir. Bazı arka uçlar
-öznitelikleri iz düzeyinde toplayıp miras alınıyormuş izlenimi verir; bu,
-şartnamenin değil arka ucun bir özelliğidir.
+**Bunları iliştirmek kulağa geldiği kadar basit değil.** OpenTelemetry'de span
+öznitelikleri *miras alınmaz*: kök span'e `user.id` yazmak onu hiçbir alt
+span'e koymaz ve ne SDK ne de protokol bunu yayar. Bağlamla birlikte yayılan
+şey **Baggage**'dır (çağrılar boyunca bağlamla birlikte taşınan anahtar–değer
+çiftleri). Yani dış çağrılara taşınması onaylanmış, düşük hassasiyetli
+anahtarları kökte baggage'e koyun ve gördüğü her span'e o anahtarları kopyalayan
+bir **span işlemcisi** (span processor) kurun. `opentelemetry-python`'ın
+contrib paketlerinden `opentelemetry-processor-baggage` içindeki
+`BaggageSpanProcessor` bunu yapıyor. Kullanıcı kimliği ise baggage'e
+girmemeli, çünkü baggage sürecinizin *dışına* da, her giden çağrıyla birlikte
+gider. Onu süreç içi durumdan (Python'da kökte ayarlanan bir `contextvars`
+değişkeninden) okuyup her span'e yazan kendi span işlemcinizle ekleyin. Labın
+3. adımı ikisini de kurduruyor. Ortam ayrı bir durumdur: o, SDK'nın ürettiği
+her span'e *iliştirilen* **Resource**'a (telemetriyi üreten servisi ve ortamı
+tanımlayan ortak öznitelikler) aittir. Bazı arka uçlar öznitelikleri iz
+düzeyinde toplayıp miras alınıyormuş izlenimi verir; bu, şartnamenin değil arka
+ucun bir özelliğidir.
 
 Bu boyutları metriklere taşırken bir ayrım gözetin: span öznitelikleri yüksek
 kardinaliteyi (çok sayıda farklı değeri) metrik etiketlerinden çok daha iyi
 kaldırır. Kullanıcı kimliğini metrik etiketi yapmayın: her kullanıcı ayrı bir
-zaman serisi açar ve metrik arka ucunun faturası patlar. Metriklere yalnızca
+zaman serisi açar ve metrik arka ucunun faturası patlar. Metriklere yalnız
 takım, özellik ve ortam gibi düşük kardinaliteli boyutları ekleyin.
 
 [Raporlanması gereken sayı harcama değil, değer birimi başına harcamadır.]{.hl}
-Oturum başına maliyet, kullanıcıların bitirmediği bir özelliği kayırır (yarıda
-bırakılan oturumlar kısadır, bu yüzden ucuz görünür);
+Oturum başına maliyet, kullanıcıların bitirmediği bir özelliği kayırır:
+yarıda bırakılan oturumlar kısadır, bu yüzden ucuz görünür.
 @sec-ajan-degerlendirme aynı argümanı *doğru* cevap başına maliyet için yaptı.
-Bir bütçe incelemesinden sağ çıkan sayılar şunlardır: çözülen destek talebi
-(ticket) başına, tamamlanan görev başına ve kabul edilen öneri başına maliyet —
-ama tek başlarına değil: değer birimi başına maliyet hacmi ve toplam harcamayı
-gizleyebilir. Toplam harcamayı, istek başına maliyeti, başarı oranını ve
-çözülen görev başına maliyeti birlikte raporlayın ve "çözüldü" etiketinin nasıl
-doğrulandığını belirtin. Bunları hesaplamak için sonucun da izde olması gerekir.
+Bir bütçe incelemesinde dayanıklı çıkan sayılar şunlardır: çözülen destek
+talebi başına, tamamlanan görev başına ve kabul edilen öneri başına maliyet.
+Ama bunlar da tek başına yetmez, çünkü değer birimi başına maliyet hacmi ve
+toplam harcamayı gizleyebilir. Toplam harcamayı, istek başına maliyeti, başarı
+oranını ve çözülen görev başına maliyeti birlikte raporlayın ve “çözüldü”
+etiketinin nasıl doğrulandığını belirtin. TR-42 bu doğrulamanın neden önemli
+olduğunu gösteriyor: ajanın kendi beyanına göre iki vaka da “çözüldü” sayılırdı.
+Çözülmüş saymak için en az iki kaynak gerekir: iade sisteminde bir kayıt ve
+müşterinin aynı konu için yeniden yazmaması. Bunları hesaplamak için sonucun da
+izle aynı kimlik üzerinden birleşebilmesi gerekir.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Üç token fiyatı her şey değildir: sağlayıcıya göre akıl yürütme
-  token'ları, önbelleğe yazım, araç çağrıları, görüntü ve ses girdileri ve
-  istek başına ücretler ayrı kalemler olabilir; kullandığınız sağlayıcının
-  kalemlerini ekleyin.
+- Üç token fiyatı her şey değildir. Sağlayıcıya göre akıl yürütme token'ları,
+  önbelleğe yazım, araç çağrıları, görüntü ve ses girdileri ve istek başına
+  ücretler ayrı kalemler olabilir; kullandığınız sağlayıcının kalemlerini
+  ekleyin.
 - Baggage'e konacak takım ve özellik adı bile bazen gizli olabilir.
-- `contextvars` yalnızca süreç içinde ve asenkron görevler arasında
-  kendiliğinden yayılır; iş parçacıkları, asenkron işçiler ve süreç sınırları
-  için kullanıcı kimliğinin nasıl taşınacağını ayrıca tanımlayın.
-- Kullanıcı kimliği span'lerde de bedava değildir: iz arka ucunun indeksleme
-  ve saklama maliyetini etkileyebilir ve bir kişisel veri riskidir;
-  gerekiyorsa takma adla ya da erişimi sınırlı ayrı bir eşleme tablosuyla
-  tutun ve maliyetini ölçün.
+- `contextvars` yalnız süreç içinde ve asenkron görevler arasında kendiliğinden
+  yayılır. İş parçacıkları, asenkron işçiler ve süreç sınırları için kullanıcı
+  kimliğinin nasıl taşınacağını ayrıca tanımlayın.
+- Kullanıcı kimliği span'lerde de bedava değildir. İz arka ucunun indeksleme ve
+  saklama maliyetini etkileyebilir ve bir kişisel veri riskidir. Gerekiyorsa
+  takma adla ya da erişimi sınırlı ayrı bir eşleme tablosuyla tutun ve
+  maliyetini ölçün.
 :::
 
-## Bir şikâyetten arızalı span'e {#sec-gozlemlenebilirlik-kokneden}
+## Uzlaşımlar: hangi sürüm, ne kadarı hâlâ deneysel? {#sec-gozlemlenebilirlik-semconv}
 
-İzlemenin amacı, hata ayıklamanın bir esin işi olmaktan çıkıp bir yordama
-dönüşmesidir. İşe yarar bir yordam şöyle:
+Kendi öznitelik adlarınızla ölçüm düzeneği kurmak, bir satıcının arayüzünü
+kullanmak, paylaşılan bir pano kurmak ya da başka bir sisteme geçmek isteyene
+kadar işe yarar. OpenTelemetry'nin **GenAI semantic conventions** (GenAI
+anlamsal uzlaşımları; bu bölümde kısaca “uzlaşımlar”) belgeleri, üzerinde
+anlaşılmış ortak sözlüktür: span'ler, öznitelikler ve metrikler için standart
+adlar. Böylece her araç aynı şeyi aynı adla kaydeder. Bu kısmın ana mesajı
+kısa: adlar hâlâ değişiyor, bu yüzden hedeflediğiniz sürümü sabitleyin; ama
+biçim öğretilecek kadar oturmuş. Aşağıdaki listeleri ezberlemek için değil,
+başvurmak için okuyun. Bugünkü durumla ilgili üç olgu, tek tek öznitelik
+adlarından daha önemli.
 
-1. **Oturumu bulun.** Kullanıcının bildiriminden `gen_ai.conversation.id`'ye
-   ulaşın. Bu kimliğin yalnızca panonuza değil, destek sistemlerinize de
-   ulaşması gerekir; nedeni bu.
-2. **Koşuyu bulun.** Her koşunun bir izi var ve izler zamana göre sıralı.
-   Şikâyet "yanlıştı" ise aranan koşu genellikle şikâyetten hemen önceki
-   koşudur. Log'larınız iz kimliğini taşıyorsa, log'ları da o iz kimliğiyle
-   süzün; koşunun çevresinde olanlar orada görünür.
-3. **Önce koşunun sonuç durumunu, sonra araç span'lerini okuyun.** Araç
-   kullanan bir akışta ajanın *ne yaptığı* `gen_ai.tool.name` ve
-   argümanlarında görünür; bunları taramak prompt'ları taramaktan çok daha
-   hızlıdır. Araçsız bir akışta ya da yanlışlık güncel olmayan veriden veya
-   dışarıda olan bir olaydan geliyorsa model ve veri sürümüne bakın.
-4. **Trajectory'nin saptığı ilk adımı bulun.** Trajectory, ajanın izlediği
-   çağrı, argüman, sonuç ve karar dizisidir. @sec-ajan-degerlendirme'un ayrımı
-   burada da geçerli: yanlış cevap genellikle yanlış karardan birkaç adım sonra
-   gelir.
-5. **Ancak ondan sonra, kaydedilmişse, o span'in prompt'unu ve tamamlamasını
-   okuyun.** İçerik kaydedilmemişse vakayı güvenli biçimde yeniden üretin ya da
-   sentetik bir vaka kurun; hassas bir izi doğrudan bir teste kopyalamayın.
-6. **Bunu bir teste çevirin.** @sec-ajan-degerlendirme'un regresyon disiplini:
-   az önce okuduğunuz iz bir test senaryosunun hammaddesidir, kendisi değil.
-   Kişisel veri, sırlar, değişen dış durum ve yan etkiler yüzünden ham iz
-   doğrudan test olamaz: olaydan tekrar üretilebilir bir senaryo çıkarın,
-   kişisel veriyi sentetikleştirin, araç yanıtlarını sabitleyin ve sınanacak
-   başarısızlık koşulunu açıkça yazın.
+**Taşındılar.** 2026'da GenAI uzlaşımları ana `semantic-conventions`
+deposundan ayrılarak kendi deposuna,
+`open-telemetry/semantic-conventions-genai` içine taşındı. opentelemetry.io'daki
+eski GenAI sayfaları artık yalnız bir taşınma notu taşıyor. Ayrılıktan önce
+yazılmış belgeler, blog yazıları ve ölçüm düzeneği kütüphaneleri, artık
+şartnameyi barındırmayan sayfaları gösteriyor.
+
+**İlk etiketli sürüm çıktı.** Yeni deponun ilk sürümü `v0.1.0`, 21 Kasım
+2026'da yayımlandı. Sürüm notu, uzlaşımların ana depodaki son sürümü olan
+`semantic-conventions` v1.41.0'dan bu yana yapılan değişiklikleri listeliyor;
+bunların önemli bir kısmı geriye uyumsuz (breaking) değişiklik. Artık bir
+commit kimliğinin yanında sabitlenebilecek bir sürüm adı var. Sürüm numarasının
+0 ile başlaması da ayrı bir işaret: sürüm, bir kararlılık taahhüdü vermiyor.
+
+**Çoğu kararlı değil.** Şartnamedeki her kalem bir kararlılık rozeti taşır.
+`Development` rozeti, kalemin hâlâ geliştirme aşamasında olduğunu ve
+değişebileceğini söyler. `Stable` daha güçlü bir uyumluluk taahhüdü taşır, ama
+sonsuza dek değişmezlik anlamına gelmez: kararlı öznitelikler de zamanla
+kullanımdan kaldırılabilir. Bu bölümün önceki sürümü için deponun 27 Ağustos
+2026 tarihli bir anlık görüntüsünde span, ajan span'i ve metrik belgelerindeki
+rozetler sayılmıştı. Sayılan şey ayrı öznitelikler değil işaretli kalemlerdi,
+çünkü bir öznitelik birden çok belgede işaretli olabilir. O anlık görüntüde
+**span belgesindeki 308 işaretli kalemin 286'sı `Development`, yalnız 22'si
+`Stable`** idi; ajan ve metrik belgelerinde de oran aşağı yukarı aynıydı. Bu 22
+kalemin hepsi çekirdek uzlaşımlardan ödünç alınmış genel özniteliklere
+(`error.type`, `server.address`, `server.port`) aitti; hiçbiri bir `gen_ai.*`
+adı değildi. O sayımın commit'i kaydedilmediği için aynı kaynakta yeniden
+üretilemiyor. `v0.1.0`'da tablo yine aynı: bütün GenAI belgeleri belge
+düzeyinde `Development`, `Stable` rozeti yine yalnız çekirdek özniteliklerde
+(`error.type`, `server.*`, `exception.*`) ve hiçbir `gen_ai.*` özniteliği
+kararlı değil (20 Aralık 2026'da `v0.1.0` etiketinde kontrol edildi).
+
+::: {.callout-warning appearance="simple"}
+[`Development` işaretli bir uzlaşım, öznitelik adlarını sürümler arasında
+değiştirebilir ve `v0.1.0`'da bütün `gen_ai.*` adları öyle.]{.hl} Güncel durum
+için uzlaşım deposunu ve kullandığınız SDK sürümünü birlikte kontrol edin. Bu,
+uzlaşımlardan kaçınmak için bir neden değil; hâlâ tek ortak sözlük onlar. Ama
+ölçüm düzeneğini hangi sürüme göre kurduysanız o sürümü sabitlemek, bunu
+kaydetmek ve bir sürüm geçişine hazırlıksız yakalanmak yerine onu önceden
+beklemek için bir neden.
+:::
+
+Bununla birlikte biçim öğretilecek kadar kararlı. Span adları serbest metin
+değil, kalıplıdır. Aşağıdaki tablo `v0.1.0`'daki önerilen adları TR-42
+örnekleriyle gösteriyor:
+
+| işlem | span adı | TR-42 örneği |
+|:--|:--|:--|
+| bir model çağrısı | `{gen_ai.operation.name} {gen_ai.request.model}` | `chat ana-model` |
+| bir araç çağrısı | `execute_tool {gen_ai.tool.name}` | `execute_tool gonderi_kontrol` |
+| bir ajan çağrısı | `{gen_ai.operation.name} {gen_ai.agent.name}` | `invoke_agent destek-ajani`; ajanın adı yoksa yalnız `invoke_agent` |
+| bir erişim (retrieval) | `{gen_ai.operation.name}` | `retrieval`; aramanın kendisi için erişim işlemini kullanın, `embeddings`'i vektörleri üreten çağrıya bırakın |
+
+: `v0.1.0`'daki önerilen span adları {tbl-colwidths="[20,42,38]"}
+
+Model, araç ve ajan kalıpları Ağustos anlık görüntüsündekilerle aynı. Erişim
+satırı ise değişti: Ağustos'ta önerilen ad `{gen_ai.operation.name}
+{gen_ai.data_source.id}` idi. `v0.1.0`'da çerçevelerin yaptığı erişim için yeni
+bir `gen_ai.retrieval` span'i geldi ve eski istemci tarafı erişim span'i
+kullanımdan kaldırıldı. Küçük bir örnek, ama sürümü sabitlemenin nedenini iyi
+gösteriyor.
+
+İşlem adları **açık** bir enum'dur: iyi bilinen değerlerden oluşan ama
+genişletilebilen bir liste. Şartnamenin ifadesiyle, listedeki değerlerden biri
+uyuyorsa onu kullanmak ZORUNDASINIZ (MUST); uymuyorsa kendi değerinizi
+tanımlayabilirsiniz (MAY). `v0.1.0`'daki liste, çalışma grubunun bir ajanı
+*ne* olarak gördüğünü ortaya koyuyor: `chat`, `text_completion`,
+`generate_content`, `embeddings`, `retrieval`, `execute_tool`, `plan`,
+`invoke_agent`, `create_agent`, `invoke_workflow`, `invoke_runner`,
+`fetch_response`, gerçek zamanlı oturumlar için `realtime_inference` ve
+`user_speech`, artı bir bellek işlemleri ailesi (oluşturma, arama, güncelleme,
+silme). Bir izleme şartnamesine bir planlama aşamasının, embedding çağrısından
+ayrı bir erişim işleminin ve bellek işlemlerinin girmesi, @sec-ajan-anatomisi,
+@sec-rag ve @sec-bellek'nın vardığı yeri adilce özetliyor.
+
+Öznitelikler arasında ikisi daha yakından bakmayı hak ediyor. Bir takma adla
+(“latest” gibi sürümsüz bir adla) çağırdığınızda `gen_ai.request.model` o
+takma adı, `gen_ai.response.model` ise sağlayıcının isteği karşılayan model
+olarak bildirdiği adı gösterir; bu çoğu zaman tarihli bir sürümdür. Asıl
+sinyal, sağlayıcı takma adı yeni bir sürüme kaydırdığında `gen_ai.request.model`
+aynı kalırken `gen_ai.response.model`'in değişmesidir. Bu, @sec-gecit'de ele
+alınan sabitleme (pinning) problemidir: ikisini de kaydederseniz izlerinizde
+görünür, yalnız istediğiniz modeli kaydederseniz görünmez.
+`gen_ai.conversation.id` ise bir span yığınını gezilebilir bir oturuma çeviren
+alandır.
+
+Metrikler de benzer biçimde kalıplıdır. Süre metrikleri histogramdır, bu yüzden
+bir pano onları yüzdelikler olarak gösterir: tipik istek için medyan (p50),
+kullanıcıların asıl şikâyet ettiği yavaş kuyruk için p95 ya da p99. Ortalamayı
+değil kuyruğu izleyin; birkaç çok uzun ajan koşusu, kaç kullanıcının
+beklediğini söylemeden ortalamayı kaydırır.
+
+[@sec-servis'deki servis ölçümlerinin kullanıcıya görünen iki yönü standart
+metriklerle izlenebilir.]{.hl} `gen_ai.server.time_to_first_token` ve
+`gen_ai.server.time_per_output_token`, gecikmenin iki yüzünü bir pano olarak
+verir. Ama
+[**ilk token'a kadar geçen süre (TTFT)**](#gloss-time-to-first-token-ttft){#term-time-to-first-token-ttft .term-ref}
+kuyruğu ve ilk decode adımını da içerir; token başına süre ise bir
+ortalamadır. Dolayısıyla ikisi tek başına prefill/decode ayrımını vermez.
+Prefill, kuyruk ve decode sürelerini ayrı görmek için sunucu içinde ek ölçüm
+gerekir.
+
+::: {#gloss-time-to-first-token-ttft .column-margin .term-gloss}
+**ilk token'a kadar geçen süre (TTFT)**: istek gönderildikten sonra ilk
+token'ın gelmesine kadar geçen süre. Sunucuda kuyrukta bekleme, prefill ve ilk
+decode adımını; istemciden ölçüldüğünde ağı da içerir.
+[↩](#term-time-to-first-token-ttft){.term-back}
+:::
+
+İki çekince var. Birincisi, `gen_ai.server.*` metriklerini model sunucusunun
+kendisi raporlar; yani bunları yalnız kendi işlettiğiniz ve uzlaşımı uygulayan
+bir sunucudan alırsınız. Barındırılan bir API'yi çağırırken yalnız istemci
+tarafını görürsünüz: sağlanan kullanım bilgisini ve istemci zamanlarını
+raporlayın. `v0.1.0` akışlı çağrılar için bunu
+`gen_ai.client.inference.time_to_first_chunk` metriği ve
+`gen_ai.response.time_to_first_chunk` span özniteliğiyle tanımlıyor; bu bölümün
+önceki sürümündeki ad `gen_ai.client.operation.time_to_first_chunk` idi.
+İkincisi, TTFT prefill süresiyle aynı şey değil. Şartnamenin kendi tanımına
+göre TTFT, prefill'in yanı sıra sunucu kuyruğunda beklenen süreyi de içerir;
+istemciden ölçüldüğünde buna ağ da eklenir. Dolayısıyla yükselen bir TTFT'nin
+nedeni uzayan bir prompt da olabilir, meşgul bir sunucu da. İkisini ancak
+sunucu tarafındaki bir ayrıştırma birbirinden ayırabilir.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: öznitelik ve metrik kataloğu (`v0.1.0`)
+
+Ağustos anlık görüntüsünde yalnız span belgesinde 65 öznitelik vardı;
+akılda tutulması gerekenler birkaç tane. Aşağıdaki adlar `v0.1.0`'da da
+geçerli:
+
+```text
+gen_ai.operation.name          chat, execute_tool, invoke_agent, ...
+gen_ai.provider.name           kimin servis ettiği (v0.1.0'da ollama da listede)
+gen_ai.request.model           ne istediğiniz
+gen_ai.response.model          neyin cevapladığı; her zaman aynısı değil
+gen_ai.response.finish_reasons modelin neden durduğu: stop, tool_calls, ...
+gen_ai.usage.input_tokens      prompt ağırlıklı iş yüklerinde baskın maliyet (31. bölüm)
+gen_ai.usage.output_tokens
+gen_ai.conversation.id         koşuları bir konuşmaya bağlayan kimlik
+gen_ai.agent.name              birkaç ajanınız varken hangisi
+gen_ai.tool.name               hangi araç
+gen_ai.input.messages          prompt; isteğe bağlı (Opt-In)
+gen_ai.output.messages         tamamlama; isteğe bağlı (Opt-In)
+```
+
+`v0.1.0` iki açıklama daha ekliyor. `gen_ai.usage.*` alanları farklı türden
+span'ler boyunca toplanabilir değildir; mümkünse token metriklerini kullanın.
+Sağlayıcı hem faturalanan hem tüketilen token sayısını bildiriyorsa
+`gen_ai.usage.input_tokens` ve `gen_ai.usage.output_tokens` faturalanan sayıyı
+taşımalıdır.
+
+Metrik adları `v0.1.0`'da şöyle:
+
+```text
+gen_ai.client.inference.duration              çıkarım çağrısı başına uçtan uca süre
+gen_ai.client.inference.time_to_first_chunk   akışlı çağrıda ilk parçaya kadar (istemci)
+gen_ai.client.inference.usage.input_tokens    sayaç: giriş token'ı
+gen_ai.client.inference.usage.output_tokens   sayaç: çıkış token'ı
+gen_ai.server.time_to_first_token             31. bölümün TTFT'si, sunucu tarafı
+gen_ai.server.time_per_output_token           token başına decode süresi (1 / decode hızı)
+gen_ai.execute_tool.duration                  araç çağrısı süresi
+gen_ai.invoke_agent.duration                  ajan çağrısı süresi
+```
+
+Sürüm geçişinin somut hâli aşağıdaki tablo. Sol sütun bu bölümün önceki
+sürümünde (Ağustos anlık görüntüsü ve 3 Kasım kontrolü) kullanılan adları
+veriyor:
+
+| önceki ad | `v0.1.0`'daki karşılığı |
+|:--|:--|
+| `gen_ai.client.token.usage` (giriş ve çıkış token'ı tek histogramda) | `gen_ai.client.inference.operation.input_tokens` ve `.output_tokens` histogramları; toplama için `gen_ai.client.inference.usage.*` sayaçları |
+| `gen_ai.client.operation.duration` (çıkarım için) | `gen_ai.client.inference.duration` |
+| `gen_ai.client.operation.time_to_first_chunk` | `gen_ai.client.inference.time_to_first_chunk` |
+| `gen_ai.usage.cache_creation.input_tokens` | `gen_ai.usage.cache_write.input_tokens` |
+| erişim span adı `{operation} {data_source.id}` | `gen_ai.retrieval` span'i, adı `retrieval` |
+
+: Önceki adlardan `v0.1.0`'a; kaynak: `v0.1.0` sürüm notu {tbl-colwidths="[45,55]"}
+:::
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- Ağustos sayımının commit kimliği kaydedilmedi; o anlık görüntü yeniden
+  üretilemez. `v0.1.0` sayımı etikete bağlı olduğu için yeniden üretilebilir,
+  ama ana dal o tarihten sonra da değişti.
+- Span adı tablosu ve işlem adı listesi `v0.1.0`'a aittir ve liste büyüyor.
+  İşlem adlarını ve ad kalıplarını uyguladığınız sürümden alın.
+- `gen_ai.response.model` sağlayıcıya göre eksik, yine bir takma ad ya da
+  istenenle aynı olabilir. Tarihli ve değişmez bir sürüm verip vermediğini
+  sağlayıcının API belgesinden doğrulayın; gerekirse dağıtım ya da digest
+  kimliğini ayrıca saklayın.
+- Panoları kullandığınız SDK'nın gerçekten ürettiği adlara bağlayın. SDK'lar
+  uzlaşımların gerisinden gelebilir; bir SDK'nın hangi uzlaşım sürümünü
+  hedeflediğini ayrıca kontrol edin (Alıştırma 7).
+:::
 
 ## OpenTelemetry'nin kapsamadıkları {#sec-gozlemlenebilirlik-kapsamdisi}
 
-Bunu açıkça söylemek gerekiyor, çünkü satıcılar bunu bulanıklaştırıyor. İzleme **ne
-olduğunu** kaydeder: hangi model, ne kadar sürdü, kaç token, hangi araçlar, hangi
-hatalar. Cevabın kalitesini kendiliğinden puanlamaz; bir görev sonucu, bir
-insan etiketi ya da bir hakem puanı üretilirse onu iz kimliğiyle
-ilişkilendirebilirsiniz.
+Bunu açıkça söylemek gerekiyor, çünkü satıcılar bu sınırı bulanıklaştırıyor.
+İzleme **ne olduğunu** kaydeder: hangi model, ne kadar sürdü, kaç token, hangi
+araçlar, hangi hatalar. Cevabın kalitesini kendiliğinden puanlamaz ve iş
+sonucunu kendiliğinden bilmez. TR-42'de “talep kaydı yok” bilgisi iade
+sisteminden, “müşteri yeniden yazdı” bilgisi destek sisteminden geldi. İkisi
+de izin dışındaydı.
 
 Sadakat, doğruluk, güvenlik ve kalite, değerlendirme katmanının işidir
-(@sec-llm-degerlendirme, @sec-ajan-degerlendirme ve @sec-uretim-degerlendirme);
-bunlar izlerden üretilmez, izlere *iliştirilir*. Bir hakem puanı bir span
-özniteliği olarak kaydedilebilir; ama izleme SDK'sı böyle bir puanı kendisi
-bilemez.
+(@sec-llm-degerlendirme, @sec-ajan-degerlendirme ve
+@sec-uretim-degerlendirme). Bunlar izlerden üretilmez, izlere *iliştirilir*.
+`v0.1.0` bunun için bir olay bile tanımlıyor: `gen_ai.evaluation.result`
+(`Development`). Olay, değerlendirmenin adını, puanını ya da etiketini ve
+açıklamasını ilgili işleme bağlar. Ama puanı kimin hesapladığını söylemez:
+bir insan etiketi, bir
+[**LLM hakemi**](#gloss-llm-as-judge){#term-llm-as-judge .term-ref} ya da
+TR-42'deki gibi bir iş kuralı (“talep kaydı var mı?”). İzleme SDK'sı böyle bir
+puanı kendisi bilemez.
 
-Pratik sonuç şu: "gözlemlenebilirliğimiz var" ile "işe yarayıp yaramadığını
-biliyoruz" farklı iddialardır. Yeşil span'lerle dolu bir pano, isteklerin üçte
-birinde kendinden emin biçimde yanlış cevap veren bir üründe de pekâlâ
-görülebilir.
+::: {#gloss-llm-as-judge .column-margin .term-gloss}
+**LLM-as-judge** (LLM hakemi): üretilmiş bir metni başka bir modele puanlatmak.
+Konum, uzunluk ve kendini kayırma yanlılıkları taşır; puanı insan
+etiketleriyle karşılaştırmadan güvenmeyin.
+[↩](#term-llm-as-judge){.term-back}
+:::
 
-## Telemetride hassas veri {#sec-gozlemlenebilirlik-mahremiyet}
-
-Prompt'lar, kullanıcı ne yazdıysa onu içerir; bir destek ürününde bu, adlar,
-adresler, sipariş numaraları ve ara sıra kart bilgileri demektir. Dolayısıyla
-`gen_ai.input.messages`'ı kaydetmek, kişisel veriyi gecikme histogramları için
-tasarlanmış bir sisteme kopyalamak demektir.
-
-Bundan üç sonuç çıkıyor ve üçü de politika beyanı değil, mühendislik işi:
-
-**İçerik kaydını varsayılan olarak kapalı tutun ve sınırda, dışa aktarmadan
-önce maskeleyin.** Dışa aktarmadan önce çalışıp veriyi temizleyen ortak bir
-adım, bu işin tek seferde yapılabileceği yerdir — ama tek savunma hattı
-olmamalı: uygulama log'ları, istisna (exception) mesajları, metrik etiketleri,
-baggage ve üçüncü taraf SDK'lar içeriği Collector'a gelmeden sızdırabilir ve
-Collector'ın tamponu da veriyi kopyalar. Gerekli alanları uygulama çıkışında ve
-Collector'da katmanlı olarak maskeleyin; log, hata, span ve baggage kanallarını
-birlikte sınayın ve verinin dış ağa çıkışını denetleyin. Arka uçta maskelemek, verinin çoktan iletildiği anlamına gelir; her
-ölçüm düzeneğinde ayrı ayrı maskelemek ise aynı işi beş kez yazmak demek. Bu,
-@sec-gecit'nin tek geçiş noktası (choke point) için yaptığı argümanın telemetriye
-uygulanmış hâli. Pratik bir pürüz: Python SDK'sında span,
-işlemcinin bitiş kancasına ulaştığında artık salt okunurdur; bu yüzden temizleme
-adımı çoğu zaman dışa aktarıcıyı saran bir katman olarak yazılır ya da kendi
-ağınızın içindeki bir OpenTelemetry Collector'da çalıştırılır (Collector'ın bir
-maskeleme, yani redaction işlemcisi var). Her iki durumda da kural aynı: metin,
-sizin denetiminizden çıkmadan önce temizlenir.
-
-**Telemetrinin de data residency ve saklama yükümlülükleri var.** Data
-residency, verinin hangi ülke ya da bölgede tutulup işlenebileceğine dair
-kurallardır. Telemetri, veri tabanınızdaki kişisel verinin bir kopyasıdır ve
-bir izleme satıcısında duruyor olması onu bu yükümlülüklerden muaf kılmaz.
-Yükümlülüklerin kendisi @sec-yonetisim'de ele alınıyor.
-
-**İçeriği örneklemek yalnızca bir maliyet değil, bir mahremiyet denetimidir.**
-Yukarıdaki deney konuyu bir depolama meselesi olarak ele aldı; ama bu, aynı
-zamanda her kullanıcının metnini saklamakla küçük bir örneklemi saklamak
-arasındaki farktır. Ama örnekleme saklanan içerik miktarını azaltır,
-mahremiyet yükümlülüğünü kaldırmaz: küçük bir örneklem de kişisel veri saklar.
-Amacı, veri minimizasyonunu, maskelemeyi, erişimi, saklamayı ve silme
-politikasını ayrıca uygulayın.
+Pratik sonuç şu: ürün sonucunu ayrı bir olayla ölçün ve izle aynı kimlik
+üzerinden birleştirin. TR-42 için “çözüldü” olayı, iade sisteminde kaydın
+oluştuğu anda ve müşterinin belirli bir süre içinde yeniden yazmadığı
+doğrulandığında, konuşma kimliğiyle yazılabilir. “Gözlemlenebilirliğimiz var”
+ile “işe yarayıp yaramadığını biliyoruz” farklı iddialardır. Yeşil span'lerle
+dolu bir pano, isteklerin üçte birinde kendinden emin biçimde yanlış cevap
+veren bir üründe de pekâlâ görülebilir.
 
 ## Sezgi kontrolleri {#sec-gozlemlenebilirlik-sezgi}
 
-Her birini açmadan önce cevaplayın. Birinci ve üçüncü, izlemenin ne olup ne
-olmadığıyla ilgili — bu katman kurulmak yerine satın alındığında en sık
-karıştırılan iki iddia. İkinci, dördüncü ve beşinci soru bölümün sayılarını ve
-adlarını taşıyor: bir izdeki içerik payı, sessiz bir model yükseltmesini görünür
-kılan iki öznitelik ve uzlaşımlardaki kararlılık oranı. Altıncısı ise hangi
-maliyet rakamının raporlanacağını soruyor.
+Her birini açmadan önce cevabınızı bir iki cümleyle yazın. İlk soru TR-42'ye
+dönüyor. İkinci ve üçüncü soru izlemenin ne olduğunu ve ne olmadığını
+sınıyor. Dördüncü ve beşinci, bölümün sayılarını ve adlarını taşıyor:
+sessiz bir model yükseltmesini görünür kılan iki öznitelik ve uzlaşımlardaki
+kararlılık durumu. Son ikisi maliyet sayılarının nasıl toplanacağını ve hangi
+sayının raporlanacağını soruyor.
 
 ::: {.callout-note collapse="true"}
-## 1. Zaten dağıtık izleme işletiyorsunuz. Gerçekte ne değişiyor?
+## 1. TR-42'de bütün span'ler `OK`, ama iade sisteminde talep yok. Hangi birim bu çelişkiyi gösterir?
+
+Yalnız nihai durum.
+
+Süre (4,12 s) ve kullanım (1.490 giriş token) olağan değerlerdi. İzin de sorun
+değildi: rol `iade_talebi_ac`'ı çağırabiliyordu. Çelişkiyi gösteren bilgi iki
+yerde duruyor: iade sistemindeki kayıt (yok) ve ağaçtaki araç span'leri
+(`iade_talebi_ac` yok). İkisi de durum sütununda görünmez. Pano bu yüzden
+yeşil kalır: yanlış göstergeye bakıyorsunuz.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Zaten dağıtık izleme işletiyorsunuz. Gerçekte ne değişiyor?
 
 Satıcıların ima ettiğinden daha azı; gerçekten değişen üç şey var.
 
-Payload metin ve büyük, dolayısıyla hacme span sayısı değil prompt'lar hâkim.
-Maliyet sonradan akla gelen bir şey değil bir öznitelik, çünkü token sayıları
-paraya çevriliyor ve yukarı toplanıyor. Ve arıza çoğu zaman bir hata değil:
-`status=OK` olan bir span, kendinden emin ama yanlış bir cevabı ya da adım
-tavanına çarpmış bir koşuyu tutabilir.
+İçerik metindir ve büyüktür; içerik kaydedildiğinde hacme span sayısı değil
+prompt'lar hâkim olur. Maliyet bir özniteliktir, çünkü token sayıları paraya
+çevrilir. Arıza da çoğu zaman bir hata olarak görünmez: `status=OK` olan bir
+span, kendinden emin ama yanlış bir cevabı ya da adım tavanına takılmış bir
+koşuyu tutabilir.
 
-Diğer her şey (bağlam yayılması, örnekleme, dışa aktarıcılar, arka ucunuz) zaten
-elinizde.
+Diğer her şey (bağlam yayılması, örnekleme, dışa aktarıcılar, arka ucunuz)
+zaten elinizde.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Prompt'ları ve tamamlamaları kaydetmeli misiniz?
+## 3. Prompt'ları ve tamamlamaları kaydetmeli misiniz?
 
-Bu aynı anda bir depolama, bir saklama ve bir mahremiyet kararı; öyleyse bir kez,
-bilinçli olarak verin.
+Bu aynı anda bir depolama, bir saklama ve bir mahremiyet kararı; öyleyse bir
+kez ve bilinçli olarak verin.
 
-Beş koşuda ölçüldüğü hâliyle içerik, 301 token'lık küçük prompt'larda iz
-hacminin %48,3'üydü. Bir senaryo hesabı olarak, o içerik doğru orantılı
-ölçeklendiğinde @sec-ozetleme'ün gerçekçi 890 token'ında %73,4'e, @sec-servis'in
-uzun bağlamlarında %93,0'a çıkıyor — baytta dört ila on dört kat. Bu bir bayt
-oranı, faturadaki kesin katsayı değil; gerçek depolama faturasını kendi trafiğiniz
-ve fiyatınızla ölçün.
+Özgün ölçümde içerik, 301 token'lık küçük prompt'larda iz hacminin %48,3'üydü.
+Bir senaryo hesabı olarak, içerik doğru orantılı ölçeklendiğinde
+@sec-ozetleme'ün gerçekçi 890 token'ında %73,4'e, @sec-servis'in uzun
+bağlamında %93,0'a çıkıyor; bayt olarak dört ila on dört kat. Bu bir bayt
+oranı, faturadaki kesin katsayı değil.
 
-Alışıldık çözüm örneklemek: her koşuda içeriksiz yapı, içerik ise yalnızca açık
-bir amaç ve erişim kuralıyla seçilen sınırlı bir payda, maskelenmiş olarak. Bu,
-hata ayıklamayı önemli olduğu yerde mümkün kılar ve her kullanıcının metnini
-saklamanızı önler.
-:::
-
-::: {.callout-note collapse="true"}
-## 3. Panonuz yeşil ve kullanıcılar ajanın yanlış olduğunu söylüyor. Çelişki mi?
-
-Hayır; yanlış göstergeye bakıyorsunuz.
-
-İzleme ne olduğunu kaydeder: modeller, süreler, token'lar, araçlar, istisnalar.
-Cevabın iyi olup olmadığını bilmez ve 900 ms'de akıcı bir yalan döndüren bir
-koşu, her taşıma katmanı ölçüsüne göre sağlıklı bir span'dir.
-
-Kalite, değerlendirme katmanının işidir (@sec-llm-degerlendirme,
-@sec-ajan-degerlendirme ve @sec-uretim-degerlendirme) ve izlere puan olarak
-*iliştirilir*. "Gözlemlenebilirliğimiz var" ile "işe yarayıp yaramadığını
-biliyoruz" farklı iddialardır.
+Alışılmış çözüm örneklemek: her koşuda içeriksiz yapı, içerik ise yalnız açık
+bir amaç ve erişim kuralıyla seçilen sınırlı bir payda ve maskelenmiş olarak.
+TR-42'nin iki vakası içerik açılmadan teşhis edilebildi.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -685,382 +1387,695 @@ biliyoruz" farklı iddialardır.
 Çünkü bir takma adın arkasındaki sürümün değiştiğini ancak ikisi birlikte
 gösterir.
 
-`gen_ai.request.model` istediğiniz şey; `gen_ai.response.model` cevaplayan şey.
-Takma adla çağırdığınızda ikisi çoğu zaman farklıdır; önemli olan zaman içindeki
-değişim — ama yalnızca `response.model` gerçek sürümü içeriyorsa. Sağlayıcının
-bu alanın semantiğini nasıl doldurduğunu doğrulayın ve şablon, veri ve araç
-sürümlerini de kaydedin; kaliteyi etkileyen tek değişiklik model olmayabilir. Sağlayıcı sürümsüz bir takma adı yeni bir tarihli sürüme
-kaydırdığında — @sec-gecit'nin sessiz yükseltme problemi — ikincisi değişir,
-birincisi değişmez. İkisini de
-kaydederseniz yükseltme, olduğu gün izlerinizde görünür; yalnızca birini
-kaydederseniz bunu haftalar sonra, çıktı kalitesindeki bir gerilemeden
-öğrenirsiniz.
-
-Yalnızca iki öznitelikle, görünmez bir bağımlılık değişikliği görünür hâle
-geliyor.
+`gen_ai.request.model` istediğiniz şey, `gen_ai.response.model` cevaplayan şey.
+Sağlayıcı sürümsüz bir takma adı yeni bir tarihli sürüme kaydırdığında
+(@sec-gecit'nin sessiz yükseltme problemi) ikincisi değişir, birincisi
+değişmez. İkisini de kaydederseniz yükseltme, olduğu gün izlerinizde görünür.
+Yalnız birini kaydederseniz bunu haftalar sonra, çıktı kalitesindeki bir
+gerilemeden öğrenirsiniz. Bu, `response.model`'in gerçek sürümü içerdiği
+durumda geçerli; sağlayıcının bu alanı nasıl doldurduğunu doğrulayın. Şablon,
+veri ve araç sürümlerini de kaydedin; kaliteyi etkileyen tek değişiklik model
+olmayabilir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Geçen yıl GenAI uzlaşımlarına göre ölçüm düzeneği kurdunuz ve adlar değişti.
+## 5. Geçen yıl GenAI uzlaşımlarına göre ölçüm düzeneği kurdunuz ve adlar değişti. Şaşırmalı mısınız?
 
-Beklenen bir şey ve çare, hangi sürümü hedeflediğinizi kaydetmiş olmak.
+Hayır. Beklenen bir şey ve çare, hangi sürümü hedeflediğinizi kaydetmiş olmak.
 
-Uzlaşımlar 2026'da depo değiştirdi —
-`open-telemetry/semantic-conventions-genai` içine — ve 27 Ağustos 2026'da, commit
-kaydedilmeden yapılan sayımda span belgesindeki işaretli kalemlerin 286'sı
-`Development`, yalnızca 22'si `Stable` idi. O anlık görüntüde yeni deponun
-etiketlenmiş bir sürümü yoktu; güncel rozetleri, kullandığınız uzlaşım commit'i
-ve SDK sürümüyle birlikte yeniden kontrol edin.
+Uzlaşımlar 2026'da depo değiştirdi ve ilk etiketli sürüm `v0.1.0`, 21 Kasım
+2026'da çıktı. Bu sürümde bütün GenAI belgeleri `Development` ve hiçbir
+`gen_ai.*` özniteliği kararlı değil. Ağustos 2026 sayımında da tablo aynıydı:
+span belgesindeki 308 işaretli kalemin 286'sı `Development`, 22'si `Stable`
+idi ve kararlı olanların hepsi çekirdek özniteliklerdi. Token metriği gibi
+sık kullanılan bir ad bile (`gen_ai.client.token.usage`) `v0.1.0`'da yerini
+başka adlara bıraktı.
 
-Bu, onları kullanmamak için bir gerekçe değil; tek ortak sözlük olarak
-kalıyorlar ve onları anlayan bir satıcı arayüzü çok şey kazandırır. Tersine,
-sürümü sabitlemek, bu sabitlemeyi ölçüm düzeneğinin yanına kaydetmek ve bir
-sürüm geçişine hazırlıksız yakalanmak yerine ona baştan bütçe ayırmak için bir
-gerekçe.
+Bu, uzlaşımları kullanmamak için bir gerekçe değil; tek ortak sözlük onlar.
+Ama sürümü sabitlemek, bu sabitlemeyi ölçüm düzeneğinin yanına kaydetmek ve
+bir sürüm geçişine baştan bütçe ayırmak için bir gerekçe.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Bir bütçe incelemesi hangi maliyet sayısını görmeli?
+## 6. Kök span 1.490 giriş token taşıyor, iki model span'i de 180 ve 1.310. Koşunun giriş token'ı kaç?
 
-Yalnızca oturum başına maliyeti değil; değer birimi başına maliyeti, ama tek
-başına da değil.
+1.490, 2.980 değil.
+
+Kök span model span'lerinin toplamını yeniden taşıyor. Bütün span'leri
+toplarsanız aynı token'ları iki kez sayarsınız. `v0.1.0` bunu açıkça yazıyor:
+`gen_ai.usage.*` alanları farklı türden span'ler boyunca toplanabilir değildir.
+Token'ı yalnız model span'lerinden toplayın ya da token metriklerini kullanın.
+Süre için tersine bir tuzak var: paralel çağrılarda çocukların süre toplamı
+duvar saatinden uzun olabilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Bir bütçe incelemesi hangi maliyet sayısını görmeli?
+
+Yalnız oturum başına maliyeti değil, değer birimi başına maliyeti; ama onu da
+tek başına değil.
 
 Oturum başına maliyet, kullanıcıların tamamlamadığı bir özelliği kayırır ve
-birkaç adımda gerçek iş yapanı cezalandırır. @sec-ajan-degerlendirme aynı argümanı
-değerlendirme için *doğru* cevap başına maliyetle yaptı; burada bu, çözülen
-destek talebi başına, tamamlanan görev başına, kabul edilen öneri başına maliyet.
-Bütçe incelemesinde bunu toplam harcama ve trafik, başarı oranı ve istek ya da
-oturum başına maliyetle birlikte, "çözüldü" etiketinin nasıl doğrulandığını
-belirterek gösterin.
+birkaç adımda gerçek iş yapanı cezalandırır. @sec-ajan-degerlendirme aynı
+argümanı *doğru* cevap başına maliyetle yaptı. Burada bunun karşılığı çözülen
+destek talebi başına, tamamlanan görev başına ve kabul edilen öneri başına
+maliyet. Bütçe incelemesinde bunu toplam harcama ve trafik, başarı oranı ve
+istek ya da oturum başına maliyetle birlikte gösterin. “Çözüldü” etiketinin
+nasıl doğrulandığını da belirtin: TR-42'de ajanın kendi beyanı “çözüldü”
+derdi, iade sistemi ise “kayıt yok” diyordu.
 
-Bunu hesaplamak için sonucun izde olması gerekir; bu da kök span'de iki
-satırlık bir değişiklik. İhtiyaç duymadan önce ekleyin: kaydetmediğiniz bir boyuta göre
-gruplayamazsınız ve onu sonradan geri kazanmak, izleri ortak bir kimlik üzerinden
-başka bir sistemle birleştirmek demektir — o kimlik kaydedilmişse mümkün, ama bir
-pano süzgeci değil bir veri mühendisliği projesi.
+Bunu hesaplamak için sonucun izle aynı kimlik üzerinden birleşebilmesi
+gerekir. İhtiyaç duymadan önce ekleyin: kaydetmediğiniz bir boyuta göre
+gruplayamazsınız. Onu sonradan geri kazanmak, izleri ortak bir kimlik
+üzerinden başka bir sistemle birleştirmek demektir. O kimlik kaydedilmişse
+bu mümkündür, ama bir pano süzgeciyle yapılmaz; bir veri mühendisliği
+projesidir.
 :::
 
 ## Mülakat soruları {#sec-gozlemlenebilirlik-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, çoğu ise bu bölümün yerel iz hacmi deneyi ve OpenTelemetry
-belgelerindeki kavramlar üzerine yazıldı; hiçbiri belirli bir şirkete
-atfedilmiyor.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları @sec-metin-veri'de
+tanıtılan iki açık kaynakla (Chip Huyen'in *Introduction to Machine Learning
+Interviews* kitabı [@huyen2021interviews] ve *Machine Learning Interviews*
+deposu) karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor
+ve hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+özgün ölçümüne ya da temsilî TR-42 vakasına ait; hangisi olduğu yanında
+yazıyor.
+
+::: {.callout-note collapse="true"}
+## 1. Bir LLM ajanını izlemek, bir mikroservisi izlemekten nasıl farklı? · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Dağıtık izlemenin yeniden kullanılan kısmını, ajanlara
+özgü üç farktan ayırmak.
+
+**İdeal cevap.** Yapısal olarak büyük bir fark yok: span'ler, ebeveynler,
+bağlam yayılması ve mevcut arka uç olduğu gibi geçerli. Üç şey farklı. İçerik
+metindir ve büyüktür; içerik kaydedilirse hacme hâkim olur ve kişisel veri
+taşır. Maliyet bir özniteliktir; token sayıları paraya çevrilir. Başarılı bir
+span yanlış bir cevap içerebilir. Gündelik bir örnekle: bir destek asistanı
+“iade talebiniz açıldı” der, bütün çağrılar `OK` döner, ama talep hiç
+açılmamıştır. Bir mikroserviste `200 OK` çoğu zaman işin yapıldığını gösterir;
+bir ajanda yalnız çağrının döndüğünü gösterir.
+
+**Sık yapılan hata.** “Tamamen farklı, yeni bir araç gerekir” demek ya da tam
+tersine “hiçbir fark yok” deyip içerik ve sonuç sorununu atlamak.
+
+**Takip sorusu.** Bu farklardan hangisi örnekleme kararınızı etkiler?
+*İçerik: hacme ve mahremiyete hâkim olduğu için içerik ayrı bir yolda,
+sınırlı bir payda örneklenir.*
+
+**Gerçek hayatta.** Ekipler genellikle mevcut OpenTelemetry altyapısının üstüne
+GenAI ölçüm düzeneği ekler; ayrı bir izleme sistemi kurmaz.
 :::
 
-### Katmanı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Bütün span'ler başarılı, kullanıcı mutsuz. Ne eksik? · *Başlangıç · senaryo*
 
-**S: Bir LLM ajanını izlemek, bir mikroservisi izlemekten nasıl farklı?**
+**Ölçülen yetkinlik.** Taşıma katmanı başarısı ile iş sonucunu ayırmak.
 
-Yapısal olarak farklı değil; span'ler, ebeveynler, bağlam yayılması ve mevcut
-arka ucunuz olduğu gibi geçerli. Üç şey farklı: payload metin ve hacme hâkim,
-dolayısıyla ilginç öznitelik bir durum kodu değil, kilobaytlarca metin; maliyet
-bir öznitelik, çünkü token sayıları paraya çevriliyor ve ağaçta yukarı
-toplanıyor; ve başarılı bir span yanlış bir cevap içerebilir, dolayısıyla
-`status=OK` koşunun işe yaradığının kanıtı değil.
+**İdeal cevap.** Eksik olan, dış sistemdeki görev sonucu ve doğruluk sinyali.
+İz ne olduğunu kaydeder; talebin açılıp açılmadığını iş sistemi bilir,
+müşterinin memnun olup olmadığını da destek sistemi. Bu sinyalleri aynı koşu
+ve konuşma kimliğiyle ilişkilendiririm: kök span'e talep numarasını yazarım,
+iş sisteminden bir sonuç olayı ve sonradan gelen kullanıcı etkisini (yeniden
+yazdı mı?) konuşma kimliğiyle bağlarım. Yanıt bir işlemi iddia ediyorsa, o
+işlemin span'ini ve kaydını arayan bir kontrol eklerim.
 
-**S: Bir LLM span'ine ne koyardınız?**
+**Sık yapılan hata.** Prompt'ları kaydetmeyi önermek. İçerik, modelin ne
+söylediğini gösterir; işin yapılıp yapılmadığını göstermez.
 
-Temel alanlar: işlem adı, sağlayıcı, istenen *ve* cevaplayan model, süre, durum,
-kullanım sayaçları, bir konuşma kimliği ve kendi boyutlarınız — takım, özellik,
-ortam; kullanıcı kimliği gerekiyorsa takma adla — çünkü kaydetmediğiniz şeye
-göre gruplayamazsınız. Sonra prompt ve tamamlama içeriğinin isteğe bağlı
-olduğunu söyleyin: yalnızca politika izin veriyorsa, maskelenmiş ve süreli
-saklanır. Maliyetin token sayısından ibaret olmadığını — araç ve medya gibi ek
-kalemler olabileceğini — ve telemetri hacmini içerik, serileştirme ve indeks
-maliyetiyle ölçeceğinizi de ekleyin.
+**Takip sorusu.** Bu kontrolü kuyruk örneklemesine bağlayabilir misiniz?
+*Hayır; sonuç günler sonra gelebilir. İçeriksiz yol her izi tutmalı ve sonuç
+olayı sonradan bağlanmalı.*
 
-**S: Bu ne kadar telemetri üretecek?**
+**Gerçek hayatta.** Bu tür hatalar genellikle bir panodan değil, bir müşteri
+şikâyetinden öğrenilir. Bu yüzden konuşma kimliğinin destek sistemine
+yazılması gerekir.
+:::
 
-Bir sayıyla değil, bir yöntemle cevaplayın. Koşu başına span çarpı trafik, artı
-koşu başına bayt — ve içerik kaydediliyorsa baytlara prompt'ların hâkim olduğunu
-belirtin. Burada küçük prompt'larla beş koşuda koşu başına 4,8 span ve 3,2 KB
-ölçüldü. Bir senaryo olarak @sec-ozetleme'ün gerçekçi 890 token'lık
-prompt'larına ölçeklendiğinde aynı yapıyla koşu 6,2 KB
-oluyor ve içerik bunun %73,4'ü; 4.247 token'lık bağlamlarda 23,2 KB ve %93,0.
-Yani tahmin neredeyse tümüyle içeriği kaydedip kaydetmediğinize dayanıyor.
+::: {.callout-note collapse="true"}
+## 3. Bir LLM span'ine ne koyardınız? · *Orta · uygulama*
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+**Ölçülen yetkinlik.** Uzlaşım alanlarını kendi boyutlarından ve isteğe bağlı
+içerikten ayırmak.
 
-**S: Bir kullanıcı ajanın dün yanlış cevap verdiğini söylüyor. Anlatın.**
+**İdeal cevap.** Temel alanlar: işlem adı, sağlayıcı, istenen *ve* cevaplayan
+model, süre, durum, `finish_reasons`, giriş ve çıkış token sayıları ve konuşma
+kimliği. Sonra kendi boyutlarım: takım, özellik, ortam (Resource'ta) ve
+gerekiyorsa takma adlı kullanıcı kimliği; çünkü kaydetmediğim şeye göre
+gruplayamam. Prompt ve tamamlama içeriği isteğe bağlıdır: yalnız politika izin
+veriyorsa, maskelenmiş ve süreli saklanır. Kullandığım uzlaşım sürümünü
+(`v0.1.0` gibi) ölçüm düzeneğinin yanına yazarım.
 
-Önce destek talebinden konuşma kimliği; bu da o kimliğin yalnızca panoya değil,
-destek sistemlerine de ulaşması gerektiği anlamına geliyor. Sonra şikâyetten
-önceki koşu ve onun veri ve model sürümü; varsa model span'lerinden önce araç
-span'leri, çünkü ajanın *ne yaptığını* taramak *ne okuduğunu* taramaktan daha
-hızlı — ama yanlış cevap araçsız bir model adımından da gelebilir. Trajectory'nin saptığı
-ilk adımı bulun, çünkü yanlış cevap genellikle yanlış karardan birkaç adım sonra
-gelir. Sonra, kaydedilmişse, o span'in prompt'unu okuyun. Sonra olaydan
-maskelenmiş, tekrar üretilebilir bir regresyon testi çıkarın.
+**Sık yapılan hata.** Yalnız `gen_ai.request.model`'i kaydetmek ya da içerik
+kaydını varsayılan olarak açık bırakmak.
 
-**S: LLM izlemesi ekledikten sonra izleme faturanız üç katına çıktı. Neden?**
+**Takip sorusu.** Maliyeti bu span'den mi hesaplarsınız? *Token sayısından;
+ama fiyat tablosu izde değil koddadır ve araç, medya, önbelleğe yazım gibi ek
+kalemler olabilir. Örnekleme varsa token metriklerini kullanırım.*
 
-Büyük olasılıkla içerik yüzünden — ama faturayı kalemlerine ayırarak doğrulayın.
-Yapı küçük ve koşu başına kabaca sabit;
-prompt'lar öyle değil, bağlamla birlikte büyürler. Bu bölümün deneyinden
-yapılan izdüşüme göre, 301 token'lık prompt'lardan 4.247 token'lık prompt'lara
-geçmek, span sayısı aynı kalsa bile bir koşuyu 3,2 KB'den 23,2 KB'ye çıkarıyor.
-Çare, yapıyı her şeyde tutarken içeriği yalnızca sınırlı bir payda, açık bir
-amaç ve kısa saklama süresiyle tutmak.
+**Gerçek hayatta.** Çoğu hazır ölçüm düzeneği temel alanları doldurur; kendi
+boyutlarınızı eklemek ise size kalır.
+:::
 
-**S: Kişisel veriyi izlerinizden nasıl uzak tutarsınız?**
+::: {.callout-note collapse="true"}
+## 4. Bu ne kadar telemetri üretecek? · *Orta · sistem tasarımı*
 
-Önce içerik kaydını varsayılan olarak kapalı tutun. Sonra dışa aktarmadan önce,
-dışa aktarıcıyı saran bir katmanda ya da kendi ağınızdaki bir Collector'ın
-maskeleme (redaction) işlemcisinde maskeleyin; böylece maskeleme beş yerde beş
-farklı biçimde değil, bütün ölçüm düzenekleri için ortak bir yerde yapılır. Ama
-log'lar, istisnalar ve baggage bu yolun dışında kalabilir; telemetrinin bütün
-kanallarında hassas veri denetimi yapın. (Python SDK'sında span işlemcisinin bitiş kancası span'i
-değiştiremediği için temizlik orada yapılamaz.) Sonra insanların kaçırdığı iki şeyi söyleyin: telemetri, aynı verinin
-bir kopyası olduğu için veri tabanıyla aynı data residency ve saklama
-yükümlülüklerini devralır; içerik örneklemesi de saklanan veriyi azaltan bir
-mahremiyet önlemidir ama yükümlülüğü kaldırmaz — içerik kaydı açık bir amaç ve
-süreyle sınırlanmalı.
+**Ölçülen yetkinlik.** Hacmi bir yöntemle tahmin etmek ve baytı faturadan
+ayırmak.
 
-## 2026 alet çantası {#sec-gozlemlenebilirlik-araclar}
+**İdeal cevap.** Bir sayıyla değil, bir yöntemle cevaplarım: koşu başına span
+çarpı trafik, artı koşu başına bayt; içerik kaydediliyorsa baytlara prompt'ların
+hâkim olduğunu belirtirim. Bu bölümün özgün ölçümünde küçük prompt'larla beş
+koşuda koşu başına 4,8 span ve 3.167 bayt ölçüldü, %48,3'ü içerik. Senaryo
+olarak 890 token'lık prompt'lara ölçeklendiğinde aynı yapıyla koşu 6.163 bayt
+ve içerik %73,4; 4.247 token'lık bağlamlarda 23.238 bayt ve %93,0. Faturaya
+geçmek için ayrıca saklama süresi, örnekleme oranı, sıkıştırma ve satıcının
+ücretlendirme birimi (GB, span, olay) gerekir.
 
-Bu bölümün deneyi bir modelden başka bir şey gerektirmedi, dolayısıyla birinci
-tablonun tek satırı var. İkincisini bir menü olarak değil, bir katmanlanma olarak
-okuyun: OpenTelemetry SDK'sı zemin; ölçüm düzeneği paketleri (OpenTelemetry'nin kendi paketleri,
-OpenInference ve OpenLLMetry'nin `traceloop-sdk`'sı) onun üstünde oturuyor ve
-span'leri üretiyor; Phoenix, Langfuse ve LangSmith ise bunların ürettiğini
-saklayıp gösteren, arayüzlü arka uçlar. Beta ve 1.0 öncesi sürüm numaraları bir
-uyarı işaretidir ama bir projenin kararlılığını tek başına belirlemez; seçerken
-API uyumluluğunu, içerik kaydı varsayılanını, veri bölgesini ve bakım durumunu
-resmî belgelerden doğrulayın.
+**Sık yapılan hata.** Bayt sayısını doğrudan faturaya çevirmek ya da başka bir
+iş yükünün koşu başına baytını kendi trafiğine uygulamak.
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+**Takip sorusu.** İlk hafta neyi ölçersiniz? *İçerikli ve içeriksiz koşu başına
+bayt ve span, gerçek trafik karışımıyla; içerik kaydını açmadan önce.*
+
+**Gerçek hayatta.** Hacim tahmini çoğu zaman içerik kaydını açıp açmama
+kararının kendisidir.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Bir müşteri ajanın dün yanlış cevap verdiğini söylüyor. Ne yaparsınız? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Şikâyetten span'e giden yordamı adım adım uygulamak.
+
+**İdeal cevap.** Önce destek talebinden konuşma kimliğine giderim; bu kimliğin
+destek sistemine de yazılmış olması gerekir. Sonra şikâyetten önceki koşuyu
+bulurum. Yanıt bir işlemi iddia ediyorsa (TR-42'deki “talebiniz açıldı” gibi)
+önce o işlemin kaydına bakarım, sonra onu yazması gereken araç span'ine. Model
+span'lerinden önce araç span'lerini tararım, çünkü ajanın *ne yaptığını*
+taramak *ne okuduğunu* taramaktan hızlıdır; ama yanlış cevap araçsız bir model
+adımından da gelebilir. Ajanın adımlarındaki ilk sapmayı bulurum. Ancak sonra,
+kaydedilmişse, o span'in prompt'unu okurum. En sonda olaydan maskelenmiş,
+tekrar üretilebilir bir regresyon testi çıkarırım.
+
+**Sık yapılan hata.** Doğrudan prompt'a gitmek ya da ham izi teste
+kopyalamak.
+
+**Takip sorusu.** Bütün span'ler `OK` ve araç da çağrılmış, ama kayıt yok?
+*Araç dönüşünü kaydın kalıcı olmasından ayırırım: araç kuyruğa bırakıp `OK`
+dönmüş olabilir. Kuyruğu işleyen servisin kayıtlarına bakarım ve bağlamın
+kuyruktan geçirilmesini isterim.*
+
+**Gerçek hayatta.** Teşhis süresini en çok kısaltan şey genellikle yeni bir
+araç değil, konuşma kimliğinin destek sistemine yazılmasıdır.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. LLM izlemesi ekledikten sonra izleme faturanız üç katına çıktı. Neden? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Hacmin kaynağını ayırmak ve doğrulamak.
+
+**İdeal cevap.** Büyük olasılıkla içerik yüzünden, ama faturayı kalemlerine
+ayırarak doğrularım. Yapı küçüktür ve koşu başına kabaca sabittir; prompt'lar
+bağlamla birlikte büyür. Bu bölümün özgün ölçümünden yapılan izdüşüme göre 301
+token'lık prompt'lardan 4.247 token'lık prompt'lara geçmek, span sayısı aynı
+kalsa bile bir koşuyu 3.167 bayttan 23.238 bayta çıkarıyor. Satıcı span başına
+ücret alıyorsa neden başka olabilir: yeni ölçüm düzeneği her HTTP çağrısı için
+ek span üretiyor olabilir. Çare, yapıyı her şeyde tutarken içeriği yalnız
+sınırlı bir payda, açık bir amaç ve kısa saklama süresiyle tutmak.
+
+**Sık yapılan hata.** Kalemlere bakmadan örnekleme oranını düşürmek; bu, hata
+izlerini de kaybettirir.
+
+**Takip sorusu.** Hangi SDK ayarını önce kontrol edersiniz? *İçerik kaydının
+varsayılanını: bazı SDK'lar içeriği varsayılan olarak yazar.*
+
+**Gerçek hayatta.** Fatura sürprizi genellikle bir SDK'nın içerik kaydını
+varsayılan olarak açık getirmesinden çıkar.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. İz maliyetini nasıl azaltırsınız? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Maliyeti azaltırken teşhis gücünü korumak.
+
+**İdeal cevap.** Önce alanları sınırlarım: içeriği varsayılan olarak kapalı
+tutar, yapıyı her koşuda saklarım. Hassas veriyi kayıttan önce, dışa aktarma
+sınırında ayıklarım. İçeriği kuyruk örneklemesiyle küçük bir payda ve hatalı
+izlerde tutarım. Sonra nadir hata örneklerinin gerçekten korunup
+korunmadığını ayrıca denetlerim: TR-42 gibi `status=OK` olan yanlış koşular
+“hatalı izleri tut” kuralına takılmaz. Saklama süresini içerik için kısa, yapı
+için daha uzun tutarım.
+
+**Sık yapılan hata.** Bütün izlere tek bir rastgele örnekleme oranı uygulamak.
+Bu, maliyeti düşürür ama hem maliyet atfını hem nadir vakaları bozar.
+
+**Takip sorusu.** Maliyet atfını örneklemeden nasıl korursunuz? *İçeriksiz
+yolu örneklemeden tutarak ya da token sayaçlarından ve sağlayıcı faturasından
+hesaplayarak.*
+
+**Gerçek hayatta.** İki yollu düzen (içeriksiz her şey, içerikli küçük pay)
+yaygın bir başlangıç noktasıdır; ayrıntısı arka uca göre değişir.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Kişisel veriyi izlerinizden nasıl uzak tutarsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Maskelemeyi tek bir sınırda kurmak ve bütün kanalları
+sınamak.
+
+**İdeal cevap.** Önce içerik kaydını varsayılan olarak kapalı tutarım
+(`v0.1.0`'da `NO_CONTENT` varsayılan). Sonra dışa aktarmadan önce, dışa
+aktarıcıyı saran bir katmanda ya da kendi ağımdaki bir Collector'ın maskeleme
+(redaction) işlemcisinde maskelerim; böylece maskeleme bütün ölçüm düzenekleri
+için ortak bir yerde yapılır. Python SDK'sında span işlemcisinin bitiş kancası
+span'i değiştiremediği için temizlik orada yapılamaz. Log'lar, istisnalar ve
+baggage bu yolun dışında kalabilir; bütün kanallarda sentetik kişisel veriyle
+denetim yaparım. Araç sonuçları da adres taşıyabilir. Telemetri aynı verinin
+bir kopyası olduğu için veri tabanıyla aynı veri yerleşimi ve saklama
+yükümlülüklerini devralır; silme talebi iz arka ucuna da ulaşmalıdır.
+
+**Sık yapılan hata.** Maskelemeyi arka uçta yapmak; veri o noktada zaten
+iletilmiştir.
+
+**Takip sorusu.** Hiçbir sentetik değeri bulamadınız; maskeleme çalışıyor mu?
+*Bu yalnız bir başlangıç kanıtı. Maskelemenin kapsamını ve kaçırdıklarını
+ayrıca ölçerim.*
+
+**Gerçek hayatta.** Sızıntılar çoğu zaman span'lerden değil, istisna
+mesajlarından ve üçüncü taraf SDK'ların varsayılanlarından gelir.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Token harcamasını takıma ve özelliğe nasıl bağlarsınız? Kullanıcı kimliğini metrik etiketi yapar mısınız? · *İleri · uygulama*
+
+**Ölçülen yetkinlik.** Öznitelik mirası, baggage ve kardinalite arasındaki
+ödünleşimi bilmek.
+
+**İdeal cevap.** Span öznitelikleri miras alınmaz; kök span'e yazdığım alan alt
+span'lerde görünmez. Takım ve özellik gibi dışarı çıkması onaylanmış düşük
+hassasiyetli alanları kökte baggage'e koyar, bir `BaggageSpanProcessor` ile her
+span'e kopyalarım. Kullanıcı kimliğini baggage'e koymam, çünkü baggage dış
+çağrılarla sağlayıcıya ve üçüncü taraf araçlara da gider; onu süreç içi
+durumdan okuyan kendi span işlemcimle eklerim. Ortam Resource'a gider.
+Kullanıcı kimliğini metrik etiketi yapmam: her kullanıcı ayrı bir zaman
+serisi açar. Metriklere yalnız düşük kardinaliteli boyutlar girer.
+
+**Sık yapılan hata.** Kullanıcı kimliğini baggage'e koymak ya da kök span'e
+yazınca bütün ağaca yayıldığını sanmak.
+
+**Takip sorusu.** Baggage'in dışarı gittiğini nasıl doğrularsınız? *Dış
+çağrılardaki gerçek HTTP başlıklarını sınarım; gerekirse propagator'ı baggage
+eklemeyecek biçimde yapılandırırım.*
+
+**Gerçek hayatta.** Bazı arka uçlar öznitelikleri iz düzeyinde toplayıp miras
+izlenimi verir; başka bir arka uca geçince boyutlar kaybolur.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Ölçüm düzeneğinizdeki GenAI öznitelik adları bir sürümden sonra değişti. Ne yaparsınız? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Deneysel bir şartnameyle sürüm disipliniyle çalışmak.
+
+**İdeal cevap.** Önce hangi uzlaşım sürümünü hedeflediğimi ölçüm düzeneğinin
+yanındaki kayıttan bulurum. Sonra yeni sürümün sürüm notunu okurum: `v0.1.0`
+örneğin `gen_ai.client.token.usage` metriğini ayrı giriş ve çıkış
+histogramlarıyla değiştirdi. Panoları ve uyarıları bir geçiş süresi boyunca iki
+adı birden okuyacak biçimde güncellerim, sonra eski adı kaldırırım. Kullandığım
+SDK'nın hangi uzlaşım sürümünü ürettiğini ayrıca kontrol ederim.
+
+**Sık yapılan hata.** Sürüm kaydı tutmamak; o zaman hangi adın neden
+değiştiğini bulmak bir arkeoloji işine döner.
+
+**Takip sorusu.** Bu durumda uzlaşımları bırakıp kendi adlarınızı mı
+kullanırdınız? *Hayır; tek ortak sözlük onlar. Sürümü sabitler ve geçişe
+bütçe ayırırım.*
+
+**Gerçek hayatta.** `v0.1.0`'da hiçbir `gen_ai.*` özniteliği kararlı değil;
+ad değişikliği bir istisna değil, beklenen durum.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. İçerik kaydını varsayılan olarak kapalı tutmayı savundunuz. Hangi karşı örnek kararınızı değiştirirdi? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Kendi tasarım kararının sınırını görmek ve kanıtla
+güncellemek.
+
+**İdeal cevap.** Karşı örnek, içeriksiz izle teşhis edilemeyen ve sık
+tekrarlayan bir hata sınıfıdır. Örneğin yanlış cevaplar araç çağrılarından
+değil, modelin bir belgeyi yanlış okumasından geliyorsa span adları,
+durumlar ve `finish_reasons` yetmez. Bu durumda kararı tümden tersine
+çevirmem; içeriği o hata sınıfına ve o özelliğe sınırlı, maskelenmiş, kısa
+saklamalı ve erişimi kayıtlı bir payda açarım. Teşhis süresini ve içeriğe
+yapılan erişimleri ölçerek kararın işe yarayıp yaramadığını izlerim. TR-42 ise
+ters yönde bir kanıt: iki vaka da içerik olmadan teşhis edildi.
+
+**Sık yapılan hata.** “Mahremiyet her zaman kazanır” ya da “hata ayıklama her
+zaman kazanır” diyerek ödünleşimi yok saymak.
+
+**Takip sorusu.** İçeriği açtınız ve teşhis süresi değişmedi. Ne yaparsınız?
+*İçeriği yeniden kapatırım; kanıt, içeriğin bu hata sınıfında işe yaramadığını
+gösteriyor.*
+
+**Gerçek hayatta.** İçerik kaydı çoğu ekipte bir olaydan sonra geçici olarak
+açılır ve kapatılması unutulur; açma kararına bir bitiş tarihi koymak bu yüzden
+işe yarar.
+:::
+
+## Bu uygulama için araç seçimi {#sec-gozlemlenebilirlik-araclar}
+
+Bu bölümün özgün ölçümü bir modelden başka bir şey gerektirmedi; yığını yöntem
+notunda (`ollama` 0.24.0, `llama3.2:3b`, Python 3.14.5, Apple Silicon). Aşağıdaki
+tabloyu bir menü olarak değil, bir katmanlanma olarak okuyun. OpenTelemetry
+SDK'sı zemindir. Ölçüm düzeneği paketleri onun üstünde oturur ve span'leri
+üretir. Arayüzlü arka uçlar ise bunların ürettiğini saklar ve gösterir. Beta ve
+1.0 öncesi sürüm numaraları bir uyarı işaretidir, ama bir projenin
+kararlılığını tek başına belirlemez. Seçerken API uyumluluğunu, içerik kaydı
+varsayılanını, veri bölgesini ve bakım durumunu resmî belgelerden doğrulayın.
+
+| işlev | proje (PyPI sürümü) | ne zaman başvurursunuz |
 |:--|:--|:--|
-| `ollama` | 0.24.0 | ölçüm düzeneği kurulmuş ajan koşuları için `llama3.2:3b` servis ediyor |
+| span üretmek, işlemek, dışa aktarmak | `opentelemetry-sdk` 1.46.2 | diğer her şeyin üzerine kurulduğu satıcıdan bağımsız zemin |
+| otomatik ölçüm düzeneği | `opentelemetry-instrumentation` 0.67b2; GenAI paketleri ayrı (ör. `opentelemetry-instrumentation-openai-v2` 2.4b0) | çerçeveye ya da istemciye dokunmadan span üretmek; yayın öncesi sürüme dikkat |
+| baggage'i span özniteliğine kopyalamak | `opentelemetry-processor-baggage` 0.67b2 (`BaggageSpanProcessor`) | takım ve özellik boyutlarını her span'e taşımak |
+| çerçeveler için hazır ölçüm düzeneği | `openinference-instrumentation` 0.1.86 | yaygın ajan çerçevelerinde span'leri elle yazmamak |
+| LLM'e özgü varsayılanlarla sarmalama | `traceloop-sdk` 0.64.1 (OpenLLMetry) | hızlı başlangıç; içerik kaydı varsayılan olarak açık |
+| yerelde iz arayüzü | `arize-phoenix` 23.2.0 | neyin kaydedileceğini öğrenirken izleri yerelde görmek |
+| değerlendirme ve prompt yönetimi ekli izleme | `langfuse` 5.3.0 | izleri değerlendirme kümelerine bağlamak |
+| barındırılan izleme ve değerlendirme | `langsmith` 0.18.0 | zaten LangChain ya da LangGraph üzerine kuruyorsanız |
+| maskeleme ve kuyruk örneklemesi | OpenTelemetry Collector (contrib): redaction ve tail sampling işlemcileri | içeriği kendi ağınızda, dışa çıkmadan temizlemek ve seçmek |
 
-: Bu sayıların geldiği yığın. Python 3.14.5, Apple Silicon
-{tbl-colwidths="[24,16,60]"}
-
-Yukarıda kullanılmayan ama bilinmesi gerekenler:
-
-| proje | sürüm | ne zaman başvurursunuz |
-|:--|:--|:--|
-| `opentelemetry-sdk` | 1.45.2 | izleme SDK'sının kendisi; diğer her şeyin üzerine kurulduğu satıcıdan bağımsız zemin |
-| `opentelemetry-instrumentation` | 0.66b2 | otomatik ölçüm düzeneğinin altyapısı (`opentelemetry-instrument` komutu ve temel sınıflar); GenAI ölçüm düzenekleri ayrı paketler olarak yüklenir (ör. `opentelemetry-instrumentation-openai-v2`) — yayın öncesi sürüme dikkat, uzlaşımların kendi olgunluğuyla örtüşüyor |
-| `openinference-instrumentation` | 0.1.75 | Arize'ın LLM çerçeveleri için ölçüm düzeneği, OTel uyumlu |
-| `arize-phoenix` | 21.0.0 | yerelde çalıştırabileceğiniz açık kaynak bir iz arayüzü; neyin kaydedileceğini öğrenirken yararlı |
-| `langfuse` | 5.1.0 | değerlendirme ve prompt yönetimi ekli, LLM odaklı izleme |
-| `traceloop-sdk` | 0.62.4 | OpenLLMetry'nin SDK'sı, OTel'i LLM'e özgü varsayılanlarla sarmalıyor |
-| `langsmith` | 0.14.17 | LangChain'in barındırılan izleme ve değerlendirme platformunun istemcisi; zaten LangChain ya da LangGraph üzerine kuruyorsanız doğal seçim |
-
-: Daha geniş ekosistem; sürümler 3 Kasım 2026'da PyPI'de kontrol edildi {tbl-colwidths="[30,12,58]"}
+: Bu uygulama için araç seçimi; PyPI sürümleri 20 Aralık 2026'da kontrol edildi, Collector sürümü burada sabitlenmedi {tbl-colwidths="[26,34,40]"}
 
 ## Lab: ajan izini kurun ve bir arızayı izlerden başlayarak araştırın {#sec-gozlemlenebilirlik-lab}
 
-### Adım 1 — bir ajana uzlaşıma göre ölçüm düzeneği kurun
+Bu labda TR-42 akışının küçük bir kopyasını kuruyorsunuz: yerel bir model,
+sahte araçlar (`siparis_bul`, `gonderi_kontrol`, `iade_talebi_ac`) ve sahte bir
+iade sistemi. Gerçek müşteri verisi kullanmayın; bütün kayıtlar sentetik
+olsun.
 
-Model span'leri ve araç span'leri oluşturun: şartnamenin söylediği gibi
-adlandırılsınlar ve `gen_ai.operation.name`'i, istenen ve cevaplayan modeli, iki
-token sayısını ve bir konuşma kimliğini taşısınlar. Sağlayıcının vermediği bir
-cevaplayan model ya da kullanım alt kalemini uydurmayın; eksik alanları açıkça
-işaretleyin. Uzlaşımların hangi sürümüne (commit) göre kurduğunuzu kaydedin; öznitelik adları değiştiğinde bu bilgiyi
-arayacaksınız.
+### Adım 1: ajana uzlaşıma göre ölçüm düzeneği kurun
 
-### Adım 2 — kendi iz hacminizi ölçün
+Model span'leri ve araç span'leri oluşturun. Şartnamenin önerdiği gibi
+adlandırılsınlar ve `gen_ai.operation.name`'i, istenen ve cevaplayan modeli,
+`finish_reasons`'ı, iki token sayısını ve bir konuşma kimliğini taşısınlar.
+Sağlayıcının vermediği bir cevaplayan model ya da kullanım alt kalemini
+uydurmayın; eksik alanları açıkça işaretleyin. Uzlaşımların hangi sürümüne
+(`v0.1.0` ya da bir commit) göre kurduğunuzu kaydedin; öznitelik adları
+değiştiğinde bu bilgiyi arayacaksınız.
+
+### Adım 2: kendi iz hacminizi ölçün
 
 Farklı görev türlerinden ve prompt uzunluklarından örneklenmiş en az yirmi
-gerçekçi istek gönderin ve koşu başına span'i, koşu başına baytı ve içerik
+gerçekçi istek gönderin. Koşu başına span'i, koşu başına baytı ve içerik
 çıkarılmış hâldeki baytı kaydedin. Trafik dağılımınıza göre ağırlıklandırıp
-aylık bir tahmini belirsizlik aralığıyla verin. Bunu
-içerik kaydını açmadan *önce* yapın; böylece sayı faturayı sonradan açıklamak
-yerine kararı baştan yönlendirir.
+aylık hacmi bir belirsizlik aralığıyla verin. Hacmi faturaya çevirecekseniz
+saklama süresini, örnekleme oranını ve satıcının ücretlendirme birimini ayrı
+ayrı yazın. Bunu içerik kaydını açmadan *önce* yapın; böylece sayı faturayı
+sonradan açıklamak yerine kararı baştan yönlendirir.
 
-### Adım 3 — kendi boyutlarınızı ekleyin
+### Adım 3: kendi boyutlarınızı ekleyin
 
 Kullanıcı, takım, özellik, ortam. Önce hangi boyutların süreç ya da servis
-dışına çıkabileceğine karar verin. Dışarı çıkması onaylanmış düşük hassasiyetli
-alanları — örneğin takım ve özellik — kökte baggage'e koyun, bir
+dışına çıkabileceğine karar verin. Dışarı çıkması onaylanmış düşük
+hassasiyetli alanları (örneğin takım ve özellik) kökte baggage'e koyun, bir
 baggage span işlemcisi kurun ve her alt span'de göründüklerini doğrulayın.
 Görünmüyorlarsa işlemci eksiktir, çünkü span öznitelikleri kendiliğinden
 yayılmaz. Kullanıcı kimliğini, onu süreç içi durumdan okuyan ikinci bir span
-işlemcisiyle ekleyin (Python'da kökte ayarlanan bir `contextvars` değişkeni;
-bu, süreçten hiç çıkmaz). Ortam Resource'a gider.
+işlemcisiyle ekleyin (Python'da kökte ayarlanan bir `contextvars` değişkeni; bu
+değer süreçten hiç çıkmaz). Ortam Resource'a gider.
 
 Sonra baggage'in nereye gittiğini kontrol edin. Baggage, bağlamın ulaştığı her
-dış çağrıda bir HTTP başlığıyla yolculuk eder — model sağlayıcınıza ve üçüncü
-taraf araçlara giden çağrılar dâhil; yani baggage'e koyduğunuz her şeyi onlara
+dış çağrıda bir HTTP başlığıyla yolculuk eder; model sağlayıcınıza ve üçüncü
+taraf araçlara giden çağrılar dâhil. Yani baggage'e koyduğunuz her şeyi onlara
 da gönderirsiniz. Kullanıcı kimliğini oraya koymamanın nedeni bu. Span'leri
 dışa aktarmadan önce maskelemek bu yolu kapatmaz; o ayrı bir kanal. Takım ve
-özelliğin de dışarı çıkmasını istemiyorsanız yayıcıyı (propagator), baggage dış
-çağrılara enjekte edilmeyecek şekilde yapılandırın ve dış çağrılardaki gerçek
-HTTP başlıklarını sınayarak doğrulayın. Sonra bir günlük veri için
-özellik başına maliyeti çıkarın.
+özelliğin de dışarı çıkmasını istemiyorsanız yayıcıyı (propagator), baggage
+dış çağrılara eklenmeyecek şekilde yapılandırın ve dış çağrılardaki gerçek HTTP
+başlıklarını sınayarak doğrulayın. Sonra bir günlük veri için özellik başına
+maliyeti çıkarın.
 
-### Adım 4 — değer birimi başına maliyet üretin
+### Adım 4: değer birimi başına maliyet üretin
 
-Sonucu — çözüldü, terk edildi, aktarıldı (escalation: vaka bir insana ya da daha
-güçlü bir modele devredildi) — kök span'e ekleyin ve *çözülen* görev başına
-maliyeti yeniden hesaplayın. "Çözüldü" tanımını ve fiyatların kaynağını
-kaydedin. Oturum başına maliyete ve çözülen görev başına maliyete göre çıkan iki
+Sonucu (çözüldü, terk edildi, aktarıldı) bir sonuç olayı olarak konuşma
+kimliğiyle kaydedin.
+[**Aktarma**](#gloss-escalation){#term-escalation .term-ref}, vakanın bir
+insana ya da daha güçlü bir modele devredilmesidir; TR-42'de `insana_aktar`.
+“Çözüldü” etiketini ajanın kendi beyanından değil, sahte iade sistemindeki
+kayıttan ve kullanıcının yeniden yazmamasından türetin. *Çözülen* görev başına
+maliyeti hesaplayın; “çözüldü” tanımını ve fiyatların kaynağını kaydedin.
+Oturum başına maliyete ve çözülen görev başına maliyete göre çıkan iki
 sıralamayı karşılaştırın ve sıralama değişsin ya da değişmesin farkın nedenini
 yorumlayın.
 
-### Adım 5 — bir arıza enjekte edin ve ne olduğunu bilmeden bulun
+::: {#gloss-escalation .column-margin .term-gloss}
+**aktarma** (escalation): ajanın çözemediği ya da yetkisini aşan bir vakayı
+bir insana ya da daha güçlü bir modele devretmesi.
+[↩](#term-escalation){.term-back}
+:::
 
-Başka biri bir şeyi bozsun: bayat veri döndüren bir araç, düşürülmüş bir adım
-tavanı, kırpılmış bir prompt. Sonra izlerden başlayarak onu bulun ve tanı
-süresini ölçün. Tanı için eksik kalan span'leri, öznitelikleri ya da olay
-kayıtlarını listeleyin; o liste bu labın asıl çıktısı.
+### Adım 5: başarılı görünen bir hata enjekte edin ve ne olduğunu bilmeden bulun
 
-### Adım 6 — maskeleyin ve kanıtlayın
+Başka biri sistemde bir şeyi bozsun, ama hiçbir span hata döndürmesin. Üç
+seçenek: ajan `iade_talebi_ac`'ı atlasın ve yine de “talebiniz açıldı” desin
+(TR-42'nin A vakası); `iade_talebi_ac` bir numara döndürsün ama kaydı yazmasın
+(B vakası); ya da `gonderi_kontrol` bayat veri döndürsün. Sonra izlerden ve
+sahte iade sisteminden başlayarak hatayı bulun ve tanı süresini ölçün. Tanı
+için eksik kalan span'leri, öznitelikleri ya da olay kayıtlarını listeleyin; o
+liste bu labın asıl çıktısı.
+
+### Adım 6: maskeleyin ve kanıtlayın
 
 Dışa aktarmadan önce kişisel veriyi temizleyen bir adım ekleyin: dışa
 aktarıcıyı saran bir katman ya da kendi ağınızdaki bir Collector'ın maskeleme
 (redaction) işlemcisi. Python'da span işlemcisinin bitiş kancası işe yaramaz;
-span o noktada salt okunurdur. Sentetik
-bir e-posta adresi, telefon numarası, ad ve araç sonucu içeren istekler gönderin
-ve span, log, baggage ve Collector çıkışında hepsini arayın. Herhangi birini
-bulmak bir bulgu değil, başarısız bir adımdır; hiçbirini bulmamak ise yalnızca
-bir başlangıç kanıtıdır — maskelemenin kapsamını ve kaçırdıklarını (yanlış
-negatifleri) ayrıca ölçün.
+span o noktada salt okunurdur. Sentetik bir e-posta adresi, telefon numarası,
+ad, teslim adresi ve araç sonucu içeren istekler gönderin ve span, log,
+baggage ve Collector çıkışında hepsini arayın. Herhangi birini bulmak bir
+bulgu değil, başarısız bir adımdır. Hiçbirini bulmamak ise yalnız bir başlangıç
+kanıtıdır: maskelemenin kapsamını ve kaçırdıklarını (yanlış negatifleri)
+ayrıca ölçün.
 
 ### Neyi teslim edeceksiniz
 
-Trafiğinize ölçeklenmiş hâliyle, içerikli ve içeriksiz koşu başına span ve bayt
-sayılarınız; özelliğe göre çözülen görev başına maliyet tablosu; enjekte edilmiş
-arızanın tanı süresi ve eksik kalan ölçüm düzeneği; bütün kanallarda hassas veri
-denetiminin sonucu; ve telemetri için erişim ve saklama politikanız — içerikli
-izlerin kimin erişimine açık olduğu ve ne kadar tutulduğu.
+Trafiğinize ölçeklenmiş hâliyle içerikli ve içeriksiz koşu başına span ve bayt
+sayılarınız ve faturaya geçiş varsayımlarınız; özelliğe göre çözülen görev
+başına maliyet tablosu; enjekte edilmiş hatanın tanı süresi ve eksik kalan
+ölçüm düzeneği; bütün kanallarda hassas veri denetiminin sonucu; telemetri için
+erişim ve saklama politikanız (içerikli izlerin kimin erişimine açık olduğu ve
+ne kadar tutulduğu).
 
 ## Alıştırmalar {#sec-gozlemlenebilirlik-alistirmalar}
 
 1. **Faturadan önce hacim.** Bir iş yüküne ölçüm düzeneği kurun, içerikli ve
-   içeriksiz koşu başına span ve baytı ölçün ve aylık trafiğe ölçekleyin. Sonra
-   içerik örnekleme oranınıza karar verin ve gerekçeyi yazın.
+   içeriksiz koşu başına span ve baytı ölçün ve aylık trafiğe ölçekleyin.
+   Sonra içerik örnekleme oranınıza karar verin.
+   **Teslim:** bir hacim tablosu ve bir paragraflık gerekçe. **Başarı
+   ölçütü:** içerikli ve içeriksiz yol ayrı; saklama süresi, örnekleme oranı ve
+   ücretlendirme birimi varsayım olarak yazılmış; bayt ile fatura ayrı
+   satırlarda.
 
-2. **Takma adı bulun.** Barındırılan bir sağlayıcıya karşı bir hafta boyunca
-   `gen_ai.request.model` ve `gen_ai.response.model`'i kaydedin. Takma adın
-   hangi tarihli sürüme çözüldüğünü, `gen_ai.response.model`'in hafta içinde hiç
-   değişip değişmediğini ve değişseydi neyi fark edeceğinizi raporlayın.
+2. **Kaç kimlik gerekir?** Bir konuşmada iki koşu var ve her koşuda üç araç
+   çağrısı ile iki model çağrısı yapılıyor. Kaç farklı kimlik düzeyi ve kaç
+   kimlik gerekir? **Teslim:** kimlik tablosu ve iki izin span ağacı
+   çizimi. **Başarı ölçütü:** konuşma, koşu (iz) ve çağrı (span) düzeyleri ayrı
+   tutulmuş; aynı koşuya ait olaylar ham mesaj olmadan, yalnız kimliklerle
+   bağlanıyor. (Kontrol için: üç düzey; bir konuşma kimliği, iki iz kimliği ve
+   ajan span'leri dâhil on iki span kimliği.)
 
-3. **Çözülen görev başına maliyet.** Özelliklerinizin iki sıralamasını üretin —
-   oturum başına maliyete göre ve çözülen görev başına maliyete göre. Yer
-   değiştiren her özelliği açıklayın.
+3. **Takma adı bulun.** Barındırılan bir sağlayıcıya karşı bir hafta boyunca
+   `gen_ai.request.model` ve `gen_ai.response.model`'i kaydedin.
+   **Teslim:** takma adın hangi tarihli sürüme çözüldüğünü, hafta içinde
+   değişip değişmediğini gösteren kısa bir rapor. **Başarı ölçütü:**
+   sağlayıcının `response.model`'i nasıl doldurduğu belgesinden doğrulanmış;
+   değişseydi bunu hangi panoda ve kaç gün içinde göreceğiniz yazılmış.
 
-4. **Arızayı bilmeden hata ayıklama, süreli.** Bir meslektaşınız bir arıza
-   enjekte etsin. Yalnızca izi kullanarak bulun ve süreyi kaydedin. Keşke kursaydım dediğiniz
-   ölçüm düzeneğini ekledikten sonra tekrarlayın ve karşılaştırın.
+4. **Çözülen görev başına maliyet.** Özelliklerinizin iki sıralamasını üretin:
+   oturum başına maliyete göre ve çözülen görev başına maliyete göre.
+   **Teslim:** iki sıralama ve yer değiştiren her özellik için bir açıklama.
+   **Başarı ölçütü:** “çözüldü” etiketi ajanın beyanından değil, bağımsız bir
+   kayıttan türetilmiş.
 
-5. **Maskeleme sınaması.** Ölçüm düzeneği kurulmuş yolunuzdan sentetik kişisel
-   veri — e-posta, telefon, ad — içeren istekler gönderin ve span, log, baggage
-   ve Collector çıkışında hepsini arayın. Biri bile bulunuyorsa maskelemeniz
-   yanlış yerde; hiçbiri bulunmuyorsa bu bir başlangıç kanıtıdır, kapsamı ayrıca
-   ölçün.
+5. **Başarılı görünen hatayı bilmeden bulun, süreli.** Bir arkadaşınız lab'daki
+   üç hatadan birini size söylemeden enjekte etsin. Yalnız izi ve iş kaydını
+   kullanarak bulun ve süreyi kaydedin. Keşke kursaydım dediğiniz ölçüm
+   düzeneğini ekledikten sonra tekrarlayın. **Teslim:** iki tanı süresi ve
+   eklenen alanların listesi. **Başarı ölçütü:** ikinci deneme daha kısa ve
+   eklenen her alanın hangi soruyu cevapladığı yazılmış.
 
-6. **Uzlaşım kayması.** Kullandığınız bir ölçüm düzeneği kütüphanesini alın ve GenAI
-   uzlaşımlarının hangi sürümünü hedeflediğini bulun. Öznitelik adlarını mevcut
-   şartnameyle karşılaştırın ve neyin bozulacağını listeleyin.
+6. **Maskeleme sınaması.** Ölçüm düzeneği kurulmuş yolunuzdan sentetik kişisel
+   veri (e-posta, telefon, ad, teslim adresi) içeren istekler gönderin ve span,
+   log, baggage ve Collector çıkışında hepsini arayın. **Teslim:** kanal başına
+   bulgu tablosu. **Başarı ölçütü:** hiçbir kanalda sentetik değer yok ve
+   maskelemenin kaçırma oranı ayrı bir örneklemle ölçülmüş.
 
-7. **Hataları gözeten örnekleme.** Başarılı koşuların %5'inin ve arızalı
-   koşuların içeriğini yalnızca izinli, maskelenmiş ve kısa süreli olarak
-   tutan bir içerik örneklemesi uygulayın. Kaçırılan arızalı koşuların ve
-   içeriğe yapılan erişimlerin sayısını raporlayın.
+7. **Uzlaşım kayması.** Kullandığınız bir ölçüm düzeneği kütüphanesini alın ve
+   GenAI uzlaşımlarının hangi sürümünü hedeflediğini bulun. Öznitelik ve
+   metrik adlarını `v0.1.0` sürüm notuyla karşılaştırın. **Teslim:** bozulacak
+   panoların ve uyarıların listesi. **Başarı ölçütü:** her değişiklik sürüm
+   notundaki bir maddeye bağlanmış.
+
+8. **Hataları gözeten örnekleme.** Başarılı koşuların %5'inin ve hatalı
+   koşuların içeriğini yalnız izinli, maskelenmiş ve kısa süreli olarak tutan
+   bir içerik örneklemesi uygulayın. **Teslim:** yapılandırma ve bir haftalık
+   sayımlar. **Başarı ölçütü:** kaçırılan hatalı koşu sayısı ve içeriğe
+   yapılan erişimler raporlanmış; `status=OK` olan yanlış koşuların bu yolla
+   yakalanmadığı ve nasıl yakalanacağı yazılmış.
+
+9. **Şikâyetten sürüm testine.** TR-42'nin A vakasından maskelenmiş ve tekrar
+   üretilebilir bir regresyon testi yazın: sahte araç yanıtları sabit, beklenen
+   koşul açık. **Teslim:** test dosyası ve bir paragraflık açıklama. **Başarı
+   ölçütü:** test, ajan `iade_talebi_ac`'ı atladığında başarısız, çağırıp kaydı
+   oluşturduğunda başarılı. @sec-uretim-degerlendirme bu testi bir sürüm
+   kapısına bağlıyor.
 
 ## Daha derine {#sec-gozlemlenebilirlik-derinlesme}
 
-Okumadan önce: işlettiğiniz bir sistemden bir iz açın ve yalnızca ondan "bu istek
-neye mal oldu?" sorusunu cevaplamayı deneyin. Cevaplayıp cevaplayamamanız bu
-bölümün konusunun tamamı.
+Okumadan önce işlettiğiniz bir sistemden bir iz açın ve yalnız ondan iki soruyu
+cevaplamayı deneyin: “Bu istek neye mal oldu?” ve “Bu istek işini yaptı mı?”
+Birincisini cevaplayıp ikincisini cevaplayamıyorsanız bu bölümün konusunu
+buldunuz.
 
-Bu bölüm hiçbir makaleye atıf vermiyor, dolayısıyla alışıldık iki tablo yerine
-tek bir tablo var. Burada birincil kaynak şartname ve o da sürekli değişiyor.
-Yukarıda aktarılan orana güvenmek yerine kararlılık rozetlerini kendiniz
-kontrol edin; o oran belirli bir günde, commit kaydedilmeden sayıldı. Kendi
-uygulamanızda kullandığınız commit'e ya da sürüme bağlantı verin ve her
-öznitelik ve metrik için o revizyondaki kararlılık durumunu kaydedin; aşağıdaki
-bağlantı güncel belgeyi yeniden kontrol etmek içindir.
+**İlk önce bunlar**
+
+- **[Traces](https://opentelemetry.io/docs/concepts/signals/traces/)** ·
+  OpenTelemetry · dokümantasyon · başlangıç. İz ile span arasındaki ilişkiyi,
+  span bağlamını ve span bağlantılarını kısa örneklerle anlatıyor. Bu bölümdeki
+  hiyerarşi şekli bu modeli varsayıyor.
+- **[Sampling](https://opentelemetry.io/docs/concepts/sampling/)** ·
+  OpenTelemetry · dokümantasyon · başlangıç. Baş ve kuyruk örneklemesini ve
+  hangi kayıtların kaybolabileceğini tartışıyor. Okurken TR-42'yi düşünün:
+  hatasız ama yanlış bir koşu hangi kuralla tutulurdu?
+- **[semantic-conventions-genai `v0.1.0`](https://github.com/open-telemetry/semantic-conventions-genai/releases/tag/v0.1.0)**
+  · OpenTelemetry · sürüm notu · orta. İlk etiketli sürüm ve önceki adlardan
+  ne değiştiği. Kararlılık rozetlerini kendiniz kontrol edin ve kullandığınız
+  sürümü kaydedin.
+
+**Uygulama yapmak isteyenler için**
+
+- **[The trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/)**
+  · OpenTelemetry · şartname · orta. Span işlemcilerinin ve dışa aktarıcıların
+  tanımlandığı yer. Maskelemenin hangi kancada yapılabileceğini ve span'in
+  nerede hâlâ değiştirilebildiğini buradan okuyun.
+- **[Redaction processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/redactionprocessor)**
+  · OpenTelemetry Collector · kod deposu · orta. İçeriği kendi ağınızda, dışa
+  çıkmadan temizleyen işlemci. Lab'ın 6. adımında kullanın.
+- **[`arize-phoenix`](https://github.com/Arize-ai/phoenix)** · Arize · kod
+  deposu · başlangıç. Yerelde çalıştırabileceğiniz bir iz arayüzü; neyi
+  kaydetmiş olmayı dileyeceğinizi öğrenmenin ucuz yolu.
+- **[OpenLLMetry: Privacy](https://www.traceloop.com/docs/openllmetry/privacy/traces)**
+  · Traceloop · dokümantasyon · başlangıç. İçeriğin varsayılan olarak
+  kaydedildiği bir SDK'da kaydın nasıl kapatılacağı. Kendi SDK'nızın
+  varsayılanını bu sayfayla karşılaştırın.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Dapper, a Large-Scale Distributed Systems Tracing Infrastructure](https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/)**
+  · Sigelman vd. · teknik rapor · orta [@sigelman2010dapper]. Dağıtık
+  izlemenin span, ağaç ve örnekleme kavramlarının kaynaklarından biri.
+  Örneklemenin düşük ek yükü nasıl sağladığına bakın.
+- **[AgentOps: Enabling Observability of LLM Agents](https://arxiv.org/abs/2411.05285)**
+  · Dong, Lu ve Zhu · makale · orta [@dong2024agentops]. Mevcut araçlara
+  dayanarak bir ajanın yaşam döngüsü boyunca hangi yapıtların izlenmesi
+  gerektiğini sınıflandırıyor. Kendi izinizde eksik kalan kategorileri bulmak
+  için kullanın.
+- **[Trace Context](https://www.w3.org/TR/trace-context/)** · W3C · standart ·
+  ileri. `traceparent` ve `tracestate` başlıklarının tanımı; bağlamın süreçler
+  arasında nasıl taşındığının kesin metni.
+
+**Bu bölümdeki iddiaların diğer kaynakları.** Aşağıdaki tablo, yukarıda
+seçilmeyen birincil kaynakları listeliyor.
 
 | kaynak | ne olduğu |
 |:--|:--|
-| [`semantic-conventions-genai`](https://github.com/open-telemetry/semantic-conventions-genai) | şartnamenin kendisi, güncel yerinde (yeniden kontrol bağlantısı); herhangi bir öznitelik adına bel bağlamadan önce kararlılık rozetlerini okuyun ve kullandığınız commit'i kaydedin |
-| [OpenTelemetry tracing concepts](https://opentelemetry.io/docs/concepts/signals/traces/) | span'ler, bağlam yayılması ve yukarıdaki her şeyin sizde zaten olduğunu varsaydığı model |
-| [The trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/) | span işlemcilerinin ve dışa aktarıcıların tanımlandığı yer — maskelemenin dışa aktarmadan önce yapılabileceği kancalar ve hangisinde span'in hâlâ değiştirilebildiği |
-| [Sampling](https://opentelemetry.io/docs/concepts/sampling/) | şartnamenin tanımladığı hâliyle baş ve kuyruk örneklemesi; hatalı izleri seçerek tutmanızı sağlayan şey kuyruk örneklemesi |
-| [`opentelemetry-python`](https://github.com/open-telemetry/opentelemetry-python) | SDK ve bir span işlemcisinin gerçekte neye benzediğini okuyacağınız yer |
-| [`openinference`](https://github.com/Arize-ai/openinference) | span'leri elle yazmamayı tercih ettiğinizde, yaygın ajan çerçeveleri için hazır ölçüm düzeneği |
-| [`arize-phoenix`](https://github.com/Arize-ai/phoenix) | yerelde çalıştırabileceğiniz bir iz arayüzü; neyi kaydetmiş olmayı dileyeceğinizi öğrenmenin en ucuz yolu |
-| [`langfuse`](https://github.com/langfuse/langfuse) / [`openllmetry`](https://github.com/traceloop/openllmetry) | değerlendirme ekli LLM'e özgü izlemeye iki yaklaşım; @sec-uretim-degerlendirme'e geçiş noktası da burası |
-| [LangSmith observability](https://docs.langchain.com/langsmith/observability) | LangChain'in barındırılan, ticari karşılığı; izleri değerlendirmede kullanılan veri kümelerine nasıl çevirdiğini görmek için okuyun |
+| [`semantic-conventions-genai`](https://github.com/open-telemetry/semantic-conventions-genai) | şartnamenin kendisi, güncel yerinde; herhangi bir öznitelik adına bel bağlamadan önce kararlılık rozetlerini okuyun |
+| [`opentelemetry-python`](https://github.com/open-telemetry/opentelemetry-python) | SDK ve bir span işlemcisinin gerçekte neye benzediği |
+| [`openinference`](https://github.com/Arize-ai/openinference) | yaygın ajan çerçeveleri için hazır ölçüm düzeneği |
+| [`langfuse`](https://github.com/langfuse/langfuse) / [`openllmetry`](https://github.com/traceloop/openllmetry) | değerlendirme ekli LLM'e özgü izlemeye iki yaklaşım; @sec-uretim-degerlendirme'e geçiş noktası |
+| [LangSmith observability](https://docs.langchain.com/langsmith/observability) | LangChain'in barındırılan, ticari karşılığı; izleri değerlendirme kümelerine nasıl çevirdiğini görmek için |
 
-: Bu bölümün ötesi {tbl-colwidths="[42,58]"}
+: Birincil kaynaklar; bağlantılar 20 Aralık 2026'da kontrol edildi {tbl-colwidths="[42,58]"}
 
 ## Akılda kalması gerekenler {#sec-gozlemlenebilirlik-ozet}
 
-- **Bir ajan izi, üç farkla, bir dağıtık izdir.** Payload metin ve içerik
-  kaydedildiğinde hacme hâkim; maliyet sonradan akla gelen bir şey değil bir
-  öznitelik, çünkü token sayıları paraya çevriliyor ve yukarı toplanıyor; ve
-  arıza çoğu zaman bir hata değil, dolayısıyla `status=OK` olan bir span
-  kendinden emin ama yanlış bir cevabı ya da tavanına çarpmış bir koşuyu
-  tutabilir.
+- **“Bütün çağrılar başarılı” ile “iş sonucu doğru” farklı iddialardır.**
+  TR-42'de bütün span'ler `OK` iken talep kaydı yoktu: ya araç hiç çağrılmadı
+  ya da `OK` dönüp kaydı oluşturmadı. İz birinci iddiayı kanıtlar. İkincisi
+  için izi iş sistemindeki kayıtla aynı kimlik üzerinden birleştirin ve yanıt
+  bir işlemi iddia ediyorsa o işlemin kaydını arayın.
 
-- **GenAI uzlaşımları taşındı ve çoğu kararsız.** Artık ana `semantic-conventions`
-  deposundan ayrılarak `open-telemetry/semantic-conventions-genai` içinde
-  yaşıyorlar. 27 Ağustos 2026'da commit kaydedilmeden yapılan sayımda span
-  belgesindeki işaretli kalemlerin **286'sı `Development`, 22'si `Stable`**
-  idi ve kararlı olanların arasında hiçbir `gen_ai.*` özniteliği yoktu; depoda
-  hâlâ etiketlenmiş bir sürüm yok. Kullanın (tek paylaşılan sözlük onlar), ama
-  kullandığınız commit'i ya da sürümü sabitleyin ve kaydedin.
+- **Beş birimi ayrı tutun.** Süre (ilk token ms, toplam s), kullanım (giriş ve
+  çıkış token), kullanıcı etkisi (çözüldü mü, yeniden yazdı mı), izin (hangi
+  rol hangi aracı çağırabilir) ve nihai durum (kayıt var mı) farklı yerlerde
+  durur. Birini ötekinden türetmeye çalışmayın. Token'ı yalnız model
+  span'lerinden toplayın; paralel çağrılarda çocuk sürelerinin toplamı duvar
+  saati değildir.
 
-- **Span adları serbest metin değil, kalıplıdır.** İncelenen revizyonda bir model
-  çağrısı için `{işlem} {model}`, bir araç çağrısı için `execute_tool
-  {tool.name}`, bir ajan için `invoke_agent {agent.name}`. Adları uyguladığınız
-  revizyona göre koymak, başkasının hazırladığı bir panonun sizin izlerinizle de
-  çalışmasını sağlar.
+- **Şikâyetten span'e bir yordam izleyin.** Konuşma kimliği, koşu, önce nihai
+  durum ve araç span'leri, sonra ilk sapan adım, ancak sonra içerik ve en sonda
+  maskelenmiş bir regresyon testi. Konuşma kimliği destek sistemine de
+  yazılmazsa yordamın ilk adımı kopar.
 
-- **İstenen modelin yanı sıra cevaplayan modeli de kaydedin.** Bir takma adın
-  arkasındaki sürüm sessizce değiştiğinde istenen model aynı kalır, cevaplayan
-  model değişebilir (@sec-gecit'nin problemi) — sağlayıcı bu alanı gerçek bir
-  sürümle dolduruyorsa. Alanları sağlayıcının verdiği ayrıntı düzeyinde
-  yorumlayın.
+- **Bir ajan izi, üç farkla, bir dağıtık izdir.** İçerik metindir ve
+  kaydedildiğinde hacme hâkim olur; maliyet bir özniteliktir; arıza çoğu zaman
+  bir hata olarak görünmez. Geri kalan her şey (bağlam yayılması, örnekleme,
+  dışa aktarıcılar) zaten elinizde.
 
-- **@sec-servis'in ölçümlerinin kullanıcıya görünen yüzleri standart
-  metriklerdir.** `gen_ai.server.time_to_first_token` ve
-  `gen_ai.server.time_per_output_token` şartnamede yer alıyor; TTFT'yi ve token
-  başına süreyi bir pano olarak izleyebilirsiniz. Ama bunlar prefill/decode
-  ayrımını vermez — TTFT kuyruğu da içerir — ve yalnızca kendi işlettiğiniz bir
-  model sunucusundan gelir; prefill ve kuyruk için ek sunucu ölçümleri gerekir,
-  barındırılan bir API'de yalnızca istemci tarafını görürsünüz.
+- **Koşu başına bir iz, koşular boyunca tek bir konuşma kimliği.** Konuşma
+  kimliği uygulamanın zaten bildiği bir kimlikten gelmeli; iz kimliği ya da
+  rastgele bir değerle doldurulmamalı. Kuyruk ve süreç sınırlarında bağlamı
+  açıkça taşıyın.
 
-- **İçerik kaydını açmadan önce telemetri hacmini tahmin edin.** Beş kısa koşuda
-  ölçüldü: **koşu başına 4,8 span ve 3.167 bayt**, bunun **%48,3'ü prompt ve
-  tamamlama metni** — ve bu, 301 token'lık prompt'lardaydı. Ölçüm dışı bir
+- **İçerik kaydını açmadan önce telemetri hacmini ölçün.** Özgün ölçümde beş
+  kısa koşu **koşu başına 4,8 span ve 3.167 bayt** tuttu; bunun **%48,3'ü
+  prompt ve tamamlama metniydi** ve prompt'lar 301 token'dı. Ölçüm dışı bir
   senaryo olarak, yapı sabit tutulup metin @sec-ozetleme'ün gerçekçi 890
   token'ına ölçeklendiğinde 6.163 bayt ve **%73,4 içerik**; @sec-servis'in
   4.247 token'lık prompt'unda **%93,0**. [Prompt'ları kaydedip kaydetmemek iz
-  hacmini dört ila on dört kat değiştirebilen bir karardır;]{.hl} gerçek
-  faturayı kendi trafiğinizde ölçün.
+  hacmini dört ila on dört kat değiştirebilen bir karardır;]{.hl} ama bayt
+  fatura değildir. Faturayı ancak saklama süresi, örnekleme oranı ve
+  ücretlendirme birimi gibi açık varsayımlarla tahmin edebilirsiniz.
 
-- **İçeriği örneklemek bir maliyet önlemi ve bir mahremiyet önlemidir, ama
+- **İçeriği örneklemek hem bir maliyet hem bir mahremiyet önlemidir, ama
   mahremiyet yükümlülüğünü kaldırmaz.** Her koşuda içeriksiz yapı; içerik
-  yalnızca sınırlı bir payda, açık bir amaç, erişim kuralı ve saklama süresiyle.
-  Örnekleyici izleri bütün olarak tuttuğu ya da attığı için bu, bütün izler için
-  içeriği silinmiş bir yol ve buna ek olarak kuyruk örneklemeli, maskelenmiş bir
-  yol gerektirir. Maliyeti izlerden hesaplıyorsanız içeriksiz yol her izi
-  tutmalı ya da örneklenmemiş sayaçları ve faturayı kullanın. İçerik kaydını
-  varsayılan olarak kapalı tutun ve dışa aktarmadan önce ortak bir yerde
-  maskeleyin — ama log, istisna ve baggage kanallarını da sınayın. Telemetri,
-  kopyaladığı veri tabanıyla aynı data residency ve saklama yükümlülüklerini
-  devralır.
+  yalnız sınırlı bir payda, açık bir amaç, erişim kuralı ve saklama süresiyle.
+  Örnekleyici izleri bütün olarak tuttuğu ya da attığı için bu, içeriği
+  silinmiş bir yol ve buna ek olarak kuyruk örneklemeli, maskelenmiş bir yol
+  gerektirir. İçerik kaydını varsayılan olarak kapalı tutun, dışa aktarmadan
+  önce ortak bir yerde maskeleyin ve log, istisna ve baggage kanallarını da
+  sınayın. Telemetri, kopyaladığı veri tabanıyla aynı veri yerleşimi ve
+  saklama yükümlülüklerini devralır (@sec-yonetisim).
 
-- **Kendi boyutlarınız yalnızca kök span'e değil, her span'e ulaşmalı.** Span
-  öznitelikleri miras alınmaz; onları bir span işlemcisiyle her span'e
-  kopyalayın. Takım, özellik ve ortam gibi düşük hassasiyetli boyutları taşıyın;
-  baggage'e yalnızca dışarı çıkması onaylanmış alanları koyun. Kullanıcı
-  kimliği gerekiyorsa takma adlı ve erişimi sınırlı tutulsun; metrik
-  etiketlerine yalnızca düşük kardinaliteli boyutlar girsin. Ortam Resource'a
-  gider; görev sonucu kök span'e yazılabilir ya da sonradan koşu kimliğiyle
-  ilişkilendirilebilir. Bir bütçe incelemesine toplam harcamayı ve *çözülen
-  görev* başına maliyeti birlikte götürün.
+- **Kendi boyutlarınız her span'e ulaşmalı.** Span öznitelikleri miras alınmaz;
+  onları bir span işlemcisiyle her span'e kopyalayın. Baggage'e yalnız dışarı
+  çıkması onaylanmış alanları koyun; kullanıcı kimliği gerekiyorsa takma adlı
+  olsun ve baggage'e girmesin. Metrik etiketlerine yalnız düşük kardinaliteli
+  boyutlar girsin. Bir bütçe incelemesine toplam harcamayı ve bağımsız bir
+  kayıtla doğrulanmış *çözülen görev* başına maliyeti birlikte götürün.
 
-- **İzleme size ne olduğunu söyler, iyi olup olmadığını kendiliğinden değil.**
-  Kalite, sadakat ve güvenlik değerlendirme katmanına aittir ve izlere puan
-  olarak iliştirilir. Yeşil span'lerle dolu bir pano, kendinden emin biçimde
-  yanlış cevaplar veren bir üründe de pekâlâ görülebilir.
+- **GenAI uzlaşımları taşındı, ilk sürümünü çıkardı ve hâlâ deneysel.**
+  `open-telemetry/semantic-conventions-genai` deposunun ilk etiketli sürümü
+  `v0.1.0` (21 Kasım 2026). Bu sürümde bütün GenAI belgeleri `Development` ve
+  hiçbir `gen_ai.*` özniteliği kararlı değil; Ağustos 2026 sayımında da span
+  belgesindeki işaretli kalemlerin **286'sı `Development`, 22'si `Stable`**
+  idi. Kullanın, ama sürümü sabitleyin ve kaydedin. İstenen modelle cevaplayan
+  modeli birlikte kaydedin; sessiz bir model yükseltmesini ancak ikisi birlikte
+  gösterir.
+
+- **İzleme size ne olduğunu söyler, iyi olup olmadığını kendiliğinden
+  söylemez.** Kalite, sadakat ve güvenlik değerlendirme katmanına aittir ve
+  izlere puan ya da sonuç olayı olarak iliştirilir. Yeşil span'lerle dolu bir
+  pano, kendinden emin biçimde yanlış cevaplar veren bir üründe de pekâlâ
+  görülebilir.
+
+Bölümün başındaki müşteriye dönün. “Talebim açıldı dendi ama hiçbir haber
+yok.” şikâyeti artık bir yordamın girdisi: konuşma kimliğinden koşuya,
+koşudan eksik ya da yanıltıcı span'e, oradan iade sistemindeki kayda. Ama tek
+bir şikâyeti çözmek, aynı hatanın bir sonraki sürümde geri gelmeyeceğini
+göstermez. @sec-uretim-degerlendirme bu izden çıkan testi bir sürüm kapısına
+bağlıyor ve bir değişikliğin gerçekten kötüleştirip kötüleştirmediğini, hiçbir
+şey değişmediğinde bile oynayan puanların arasından nasıl ayırt edeceğimizi
+soruyor.
+
+*Bu bölümün İngilizce sürümü: [Chapter 34 — Observability for Agents](../../en/chapters/34-observability.html).*

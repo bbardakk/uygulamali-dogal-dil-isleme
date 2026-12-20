@@ -501,6 +501,33 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **29:** 29'daki “@sec-cok-ajanli'in okuma ağırlıklı durumu, yani fan-out” göndermesi geçerli (28.2'de fan-out adı geçiyor). 28'in kapanış paragrafı 29'a bağımsız / bağımlı alt sorular üzerinden geçiyor.
 - **30, 33, 34, 36:** 30 ve 36'nın 28'e göndermeleri (dağıtık izler, handoff'lar) geçerli. 28, 33'teki `-yeniden-deneme` çapasına parantez içinde gönderiyor.
 
+### 29 · Ajan Tabanlı RAG
+
+- **Yeni kütüphane derlemi belgeleri** (koordinatörün K11'den başla notuna göre). Diğer bölümler aynı kimlikleri kullanırsa metin birebir şu olmalı:
+  - **K11:** “Masal saati 19 Aralık 2026 Cumartesi 10.30–11.30 arasında Merkez Kütüphane çocuk bölümünde yapılacaktır; 5–8 yaş arası çocuklar ebeveynleriyle katılabilir.”
+  - **K12:** “Merkez Kütüphane'ye kampüs ring hattı R1 ve 42 numaralı belediye otobüsü gider; en yakın durak Kütüphane Meydanı'dır. Hafta sonu ring seferleri saat başı yapılır.”
+  - **K13:** “Mühendislik Fakültesi Kütüphanesi'ne kampüs ring hattı R2 ve 115 numaralı belediye otobüsü gider; en yakın durak Mühendislik Kapısı'dır.”
+  - **K14:** “Kaynak tarama atölyesi 18 Aralık 2026 Cuma 15.00'te Mühendislik Fakültesi Kütüphanesi'nde yapılacaktır.”
+  - **K15:** “Grup çalışma odaları tek seferde en fazla 3 saat ayrılabilir.” Yalnız metinde geçiyor, kodda yok.
+  - CROSS_CHAPTER_NOTES'a eklenmesi önerilir.
+- **28:**
+  - K11, 28'deki masal saatiyle (19 Aralık Cumartesi, 10.30–11.30, 5–8 yaş) hizalandı.
+  - 28'deki MF cumartesi robot atölyesi, K5'teki “MF cumartesi ve pazar kapalı” bilgisiyle çelişiyor. 28'in editörü kontrol etmeli.
+- **20:**
+  - 20'nin bu bölüme verdiği sözler (bayram arifesi, çok adımlı soru, Self-RAG) burada karşılanıyor.
+  - 20'den bu bölüme yapılan başvuruların ekleri doğru.
+- **25:** 25'in bu bölüme verdiği söz (K15 ve yönlendirme) karşılandı. 29, 25'in kuralları önceden bağlama yüklemesini açıkça kabul ediyor.
+- **24:** `GECERSIZ_SAAT` hatasına atıf var; 24'te ad değişirse burası da güncellenmeli.
+- **19:**
+  - Bu bölüm recall@1 yerine “hedef-isabeti@1” diyor.
+  - 19'dan gelen 32,8 / 46,8 / 99,9 / 99,6 sayıları kullanılıyor. 19 bu sayıları değiştirirse bildirilmeli.
+- **30:**
+  - Geçiş paragrafı ve alıştırma 3, ek çağrıların ayrı sayılmasını istiyor.
+  - Widget'taki S3 izi (doğru cevap, yanlış yol) 30'da örnek olarak kullanılabilir.
+- **Rezervasyon:** RZ numarası ve `istek_kimligi` kullanılmadı. `RZ-1044`–`RZ-1049` serbest.
+- **Alt bölüm numaraları değişti:** araçlar 29.9 → 29.7, lab 29.10 → 29.8, sezgi 29.7 → 29.9, mülakat 29.8 → 29.10. Başka bir dosya bunlara numarayla başvurmuyor; çapalar aynı.
+- Başka bölümlerden gelen `make check` hataları (33, 34, 35) bu bölümün işi değil.
+
 ### 30 · Ajanları Değerlendirmek
 
 - **23 ile 27 arasında `RZ-1041` çelişkisi.**
@@ -546,6 +573,14 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **10:** `@sec-gecit-yonlendirme'teki` eki için yönlendirme 32.3'te kalmalı.
 - **12, 3, 14, 2:** 32'nin kullandığı sayılar (AUROC 0,667/0,843; 0,881/0,880; rouge-score; Türkçe küçük harf) bu bölümlerde hâlâ mevcut.
 - Embedding kullanan bölümler (3, 19–21): `nomic-embed-text` 0.40.21'de Türkçe işaretli harfleri birleştiriyor (göl=gol, kâr=kar); bu bölümlerde aynı model ve sunucuyla yeni ölçüm yapılacaksa bu not dikkate alınmalı.
+
+### 34 · Ajanlar için Gözlemlenebilirlik
+
+- **Bölüm 39** özgün sayılara (4,8 span, 3.167 B, %48,3, 6.163 B, %73,4) atıf yapıyor; bu sayılar değişmedi.
+- **Bölüm 38:** `sec-yonetisim-finops` yok. Diğer bölümlerde de bu ad geçiyorsa `sec-yonetisim` ya da `sec-yonetisim-birim` kullanılmalı.
+- **Bölüm 35:** kapanış paragrafı ve Alıştırma 9, 35'in TR-42 regresyon testini bir sürüm kapısına bağladığını varsayıyor.
+- **Bölüm 33 ve 31:** TR-42'de `iade_talebi_ac`'ın idempotansı 33'e (@sec-dagitim), TTFT ölçümü 31'e (@sec-servis) bırakıldı. Kullanılan adlar ortak akışla aynı: `siparis_bul`, `gonderi_kontrol`, `iade_talebi_ac`, `insana_aktar`, `teslimat_itirazi`, `IT-3107`.
+- **Bölüm 37:** maskeleme ölçümü `sec-korkuluklar-kisisel-veri` ve `sec-korkuluklar-maskeleme` çapalarına bağlandı.
 
 ### Ek A · Ortam Kurulumu
 

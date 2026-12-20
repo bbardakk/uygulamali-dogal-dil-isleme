@@ -715,6 +715,25 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - 23–27 eşzamanlı revize ediliyor; aşağıdaki bağımlılıklarda bir sayı değişirse 28'deki karşılığı güncellenmeli.
 - OpenAI Agents SDK ve LangChain belge sayfalarının içeriği yalnızca başlık isteğiyle doğrulandı; sayfa başlıkları ileride değişebilir.
 
+### 29 · Ajan Tabanlı RAG
+
+- **make check:** Bu dosyaya ait satır yok. Kalan hatalar başka bölümlerden: 34 ve 35'te eksik bib anahtarları, 33 ve 35'te markdown sorunları, 33'te ek kontrolü.
+  - check-glossary-use, check-ojs, check-themes ve check-tables geçti.
+  - Bu bölümdeki “@sec + ek” kullanımları hem elle hem betikle denetlendi.
+- **Sandbox render:** Yalnız beklenen bölümler arası çapraz başvuru uyarıları çıktı. Bölümler 29.1–29.13 numaralandı.
+- **SVG XML ayrıştırma:** İki SVG de `xml.etree` ile hatasız ayrıştı.
+- **Tarayıcı:** Headless Chrome ile 375 px'te, açık ve koyu temada denendi.
+  - Sayfada yatay kaydırma yok (`scrollWidth` 375). Koyu tema uygulanıyor.
+  - Widget cevabı tahminden önce göstermiyor; tahminden sonra izi, denetim adımını ve geri bildirimi doğru açıyor.
+  - Şekiller kitap standardına uygun olarak kendi içinde yatay kayıyor.
+- Çapaların hepsi özgünle aynı. Sandbox ve yerel sunucu silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- Sabit iki aramalı akış gerçek model ve 660 belgeyle ölçülmedi. Ölçülürse ölçüm tablosundaki ve SVG'deki “ölçülmedi” satırları doldurulmalı.
+- Ölçüm bloğu (qwen3.5:9b) yeniden çalıştırılmadı; sayılar önceki çalıştırmadan aynen alındı.
+- Widget gerçek bir mobil cihazda değil, yalnız headless Chrome emülasyonunda denendi.
+
 ### 30 · Ajanları Değerlendirmek
 
 - **`make check`:** kırmızı, ama 30'a ait satır yok.
@@ -778,6 +797,27 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - `/api/tokenize` 0.40.21'de 404; token kimlikleri kaydedilemedi, büyük harf mekanizması “uyumlu ama kanıtlanmamış” olarak bırakıldı.
 - Kapsam kapısının (kişiye özel soru tanıma) hata oranı ölçülmedi; sınırlar kutusunda belirtildi.
 - Tam kitap render'ı yapılmadı (yalnız bölüm render'ı); bölümler arası numaralı başvurular check-links ve check-suffixes ile doğrulandı.
+
+### 34 · Ajanlar için Gözlemlenebilirlik
+
+- **make check:**
+  - Benim dosyama ait satır yok.
+  - check-links: bütün referanslar çözülüyor (son çalıştırma temiz).
+  - check-suffixes: 0. Çalışma sırasında 33'te 2 sorun göründü, son çalıştırmada temizdi.
+  - check-markdown: iki sorun var, ikisi de 35'te (`35-uretim-degerlendirme.qmd:779, 996`).
+  - check-ojs, check-glossary-use ve check-tables geçiyor.
+- **QA (`qa_chapter.py 34`):** status_box=False, method_note=True, short_path=True, mulakat_q=11, deeper_groups=3, en_link=True, svg=1, domain_hits=0, todo=0, dash_per_1k=0,1, not_but_per_1k=1,9.
+- **Sandbox render** (quarto 1.11.9, tek dosya): çıkış 0. Kalan uyarıların hepsi tek dosya render'ına özgü 44 “Unable to resolve crossref” (diğer bölümler render edilmediği için). Kaynakça atıfları çözüldü. Sandbox silindi.
+- **SVG XML ayrıştırma:** ElementTree ile başarılı (viewBox 0 0 760 312).
+- **Çapalar:** bütün `{#sec-…}` çapaları özgün dosyayla birebir aynı (diff boş).
+- **Terim notları:** 7 (span, parallel-tool-calling, trajectory, idempotency, time-to-first-token-ttft, llm-as-judge, escalation). Her biri gövdede bir kez işaretli.
+
+**Bekleyen / doğrulanamayan.**
+
+- OpenTelemetry Collector contrib'in redaction ve tail sampling işlemcilerinin güncel sürümü sabitlenmedi.
+- Ağustos 2026 sayımının commit kimliği hâlâ bilinmiyor; o anlık görüntü yeniden üretilemez.
+- Özgün ölçümün görev metinleri ve düzenek kodu repoda yok.
+- `gen_ai.server.*` metriklerinin belirli sunucularda (ollama, vLLM) uygulanıp uygulanmadığı kontrol edilmedi; metin bunu iddia etmiyor.
 
 ### Ek A · Ortam Kurulumu
 

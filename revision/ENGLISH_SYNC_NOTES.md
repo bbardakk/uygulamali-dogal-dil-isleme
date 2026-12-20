@@ -593,6 +593,25 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - poison message → zehirli mesaj
 - multi-agent debate → çok ajanlı tartışma
 
+### 29 · Ajan Tabanlı RAG
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-agentic-rag` | İkinci aramanın anahtarının ilk belgeden geldiğini görmek | Masal saati → şube → otobüs (K11–K13) | Tek arama yanlış şubenin belgesini öne alır; ikinci belge yoksa cevap “bilinmiyor” olur | BM25 puanları (3,52 / 2,98 / 2,60), EN derlemiyle yeniden çalıştırılmalı | Açılış SVG'si |
+| Kayma | Üç akışı ayırmak: tek arama, sabit iki arama, koşullu | “Aynı iki soruya üç akış” tablosu | Sabit akış ara anahtarı ilk sonuçtan değişkenle alır | Yok | Tablo |
+| Tavan / deneme | Ara anahtarı ve denetimi kodda görmek | Blok 0–2, dört senaryo | Tek arama 115, iki arama 42; K12 yokken “bilinmiyor”; `p1 == 0` → çekimserlik | Bütün oyuncak çıktıları (EN derlemi farklıysa) | Üç Python bloğu + OJS widget'ı (önce tahmin) |
+| Tavan / ölçüm | Tek adımlı kontrolü iki adımlı sonucun yanında okumak | Klasik 0 % / ajan 30 %; 1-hop 100 / 100 | Maliyet 6,6× ve 1,15×; sayaç 3,43 > bütçe 3 | Yok (ölçüm aynen); sabit akış “not measured” | Ölçüm SVG'si: kesikli “ölçülmedi” satırları |
+| Yönlendirme | Kural belgesini araç çağrısından önce okumak | K15 3 saat kuralı, MK-204 cuma 13.00–17.00 | Kural → öneri → `oda_ara` → onay | Yok | — |
+| Mülakat / alıştırmalar | — | S1, S3, S4, S10, S11; alıştırma 3 ve 4 | Karşı örnek ve paydaş senaryosu | Yok | — |
+
+**Sözlük önerileri.** - two-hop / multi-hop question → iki adımlı / çok adımlı soru
+- bridge entity → köprü varlık (bu bölümde: ara anahtar)
+- query decomposition → sorgu ayrıştırma
+- router → yönlendirici
+- agentic RAG → ajan tabanlı RAG
+- query rewriting → sorgu yeniden yazma
+- aggregation → toplama
+
 ### 30 · Ajanları Değerlendirmek
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -652,6 +671,31 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - **virtual key / sanal anahtar**: gerçek sağlayıcı anahtarına eşlenen, takım ya da servis başına sınır taşıyan kimlik bilgisi.
 - **retry budget / yeniden deneme bütçesi**: yeniden denemelerin trafiğe oranına konan tavan (örnek: %10).
 - **circuit breaker / devre kesici**: arıza eşiği aşılınca bir bağımlılığa istek göndermeyi soğuma süresi boyunca durduran düzenek.
+
+### 34 · Ajanlar için Gözlemlenebilirlik
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 34 · `sec-gozlemlenebilirlik` (açılış) | “all calls succeeded” ≠ “business outcome correct”; beş birim ayrımı | TR-42, “iade talebiniz açıldı”, kayıt yok | açılışta tahmin, sonra birim tablosu | yok (temsilî) | beş birim tablosu |
+| 34 · `-kokneden` (başa taşındı, başlık soru) | şikâyetten iş kaydına giden yordam | A: araç hiç çağrılmadı; B: araç OK, kayıt yok | önce nihai durum, sonra araç span'leri | yok | OJS span ağacı aracı (A/B, tahmin, katmanlar) ve Python “try it” |
+| 34 · `-hiyerarsi` | `conversation.id` yalnız gerçek kimlikten; token türler arası toplanmaz | `kon-5821`, `destek.*` alanları | `v0.1.0` kuralları | yok | yeniden çizilmiş SVG |
+| 34 · `-maliyet` | iz boyutu ≠ depolama faturası | 40.000 konuşma/ay temsilî fatura | özgün ölçüm “original measurement” olarak ayrı | özgün beş koşu (yeniden ölçülmedi) | fatura varsayım tablosu |
+| 34 · `-semconv` | semconv-genai `v0.1.0` (2026-11-21), hepsi Development | span adı tablosu | Ağustos sayımı ile v0.1.0 ayrı | yok | metrik adı geçiş tablosu |
+| 34 · `-mulakat` | §9 biçimi, 11 soru | TR-42 senaryoları | karşı örnek sorusu | yok | — |
+
+**Sözlük önerileri.** - observability → gözlemlenebilirlik
+- trace → iz
+- instrumentation → ölçüm düzeneği
+- semantic conventions → anlamsal uzlaşımlar
+- context propagation → bağlamın yayılması
+- exporter → dışa aktarıcı
+- baggage → baggage (bağlamla taşınan anahtar–değer çiftleri)
+- span processor → span işlemcisi
+- head sampling / tail sampling → baş örneklemesi / kuyruk örneklemesi
+- redaction → maskeleme
+- data residency → veri yerleşimi
+- cardinality → kardinalite
+- Resource (OTel) → Resource
 
 ### Ek A · Ortam Kurulumu
 

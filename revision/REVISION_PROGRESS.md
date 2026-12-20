@@ -53,12 +53,12 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 26 | Bellek Mimarileri | `26-bellek.qmd` | 1039 | REVISED | [rapor](progress/26.md) | 2145 satır · mülakat 10 · kaynak 10 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | REVISED | [rapor](progress/27.md) | 2099 satır · mülakat 10 · kaynak 15 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 28 | Çok Ajanlı Örüntüler | `28-cok-ajanli.qmd` | 983 | VALIDATED | [rapor](progress/28.md) | 2090 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 29 | Ajan Tabanlı RAG | `29-ajan-rag.qmd` | 883 | NOT_STARTED | | | | | | | |
+| 29 | Ajan Tabanlı RAG | `29-ajan-rag.qmd` | 883 | REVISED | [rapor](progress/29.md) | 1963 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 30 | Ajanları Değerlendirmek | `30-ajan-degerlendirme.qmd` | 944 | REVISED | [rapor](progress/30.md) | 2008 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 31 | Servis ve Çıkarım Altyapısı | `31-servis.qmd` | 1318 | VALIDATED | [rapor](progress/31.md) | 2052 satır · mülakat 10 · kaynak 10 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 32 | Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim | `32-gecit.qmd` | 1215 | VALIDATED | [rapor](progress/32.md) | 2356 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 33 | Dağıtım Topolojileri ve Güvenilirlik | `33-dagitim-guvenilirlik.qmd` | 1074 | NOT_STARTED | | | | | | | |
-| 34 | Ajanlar için Gözlemlenebilirlik | `34-gozlemlenebilirlik.qmd` | 1066 | NOT_STARTED | | | | | | | |
+| 34 | Ajanlar için Gözlemlenebilirlik | `34-gozlemlenebilirlik.qmd` | 1066 | REVISED | [rapor](progress/34.md) | 2082 satır · mülakat 11 · kaynak 16 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 35 | Üretimde Değerlendirme | `35-uretim-degerlendirme.qmd` | 1246 | NOT_STARTED | | | | | | | |
 | 36 | Araç Kullanan Ajanlar için Güvenlik | `36-ajan-guvenligi.qmd` | 1090 | NOT_STARTED | | | | | | | |
 | 37 | Korkuluklar ve İnsan Gözetimi | `37-korkuluklar-gozetim.qmd` | 1147 | NOT_STARTED | | | | | | | |
