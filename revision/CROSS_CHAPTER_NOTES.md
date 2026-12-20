@@ -91,6 +91,12 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - **7. bölüm:** mülakat 8. soru `@sec-attention-maliyeti`'ye atıf yapıyor (KV önbelleği aritmetiği).
 - **Ek A ve Ek B:** `check-suffixes` hataları bu bölüme ait değil; ilgili editöre.
 
+### 09 · Eğitim Sonrası: Uyarlama ve Hizalama
+
+- Dışarıdan gelen atıflar korunuyor: 01 `@sec-egitim-sonrasi'da`; 08 `@sec-egitim-sonrasi`, `@sec-surdurulen-on-egitim`; 10 `@sec-tercih-optimizasyonu` (GRPO burada kaldı), `@sec-damitma'deki` (damıtma 9.8 olduğu için ek doğru), `@sec-unutma`; 12 `@sec-egitim-sonrasi`; 20 `@sec-karar-agaci` (karar ağacı 9.2.2'de); 35 ödül istismarı içeriği (9.6.2'de).
+- Bölüm numaraları değişti: karar ağacı 9.9 → 9.2, damıtma 9.7 → 9.8, unutma 9.10 → 9.7, lab 9.11 → 9.10; rlaif artık 9.6.7. Başka bölümlerde bu çapalara **ek** yazılırsa yeni etiketlere göre okunmalı (9.2 “iki”, 9.7 “yedi”, 9.8 “sekiz”, 9.9 “dokuz”, 9.10 “on”). Şu anki dış atıflar `check-suffixes`'ten geçiyor.
+- 10. bölüm için: 9. bölümün kapanışı, “model ne kadar uzun düşünürse kullanım anı bedeli o kadar büyür” cümlesiyle 10. bölüme devrediyor; 11. alıştırma 10. bölümde istek başına hesap maliyetine bağlanıyor.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

@@ -240,6 +240,22 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
   - pip paketleri scratchpad venv'ine: tiktoken 0.13.0, tokenizers 0.22.2, sentencepiece 0.2.2.
   - Model ağırlığı indirilmedi, PyTorch kurulmadı.
 
+### 09 · Eğitim Sonrası: Uyarlama ve Hizalama
+
+- `python3 revision/tools/qa_chapter.py 09`: status_box=False, method_note, short_path, goals, sezgi, mulakat_q=11, exercises, deeper_groups=3, deeper_links=11, takeaways, en_link=True, svg=6, todo=0, dash_per_1k=0,4, not_but_per_1k=1,1.
+- `make check`: bu dosyaya ait tek satır grubu `check-links`'te `@sec-turkce-nlp-ekosistem` ve `@sec-turkce-nlp-karar` (özgün metinden; 16. bölüm şu an yeniden yazılıyor ve bu çapalar dosyada henüz yok; 16. bölümün kendi kısa yolu ve Ek F de aynı çapalara atıf yapıyor). `check-suffixes`, `check-markdown`, `check-glossary-use`, `check-ojs`, `check-numbering`, `check-tables`, `check-themes`, `glossary-check`: bu dosyaya ait satır yok.
+- Terim sözlüğü: 10 terim, her biri tam bir kez işaretli; sözlük kutusu başları ch01 ile aynı biçimde.
+- Sandbox render (`quarto render chapters/09-egitim-sonrasi.qmd`): çıkış 0; atıf uyarısı yok, altı yeni bib anahtarı çözüldü; yalnız tek dosya render'ında beklenen 13 bölüm dışı çapa uyarısı. Bölüm içi numaralar doğrulandı: karar 9.2, SFT 9.4, LoRA 9.5, tercih 9.6, rlaif 9.6.7, unutma 9.7, damıtma 9.8, sürdürülen 9.9, lab 9.10. Sandbox silindi.
+- SVG XML ayrıştırma: 6/6 iyi biçimli; marker kimlikleri benzersiz (`dt-a`, `pt-a`, `lo-a`, `rl-a`); hepsinde Türkçe aria-label.
+- Tarayıcı: iki widget hatasız çalıştı (yerel sandbox sunucusu); 375 px mobil görünüm denetlendi.
+
+**Bekleyen / doğrulanamayan.**
+
+- 16. bölüm `#sec-turkce-nlp-ekosistem` ve `#sec-turkce-nlp-karar` çapalarını geri getirmezse 9.9'daki atıf cümlesi güncellenmeli.
+- Labın özgün koşularının öğrenme oranı, kodu ve donanım modeli kayıtlı değil; tablo bu eksikliği açıkça gösteriyor. Yeniden koşu betikleri depoda yayımlanmadı.
+- Tam kitap render'ı (`quarto render tr`) koordinatöre bırakıldı; tek dosya render'ı yapıldı.
+- Dört eksik türü kutusu 375 px'te 2 px taşıyor (tema düzeyinde, ihmal edilebilir). Koyu tema görsel olarak ayrıca sınanmadı.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

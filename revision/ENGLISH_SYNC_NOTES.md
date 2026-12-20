@@ -173,6 +173,24 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - **YaRN** (konum ölçekleme yöntemi): manzara tablosu ve mülakat 8. soru.
 - **grouped-query attention (GQA)** (gruplanmış sorgu attention'ı): sözlükte yok; 7. bölümle ortak.
 
+### 09 · Eğitim Sonrası: Uyarlama ve Hizalama
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| `#sec-egitim-sonrasi` açılış | davranış ile bilgi güncelliği hatasını ayırmak | iade asistanı, 14 → 30 gün, reklamlı cevap | eğitim anı bedeli ile kullanım anı bedelinin ayrımı | yok (kurgusal) | — |
+| `#sec-karar-agaci` | eğitimden önce talimat ve erişimi sınamak; bölümde öne alındı | aynı iade sorusu, üç panel | panel 3 (erişim) gün sayısını güncel tutar | yok | yeni üç panelli SVG + radyo alıştırması |
+| `#sec-lora` | LoRA tasarrufunu $d \times r$, $r \times k$ ile hesaplamak | 512 × 768 katman, $r=4/16$, başa baş 307 | katman oranı ≠ toplam bellek | yok (aritmetik; kod çıktısı) | “Kendin dene” kodu |
+| `#sec-lora` hesaplayıcı | — | — | **hata düzeltmesi**: GiB/GB karışıklığı EN `loraCalc` hücresinde de var (satır ~804: `gib * 1.35 < g`; 7B tam FT'yi 141 GB karta sığdırıyor) | 15,5 / 119,7 / 4,3 GiB | OJS `loraCalc` |
+| `#sec-tercih-optimizasyonu` | DPO kaybını sayılarla okumak; GRPO avantajını hesaplamak | β = 0,1 örneği; $G=4$ | “ikisi de düşerken kayıp iyileşebilir” | yok (kod çıktısı) | iki kod bloğu; Aralık 2026 kutusu |
+| `#sec-lora-lab` | — | yeniden üretilebilirlik tablosu | EN satır ~1919'daki `Claude outputs/` cümlesi de depoda olmayan bir klasöre atıf yapıyor | yok | — |
+
+**Sözlük önerileri.** - post-training · eğitim sonrası (bölüm başlığı; sözlükte yok)
+- reward hacking · ödül istismarı (35. bölüm de kullanıyor)
+- KL divergence · KL ıraksaması
+- policy (RL) · politika / policy
+- advantage (RL) · avantaj
+- Bölümün terim bütçesi 10/10 dolu olduğu için bunlar bölümde sözlük kutusu almadı; ilk geçtikleri yerde metin içinde tanımlandılar.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
