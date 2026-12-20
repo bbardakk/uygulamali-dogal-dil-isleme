@@ -14,6 +14,34 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
 - **Bölüm 12:** "142×" belge başına medyan *süre* oranıdır; "ucuz" diye
   geçtiği yerde düzeltilmeli (Bölüm 1 raporu).
 
+### Bölüm 19–22 ortak kütüphane derlemi (koordinatör tanımı, temsilî)
+
+Kurgusal bir üniversitenin kütüphane belgeleri. Gerçek bir kuruma ait
+değildir; metinde "temsilî" diye işaretlenir. Bölümler bu belge
+kimliklerini ve metinleri aynen kullanır. Gerekirse belge eklenebilir ama
+var olanlar değiştirilmez. Ana soru: **"Kütüphane cumartesi kaçta kapanıyor?"**
+
+| Kimlik | Tür | Metin |
+|---|---|---|
+| `K1` | eski saatler (2025–26) | "Merkez Kütüphane hafta içi 08.00–22.00, cumartesi 10.00–18.00 açıktır. Pazar günü kapalıdır." |
+| `K2` | güncel saatler (2026–27 güz) | "2026–2027 güz döneminden itibaren Merkez Kütüphane hafta içi 08.00–23.00, cumartesi 10.00–20.00, pazar 12.00–18.00 açıktır." |
+| `K3` | istisna: sınav haftası | "Final sınav haftasında (4–17 Ocak 2027) Merkez Kütüphane 7 gün 24 saat açıktır." |
+| `K4` | istisna: bayram | "Ramazan Bayramı'nın birinci ve ikinci günü Merkez Kütüphane kapalıdır; arife günü 13.00'te kapanır." |
+| `K5` | çeldirici: başka kütüphane | "Mühendislik Fakültesi Kütüphanesi cumartesi ve pazar kapalıdır." |
+| `K6` | çeldirici: sözcük örtüşmesi | "Yemekhane cumartesi 11.30–14.00 saatleri arasında açıktır." |
+| `K7` | çeldirici: konu yakın | "Ödünç alınan kitaplar 15 gün içinde iade edilmelidir; süre bir kez uzatılabilir." |
+
+Beklenen davranış:
+- Doğru cevap `K2`: 20.00.
+- `K1` eski ve çelişkili bilgi (18.00). Tarih/sürüm bilgisi olmadan erişim onu da getirebilir.
+- `K3` ve `K4` tarihe bağlı istisna.
+- `K5` adı benzer ama başka birim.
+- `K6` sözcüksel aramayı ("cumartesi", "açık") yanıltır.
+- `K7` anlamsal olarak yakın ama ilgisiz.
+- Bölüm 20: kaynak gösterme, çelişkide güncel belgeyi seçme, desteklenmeyen iddia.
+- Bölüm 21: aynı bilgi duyuru panosunun fotoğrafında ya da PDF tablosunda.
+- Bölüm 22: desteklenen iddia, yanlış bilgi ve eksik bilgi ayrı puanlanır.
+
 <!-- AUTO:BEGIN raporlar -->
 ### 01 · NLP: Neden ve Neden Şimdi
 
