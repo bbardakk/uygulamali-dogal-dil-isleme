@@ -38,7 +38,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | NOT_STARTED | | | | | | | |
 | 12 | Metin Sınıflandırma | `12-siniflandirma.qmd` | 3749 | NOT_STARTED | | | | | | | |
 | 13 | Dizi Etiketleme ve Bilgi Çıkarma | `13-dizi-etiketleme.qmd` | 2467 | NOT_STARTED | | | | | | | |
-| 14 | Özetleme | `14-ozetleme.qmd` | 1962 | NOT_STARTED | | | | | | | |
+| 14 | Özetleme | `14-ozetleme.qmd` | 1962 | VALIDATED | [rapor](progress/14.md) | 2904 satır · mülakat 10 · kaynak 15 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 15 | Makine Çevirisi | `15-makine-cevirisi.qmd` | 1564 | VALIDATED | [rapor](progress/15.md) | 2523 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 16 | Türkçe ve Morfolojik Olarak Zengin Diller | `16-turkce-nlp.qmd` | 1614 | REVISED | [rapor](progress/16.md) | 2421 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 17 | Prompting ve Bağlam İçi Öğrenme | `17-promptlama.qmd` | 1411 | REVISED | [rapor](progress/17.md) | 2479 satır · mülakat 11 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |

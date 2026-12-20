@@ -274,6 +274,21 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Kendi ölçümlerimizde (GSM8K) bulaşma denetimi yapılmadı; yalnızca literatürle uyarıldı.
 - API ayarları ve Qwen sürümleri hızlı değişiyor. "Aralık 2026 itibarıyla" etiketli tablo bir sonraki baskıda yeniden kontrol edilmeli.
 
+### 14 · Özetleme
+
+- **make check:** `make -k check` son koşuda tamamen temiz: glossary-check, check-numbering, check-links ("all cross-references, citations and chapter links resolve"), check-glossary-use (324 kutu), check-ojs (604 hücre, isim çakışması yok), check-themes, check-tables, check-markdown, check-suffixes (0 hata; elle bakılacak tek madde 35. bölümün `'deydi` eki, bu bölüme ait değil). Ara koşularda görülen ch10/ch12/ch35 kırmızıları başka editörlerin dosyalarındaydı ve son koşuda kalmadı.
+- **qa_chapter.py 14:** `status_box=False`, `method_note=True`, `short_path=True`, `goals=True`, `sezgi=True`, `mulakat_q=10`, `exercises=True`, `deeper_links=15`, `deeper_groups=3`, `takeaways=True`, `en_link=True`, `svg=2`, `domain_hits=0`, `todo=0`, `dash_per_1k=0.1` (önce 8,2), `not_but_per_1k=1.2` (önce 2,2).
+- **Çapalar:** özgün 22 çapanın (sec/gloss/term) hepsi yerinde; yeni çapalar yalnız 6 terim kutusu çifti.
+- **Ölçümler:** özgün 16 `text` çıktı bloğunun hepsi aynen duruyor; özgün dosyadaki ondalıklı sayıların hepsi yeni dosyada var (eksik çıkan 4 değer yalnız `tbl-colwidths`). Değişen tablo satırları yalnız em-dash/biçim ve araç sürümleri.
+- **Sandbox render:** `quarto render chapters/14-ozetleme.qmd`, çıkış kodu 0 (üç kez). 20 uyarının hepsi tek dosya render'ında beklenen, başka bölümlere giden `@sec-` atıfları; bölüm içi çözülmeyen atıf ve "citation not found" yok. Sandbox silindi.
+- **Tarayıcı (sandbox `_book`, yerel sunucu):** iki araç da çalıştı; C + ön ek → 1,00/1,00/1,00; E → 0,10/0,11/0,11 (F1 0,11, metinle tutarlı); büyük harf örneği 4 kelimede 3 bozuk, 7 parça. 375 px'te `scrollWidth = clientWidth` (düzeltmeden sonra). Koyu temada sadakat şekli okunur.
+- **SVG XML ayrıştırma:** 2/2 SVG `xml.etree.ElementTree` ile hatasız.
+
+**Bekleyen / doğrulanamayan.**
+
+- Özgün bölümün kendi bekleyenleri değişmedi ve metinde açıkça yazıyor: LLM satırındaki vekil ölçü sayımları (0 sayı + 3 isim → 5 özet) ham çıktılardan yeniden sayılmalı; hakem prompt'u, model digest'leri, 500/150 seçim tohumu yayımlanmalı.
+- Mobilde SVG metinleri (9,5 px'lik `t-xs`) küçülüyor; kitabın diğer şekilleriyle aynı davranış, tema düzeyinde bir karar.
+
 ### 15 · Makine Çevirisi
 
 - **make check:** `glossary-check`, `check-numbering`, `check-ojs` (585 hücre, çakışma yok), `check-themes`, `check-tables` geçti.

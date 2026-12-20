@@ -213,6 +213,22 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - knee point → dirsek noktası
 - bootstrap (resampling) → bootstrap (yeniden örnekleme). Glossary'de karşılığı bulunamadı.
 
+### 14 · Özetleme
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| sec-summarization açılışı | tek cümle seçmek bağlamı keser; yeniden yazmak olumsuzluk düşürüp ekleme yapabilir | TR-42 destek konuşması c1–c5, Özet B / Özet C | c2 tek başına talebi kapattırır; B: 1 destekli, 1 çelişen, 1 kaynaksız iddia | yok (kurgusal) | öğrenme hedefleri, kısa yol, yöntem notu |
+| sec-…-rouge girişi | ROUGE'u adlandırmadan önce kelime kesişimiyle sezgi; elle P/R/F1 | bakan/banka A ve B, küme kesişimi bloğu | A 3 ortak kelime / B 0; A: R-1 0,75, R-2 0,67, R-L 0,75 | EN cümleleriyle yeniden hesapla | Python bloğu + çıktı |
+| sec-…-rouge (İkinci şikâyet) | ön ek normalleştirmesi olumsuzluğu silebilir | satılmayacağını / satılacağını | yüzey 0,75 → ön ek 1,00 | EN'de olumsuzluk ayrı kelime; ilişki zayıflar, örneği uyarla | `OnEkTokenizer` bloğu |
+| sec-…-rouge (Üçüncü şikâyet) | puan ile doğruluk ayrımını kendi metniyle denemek | 5 hazır örnek, D/E TR-42 devir notu | C ön ekte tam puan; D 0,78 yanlış / E 0,11 doğru | EN örnekleriyle yeniden hesapla | ROUGE aracı (`rougeCases`, `rougeLib`), önce tahmin |
+| sec-…-rouge (Birinci şikâyet) | tokenizer aracında hazır örnek + uç durum | haber, müşteri mesajı, ASCII, büyük harf | ASCII metinde sorun yok; `YANDI`→`yandi` | EN'de bu araç yalnız örnek olarak anlamlı | tokenizer aracı |
+| sec-…-long-documents | kural ve istisna farklı parçada kalınca hangi hat kaybeder | iade koşulları §1 / §5 | kırpma görmüyor, map-reduce bağlamayabiliyor, refine bağlıyor | yok | SVG etiketleri + "en kısa özeti yaz" kutusu |
+| sec-…-faithfulness | her iddiayı kaynak cümleye bağla; içsel/dışsal | Özet B i1–i3 ↔ c1–c5 | i1 destek, i2 çelişki (içsel), i3 kaynaksız (dışsal) | yok | yeni SVG; halüsinasyon terim kutusu |
+| sec-…-production | şema + kimlik/sayı denetimi biçimi sınar, anlamı sınamaz | kanıt kimlikli 5 iddia | 3. iddia geçer ama yanlış; 4 kimliksiz; 5 "50" kaynaksız | yok | Python bloğu + çıktı |
+| bölüm sonu | mülakat §9 (10 soru), sezgi 7, alıştırma 8 (duyuru), Daha derine 3 grup | kargo duyurusu d1–d4 | genel kural istisnayı kapsamamalı | — | 6 yeni bib anahtarı en/references.bib'e taşınabilir |
+
+**Sözlük önerileri.** - Yok. Kullanılan 8 terim kutusunun hepsi glossary.csv'de mevcut (ROUGE, faithfulness (to source), extractive summarization, abstractive summarization, coverage / density, lead-3, hallucination, LLM-as-judge).
+
 ### 15 · Makine Çevirisi
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

@@ -42,6 +42,54 @@ Beklenen davranış:
 - Bölüm 21: aynı bilgi duyuru panosunun fotoğrafında ya da PDF tablosunda.
 - Bölüm 22: desteklenen iddia, yanlış bilgi ve eksik bilgi ayrı puanlanır.
 
+### Bölüm 23–30 ortak oda ayırma vakası (koordinatör tanımı, temsilî)
+
+Senaryo 19–22'deki kurgusal üniversitede geçer. Ajan, öğrencinin çalışma
+odası isteğini yerine getirir. Gerçek bir sistem ya da API değildir; metinde
+"temsilî" diye işaretlenir. Bölümler aşağıdaki adları ve kimlikleri aynen
+kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
+
+**İstekler:**
+- "Yarın kütüphanede iki kişilik boş oda bul." Şube belirsiz.
+- "Cuma 14:00 için boş oda ayır."
+
+**Şubeler ve odalar:**
+
+| Şube | Oda | Kapasite | Not |
+|---|---|---|---|
+| Merkez Kütüphane (`MK`) | `MK-201` | 2 kişi | — |
+| Merkez Kütüphane (`MK`) | `MK-204` | 4 kişi | — |
+| Mühendislik Fakültesi Kütüphanesi (`MF`) | `MF-12` | 2 kişi | — |
+| Mühendislik Fakültesi Kütüphanesi (`MF`) | `MF-15` | 6 kişi | projeksiyonlu |
+
+**Araçlar:**
+
+| Araç | Tür | Dönüş |
+|---|---|---|
+| `oda_ara(sube, tarih, baslangic, bitis, kisi)` | okuma | Uygun odaların listesi |
+| `oda_ayir(oda, tarih, baslangic, bitis, ad, istek_kimligi)` | yazma | Başarıda `rezervasyon_no` (ör. `RZ-1042`); hata türleri `CAKISMA`, `GECERSIZ_SAAT`, `ZAMAN_ASIMI` |
+| `rezervasyon_sorgula(rezervasyon_no)` | okuma | Kaydın takvimde olup olmadığı |
+| `rezervasyon_iptal(rezervasyon_no)` | yazma | — |
+
+`istek_kimligi` idempotency anahtarıdır. Yazma zaman aşımına düşerse aynı anahtarla yeniden denenir. Böylece aynı oda iki kez ayrılmaz.
+
+**Kurallar:**
+- Okuma, karar ve yazma ayrı olaylardır.
+- "Oda bulundu" ile "oda ayrıldı" farklıdır. `rezervasyon_no` dönmeden ve kayıt sorgulanmadan kullanıcıya "ayrıldı" denmez.
+- Yazma işlemi (`oda_ayir`, `rezervasyon_iptal`) kullanıcı onayı ister.
+- Şube ya da tarih belirsizse ajan önce sorar.
+- Kütüphane kuralı (K-derlemine eklenebilir): grup odası en fazla 3 saat ayrılabilir.
+
+**Bölümlere düşen tipik işler:**
+- 23: öneri → yürütme → gözlem → bitiş adımları.
+- 24: araç şeması ve hata dönüşleri.
+- 25: bağlama ne girer.
+- 26: kullanıcının "MK'yi tercih ederim" tercihini hatırlamak; eskiyen tercih.
+- 27: bu araçları bir MCP sunucusu olarak sunmak.
+- 28: arayan ve ayıran ajanların iş bölümü.
+- 29: kütüphane kurallarını erişimle bulup karar vermek.
+- 30: görev başarısını kayıt üzerinden ölçmek. "Ayrıldı" demek değil, kaydın varlığı ölçülür.
+
 <!-- AUTO:BEGIN raporlar -->
 ### 01 · NLP: Neden ve Neden Şimdi
 
@@ -134,6 +182,14 @@ Beklenen davranış:
 - **Qwen ve diğer bölümler:** Qwen3 hibrit modu için şimdiki zamanla yazılmış iddialar başka bölümlerde de olabilir; Aralık 2026'da Qwen3.5 varsayılan olarak düşünüyor ve `/think` ile `/no_think` geçişleri yok.
 - **22. bölüm:** `@sec-llm-degerlendirme-boyut` (22.2) alıştırma 7'den bağlandı.
 - **12. bölüm:** Sezgi 3'te `@sec-siniflandirma-llm` örneği korundu (24 token'lık sınır olayı).
+
+### 14 · Özetleme
+
+- **Bölüm 5:** "*çok zayıf* dediği bantta" cümlesi aynen korundu (14.8).
+- **Bölüm 15 (Makine Çevirisi):** kapanış geçişi artık "düşmüş olumsuzluk ve kaybolan istisna çeviride yeniden karşımıza çıkacak" diyor; 8. alıştırma bir duyuru özetini çevirtip olumsuzluk/istisna kaybına bakmayı istiyor. 15'in açılışında bu bağa bir cümle eklenebilir.
+- **Bölüm 22 (LLM değerlendirme):** 14.8 hakem tasarımını oraya bağlıyor; 22'deki sıra değiştirme ve dolgu testleri "bu iki modelle, Türkçe haber özetleri üzerinde" diye anılıyor, bu iddianın 22'de korunması gerekir.
+- **Ek F:** `@sec-ozetleme-rouge'te` geçerli kalıyor (ROUGE hâlâ 14.4); `@sec-ozetleme-derlem` aynı.
+- **Callout başlığındaki çapa:** `## … {#sec-…}` biçimindeki callout başlık id'leri HTML'e yazılmıyor; başka bölümlerde de aynı kalıp varsa atıflar sessizce kırık olabilir (tema/araç düzeyinde bakılmalı).
 
 ### 15 · Makine Çevirisi
 
