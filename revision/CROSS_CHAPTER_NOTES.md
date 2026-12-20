@@ -201,6 +201,22 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - **Bölüm 18 ve 35:** `make check-suffixes` bu iki dosyadaki ekler yüzünden kırmızı (yukarıda).
 - **Koordinatör için:** `mikolov2018advances` tanımlı ama atıf almıyor (check-links notu, bu bölüme ait değil).
 
+### 13 · Dizi Etiketleme ve Bilgi Çıkarma
+
+- **Ek F (koordinatör notu):** `@sec-dizi-etiketleme-encoder` ve `@sec-dizi-etiketleme-denetim` çapaları korundu.
+  - encoder 13.6'da kaldı.
+  - denetim 13.2 → 13.7 oldu.
+  - Ek F'deki `denetim'de` ve `encoder'da` ekleri yeni numaralarla da doğru ("yedide", "altıda").
+  - %13,06 sayısı ve sızıntı tablosu aynen duruyor.
+- **Ek B:** `@sec-dizi-etiketleme-denetim'deki`; ek yine doğru ("yedideki").
+- **Bölüm 18:** `llm'den` / `llm'de` (13.8, numara değişmedi), sorun yok.
+- **Bölüm 17:** `llm'den`, sorun yok.
+- **Numarası değişen çapalar:** bio, yasak-gecisler, hizalama, metrikler, denetim, araclar, lab, sezgi, mulakat. Bunlara ekle atıf yapan başka dosya yalnız Ek B ve Ek F; ikisi de doğru. Başka dosyalarda elle yazılmış "13.x" numarası yok.
+- **Bölüm 1:** sipariş mesajı ve `TR-42` açılışta anılıyor. 1. bölümün 8. mülakat sorusundaki "uydurulan alan oranı" bu bölümde tanımlanıp hesaplanıyor (13.8).
+- **Bölüm 14:** 9. alıştırma ve kapanış @sec-ozetleme'ye bağlanıyor ("özette korunan varlıkları denetle"). 14'ün açılışı "13'ün span'leri" çerçevesini kullanırsa uyumlu.
+- **Bölüm 35 (koordinatör için):** `make check-suffixes` elle bakılacak tek satırı 35'te gösteriyor: `@sec-llm-degerlendirme'deydi`. Bu bölüme ait değil.
+- **Tema (koordinatör için, `tr/theme/**` dokunulmadı):** `.callout-body-container` içindeki `pre`, 414 px'te kutuyu ve sayfayı genişletiyordu. Bu bölümde `pre` kutudan çıkarılarak çözüldü. Başka bölümlerde kutu içinde uzun `text` bloğu varsa aynı sorun olabilir. Temada `.callout-body-container { min-width: 0 }` benzeri genel bir düzeltme düşünülebilir.
+
 ### 14 · Özetleme
 
 - **Bölüm 5:** "*çok zayıf* dediği bantta" cümlesi aynen korundu (14.8).
@@ -243,6 +259,15 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - Bölüm 18 (`#sec-cozumleme`): geçiş paragrafı ve Alıştırma 4 çıktı sözleşmesi, kısıtlı kod çözme, logprob ve kalibrasyonu oraya devrediyor; 18'in açılışı bunu karşılıyor.
 - `TR-42` ortak vakası 17.1'de şartname örneği olarak kullanıldı (kayıt ≠ beyan).
 - Alt bölüm numaraları değişti (şartname 17.3 → 17.1, neden 17.1 → 17.2, örüntüler 17.2 → 17.3). Başka dosya alt çapalara bağlanmadığı için ek düzeltmesi gerekmedi.
+
+### 18 · Kod Çözme ve Yapılandırılmış Çıktı
+
+- **Ek B** (`b-matematik.qmd:475`) “@sec-cozumleme-logprob'te” diyor. Numara 18.5 olarak kaldı, ek doğru.
+- **Bölüm 1** (`CROSS_CHAPTER_NOTES`, 8. mülakat sorusu): “uydurulan alan oranı” artık 18.3 *Neyi düzeltemez* başlığında tanımlı ve çalıştırılmış kodla örneklenmiş. Paydası yalnız alanın kaynakta bulunmadığı mesajlar. Bölüm 1 isterse @sec-cozumleme-kisitli'e bağlanabilir.
+- **Bölüm 17** aynı vaka için “söz dizimi / şema / içerik” üç katmanını kullanıyor. Bu bölümde adlar “sözdizimi / alan tipi / alan doğruluğu”; kavramlar aynı, adlar daha dar. Koordinatör kitap genelinde tek ad seçmek isterse not.
+- **Bölüm 24** (`24-arac-tasarimi.qmd:67`) enum'un üç düzeyi için @sec-cozumleme'ye gönderme yapıyor; bu bölümdeki “Sıcaklık ile şema kısıtı iki ayrı işlemdir” tablosu ve 18.4 bununla tutarlı.
+- Onay ve yetki göndermesi @sec-arac-tasarimi'ten @sec-ajan-guvenligi'na kaydırıldı (24. bölümde onay katmanı yok, 36. bölümde var). Vaka bölümüne (@sec-vaka) dair cümle oradaki para iadesi tablosuna göre yazıldı.
+- 13. bölümdeki markdown hatası `make check`'i durduruyor (bkz. Doğrulama).
 
 ### Ek A · Ortam Kurulumu
 

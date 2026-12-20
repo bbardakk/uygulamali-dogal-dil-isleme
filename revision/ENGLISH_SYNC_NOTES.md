@@ -260,6 +260,28 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - **conformal prediction** · konformal tahmin (araç tablosunda `mapie`).
 - **oracle (test-tuned upper bound)** · oracle; test üzerinde ayarlanmış, yalnız pişmanlık ölçmeye yarayan üst sınır.
 
+### 13 · Dizi Etiketleme ve Bilgi Çıkarma
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| 13.1 `kurulum` | Karakter, kelime, alt kelime ve bayt aralığını ayırmak | *Deniz, Ankara Üniversitesi'ne başvurdu.* `[7,26)` + ek `[26,29)`, kelime `[2,4)`, bayt `(7,27)` | Ek kurum adının dışında ama derlem sözcüğünün içinde; bayt aralığı ilk ASCII dışı harfte ayrışır | Yok (temsilî; EN cümlesinde aralıkları yeniden hesapla) | Kod A |
+| 13.2 `bio` | Kod çözücü seçimini açıkça yapmak | `O I-ORG I-ORG`; *Merkez Bankası* greedy/Viterbi | Tablonun üçüncü satırı kısıtlı Viterbi (I→B onarımı hoşgörülüyle aynı) | Yok | Kod B, seqeval eşdeğerlik testi |
+| 13.3 `hizalama` | Parçalanan sözcüğün etiketini ilk alt kelimeye yazmak | Yeni dört adresli SVG | Taralı `-100`, `word_ids()` satırı | Yok (alt kelime satırı temsilî) | Yeni SVG |
+| 13.4 `metrikler` | Sınır kaymasını üç ölçüyle puanlamak | 0,83 / 0,80 / 0,50 | Elle tablo → kod → araç sırası | Yok | Yeni OJS sınır aracı |
+| 13.6 `encoder` | Bütçe eğrisini ölçüye göre okumak | 5.000 (span F1) ve 2.000 (doğruluk) kesişimleri | Doğruluk kararı erken verir | Yok (aynı veriler) | `budgetCross`, dar ekran etiketi |
+| 13.7 `denetim` | Sızıntı kuralını uygulamak | Temsilî iki bölme, 1/2 | Gerçek %13,06 tablosu aynen | Yok | Kod F; %13,06 kutusundan `pre` çıkarıldı |
+| 13.8 `llm` | Boş kalması gereken alanı ölçmek | Sipariş mesajı; `TR-42` uydurulmuş | Nullable zorunlu alanlar; uydurulan alan oranı ve dayanaksız değer oranı tanımları | Yok (temsilî çıktı) | JSON Schema + kod D |
+| Sıra | — | — | bio, hizalama ve metrikler öne; denetim baseline ve encoder'dan sonra | — | EN'de çapa ekleri yoksa yalnız sıra |
+| 13.5 `baseline` | — | `istitle()` ekli adlarda False | Kesme işaretli dillerde özniteliğin boşluğu | EN'de etkisi farklı (kesme işaretli ek yok) | Kod E |
+
+**Sözlük önerileri.** - Bölümde 10 terim kutusu var (sınır dolu): NER, token classification, BIO, CRF, Viterbi, span-level F1, gazetteer, nested entity, relation extraction, entity linking.
+- Kutu açılamayan ama sözlüğe önerilen terimler:
+  - **constrained decoding** (kısıtlı kod çözme);
+  - **subword alignment** (alt kelime hizalaması);
+  - **hallucinated field rate** (uydurulan alan oranı): metinde karşılığı olmayan, boş kalması gereken alanların doldurulma oranı.
+
+  Bu üçü düzyazıda Türkçe karşılığı ve parantezle tanımlanıyor.
+
 ### 14 · Özetleme
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -334,6 +356,25 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 **Sözlük önerileri.** - Gerekmedi: kullanılan 8 terim glossary.csv'de var. Öneri (isteğe bağlı): `paired comparison / eşleştirilmiş karşılaştırma` ve `label bias / etiket yanlılığı` terimleri birden çok bölümde (12, 17, 18, 22) geçiyor; sözlüğe eklenirse 17'de kutu açılabilir.
 
 Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya da ücretli API çağrılmadı. Bağlantılar yalnız HEAD isteğiyle doğrulandı.
+
+### 18 · Kod Çözme ve Yapılandırılmış Çıktı
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-cozumleme` | Sözdizimi, alan tipi ve alan doğruluğunu üç ayrı test olarak kurmak | “İki bilet istiyorum.” → `{"adet": 20}`; üç kusurlu çıktı + `true` | Ayrıştırıcı ve düşük sıcaklık `20`'yi yakalamaz; bool ⊂ int tuzağı; Türkçe `İ` tuzağı EN'de “locale-aware lowercasing” notuna dönüşebilir | Yok (temsilî, deterministik) | Python bloğu + tablo |
+| `#sec-cozumleme-ornekleme` | Logit → softmax'ı üç adayla hesaplamak; sıcaklık ile maskeyi ayırmak | `2` / `20` / `"` logit'leri 2,0 / 1,2 / 0,7 | Top-p τ = 2'de tırnağı geri alır; maske tırnağı sıfırlar, `20`'yi sıfırlamaz (%40,1) | Yok (temsilî) | Python bloğu + “Üç katman, üç ayrı iş” tablosu |
+| Örnekleme aracı | Kütlenin nereye gittiğini önce tahmin edip sonra görmek | Bilet senaryosu (12 aday, 4 grup) + açık uçlu cümle | Maske düğmesi yalnız bilet senaryosunda; grup kütle tablosu | Yok (temsilî); Alıştırma 2 cevapları 0,75 / 0,95 | OJS, 375 px ve koyu tema |
+| `#sec-cozumleme-kisitli` | Hangi aşamanın `20`'yi eleyebileceğini söylemek | Üç aşamalı şekil; TR-42 uydurma vakası | Uydurulan alan oranının paydası yalnız kodsuz mesajlar (2/3 ≠ 2/5) | İki model tablosu değişmedi | Yeni SVG (400×504) + Python bloğu |
+| `#sec-cozumleme-arac-arg` | Yürütmeden önceki beş denetimi sıralamak | `bilet_al` çağrısı; `minimum/maximum` | Aralık 20'yi eler, 3'ü elemez; onay/yetki ajan güvenliği bölümünde | Yok | — |
+| `#sec-cozumleme-akis` | Kısmi ayrıştırmayı tamamlanmış sonuçtan ayırmak | “yirmi bilet” akışı, naif onarım 2 okur | Sayı alanı ayraçla kesinleşir | Yok (temsilî) | Python bloğu |
+| Mülakat / Sezgi / Alıştırma | 10 soru, 8 sezgi, 6 alıştırma | S2, S5, S7, S9; Sezgi 2 ve 5; Alıştırma 3 ve 4 | §9 biçimi; şirket adı yok | Yok | — |
+
+**Sözlük önerileri.** - **logit** (logit): softmax'tan önceki ham puan. Bölümde sık geçiyor, glossary'de yok.
+- **softmax** (softmax), **greedy decoding** (açgözlü kod çözme), **top-p / nucleus sampling** (top-p / çekirdek örnekleme): glossary'de yok; bu bölüm ve 6. bölüm kullanıyor.
+- **grammar-aligned decoding** (gramerle hizalanmış kod çözme).
+- **fabricated field rate** (uydurulan alan oranı): 1. ve 18. bölümde kullanılıyor; tanım için paydaya dikkat.
+- **incremental parsing** (artımlı ayrıştırma) ve **streaming** (akış).
+- **JSON mode** (JSON kipi) / **strict schema adherence** (şemaya sıkı uyum): ayrım 18.4'te.
 
 ### Ek A · Ortam Kurulumu
 

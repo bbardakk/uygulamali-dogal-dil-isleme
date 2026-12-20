@@ -332,6 +332,42 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - `mmBERT` araç tablosunda atıfsız anılıyor (`en/references.bib`'de girdisi yok). İngilizce kaynakçaya eklenmesi önerilir.
 - Bölüm hâlâ uzun (4450 satır). Uzama kapalı kutular, iki yeni kod bloğu, genişletilmiş araçlar ve §9 biçimli mülakattan geliyor; ana metin kısa yol kutusuyla iki katmana ayrıldı.
 
+### 13 · Dizi Etiketleme ve Bilgi Çıkarma
+
+- **make -k check:** son çalıştırma, son düzenlemeden sonra.
+  - glossary: up to date;
+  - links: hepsi çözülüyor; 1 atıfsız bib girdisi bu bölüme ait değil;
+  - glossary-use: OK;
+  - ojs: 618 hücre, çakışma yok;
+  - themes, tables, markdown: OK.
+  - check-suffixes: "0 suffix(es) found; 1 to check by hand". Kalan tek satır `35-uretim-degerlendirme.qmd`'ye ait.
+  - Bölüm 13 dosyasına ait uyarı yok.
+  - Bölümdeki 19 ekli göndermenin hepsi `check-suffixes`'in etiket tablosuyla tek tek karşılaştırıldı. Örnekler: `hizalama'te`, `metrikler'teki`, `sezgi'teki`, `ic-ice'daki`, `ozetleme'te`.
+- **qa_chapter.py 13:** `status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=11 deeper_groups=3 takeaways=True en_link=True svg=5 domain_hits=0 todo=0 dash_per_1k=0.4 not_but_per_1k=1.3`.
+  - `svg=5` sayısı, bütçe grafiğinin açıklama satırındaki iki küçük gösterge SVG'sini de sayıyor; şekil sayısı 3.
+- **Sandbox render:** `quarto render chapters/13-dizi-etiketleme.qmd` iki kez çalıştı, ikisi de çıkış kodu 0.
+  - Uyarıların tamamı tek dosyalı render'da çözülemeyen başka bölüm çapaları (13 benzersiz). Her birinin tanımlı olduğu dosya bulundu: 01, 03, 05, 08, 12, 14, 16, 18, 19.
+  - `?@` (çözülmemiş atıf) yok.
+  - 18 `##` başlığı 13.1–13.18 olarak numaralandı.
+  - Sandbox silindi.
+  - Not: GLiNER kenar notundaki tek cümlelik düzyazı düzeltmesi ikinci render'dan sonra yapıldı. Ondan sonra `make -k check` ve `qa_chapter` yeniden çalıştırıldı.
+- **SVG XML ayrıştırma (`xml.etree.ElementTree`):** 5/5 geçti (3 şekil, 2 gösterge).
+- **Diğer:**
+  - Kod ve OJS hücreleri içinde `@sec-` yok (betikle denetlendi).
+  - Başka dosyalarda 13.x bölüm numarasını elle yazan metin yok (grep).
+
+**Bekleyen / doğrulanamayan.**
+
+- **Mülakat kaynağı doğrulanamadı.** Önceki sürüm bazı soruları Huyen ve AIMLInterviews kaynaklarına dayandırıyordu. Hangi soruya birebir karşılık geldikleri doğrulanamadı; bu yüzden hiçbir soru bir kaynağa atfedilmiyor. Giriş paragrafı bunu açıkça söylüyor.
+- **zeyrek sürümü.** Koordinatör notu: Ek F PyPI'da 1.1.0 buldu, bölüm 0.1.3 diyordu.
+  - zeyrek bu bölümün **hiçbir ölçümünde kullanılmadı**. Eski "alet çantası" tablosunda yalnız öneri olarak ve bir sürümle anılıyordu.
+  - Yeni 13.12 tablosunda sürüm sütunu yok. Tablo altyazısı ve giriş paragrafı, bu araçların hiçbirinin bölümde çalıştırılmadığını söylüyor.
+  - Bölümde artık "0.1.3" geçmiyor; düzeltilecek ölçüm de yok.
+- **Çalıştırılmayan özgün bloklar.**
+  - `torch` maske/Viterbi bloğu: venv'de `torch` yok. Değişmedi; mantığı NumPy kopyasıyla denendi.
+  - Veri ve model gerektiren dört özgün blok çalıştırılmadı.
+- **Kelime sayısı sınırı.** Dosya %52 büyüdü. Koordinatör kısaltma isterse aday yerler başta yazılı.
+
 ### 14 · Özetleme
 
 - **make check:** `make -k check` son koşuda tamamen temiz: glossary-check, check-numbering, check-links ("all cross-references, citations and chapter links resolve"), check-glossary-use (324 kutu), check-ojs (604 hücre, isim çakışması yok), check-themes, check-tables, check-markdown, check-suffixes (0 hata; elle bakılacak tek madde 35. bölümün `'deydi` eki, bu bölüme ait değil). Ara koşularda görülen ch10/ch12/ch35 kırmızıları başka editörlerin dosyalarındaydı ve son koşuda kalmadı.
@@ -420,6 +456,24 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - On iki prompt'un tam metni, model digest'i, oybirliğine varılan 104 yorumun doğruluğu, varyant başına olumlu tahmin oranı ve madde düzeyindeki tahminler yok; permütasyon testi, Cochran Q ve Holm bu yüzden çalıştırılamadı. Metin bunları açıkça eksik ölçüm olarak işaretliyor.
 - `khattab2023dspy` yazar alanı “Khattab, Omar and others”; tam yazar listesi sayfa içeriği indirilmeden doğrulanamadığı için kısaltıldı.
 - Dosya büyüdü (+%75 satır). Artışın çoğu zorunlu yeni bileşenlerden: 11 §9 mülakat sorusu (~300 satır), 2 yeni SVG ve 2×2 aracı (~250 satır), 3 yeni çalıştırılmış kod bloğu, kapalı İleri ayrıntı kutuları. Ana anlatı kısa yol kutusuyla izlenebilir.
+
+### 18 · Kod Çözme ve Yapılandırılmış Çıktı
+
+- **make check:** `check-markdown` adımında duruyor. Tek sorun başka bir bölümde: `tr/chapters/13-dizi-etiketleme.qmd:3587` (iç içe liste). Kalan adımları tek tek çalıştırdım:
+  - glossary-check, numbering, links, glossary-use (331 kutu), ojs (çakışan hücre adı yok), themes, tables temiz.
+  - check-markdown'da 18 için satır yok.
+  - check-suffixes: 18 için 0 sorun. Bulunan bir sorun (`@sec-neden-nlp'nin` → `'in`) düzeltildi. Elle bakılacak tek satır 35. bölümde.
+- **qa_chapter.py 18:** status_box=False, method_note/short_path/goals/sezgi/exercises/takeaways=True, mulakat_q=10, deeper_groups=3, deeper_links=14, en_link=True, svg=2, todo=0, dash_per_1k=0,1, not_but_per_1k=1,0.
+- **Çapalar:** özgün 18 çapanın hepsi duruyor (14 `sec-`, 2 `gloss-`, 2 `term-`). Yeni çapalar: gloss/term-decoding, -temperature, -tool-call, -calibration, -abstention. Bölümde `fig-`/`tbl-` çapası yoktu, eklenmedi.
+- **Sandbox render:** başarılı (son değişiklikten sonra yeniden yapıldı). Uyarılar yalnız tek dosya render'ında beklenen, başka bölümlere giden `@sec-…` göndermeleri; `check-links` hepsinin çözüldüğünü doğruluyor. Atıf uyarısı ve OJS hatası yok. Sandbox silindi.
+- **SVG XML ayrıştırma:** iki SVG de ElementTree ile ayrıştı (400×504 ve 760×310). Marker kimliği `ch18-ok-a` kitapta tek.
+- **Tarayıcı:** Ortak tarayıcı panelinde aracın bütün durumları JS ile sınandı. Sayılar metinle aynı; dar ekranda (383 px) `scrollWidth = clientWidth`. Panel başka editörlerle paylaşıldığı için sekmem el değiştirdi. Koyu tema ve 375 px görünümü yerel headless Chromium ile ekran görüntüsü alınarak denetlendi (araç, yeni SVG; açık ve koyu tema, 375 px ve masaüstü).
+
+**Bekleyen / doğrulanamayan.**
+
+- **Tema düzeyi:** `echo: false` OJS hücrelerine Quarto'nun kopyalama düğmeleri ekleniyor (`tr/_quarto.yml` `code-copy: true`). Dar ekranda bu düğmeler aracın metniyle hafifçe çakışıyor. Kitap genelinde bir CSS kuralı önerilir: kodu görünmeyen OJS hücrelerinde `.code-copy-outer-scaffold` düğmesini gizlemek. Tema dosyaları bu bölümün yetkisinde değil.
+- Python çıktı blokları 375 px'te yatay kaydırılıyor (kitap genelindeki kod bloğu davranışı).
+- Ölçüm sayıları yeniden üretilmedi (ücretli API ya da model indirme yok). Ölçümler özgün metindeki gibi.
 
 ### Ek A · Ortam Kurulumu
 

@@ -37,12 +37,12 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 10 | Akıl Yürüten Modeller ve Test Anında Hesaplama | `10-akil-yuruten-modeller.qmd` | 2898 | REVISED | [rapor](progress/10.md) | 3436 satır · mülakat 10 · kaynak 10 · SVG 7 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | REVISED | [rapor](progress/11.md) | 3685 satır · mülakat 10 · kaynak 10 · SVG 5 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 12 | Metin Sınıflandırma | `12-siniflandirma.qmd` | 3749 | VALIDATED | [rapor](progress/12.md) | 4450 satır · mülakat 10 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 13 | Dizi Etiketleme ve Bilgi Çıkarma | `13-dizi-etiketleme.qmd` | 2467 | NOT_STARTED | | | | | | | |
+| 13 | Dizi Etiketleme ve Bilgi Çıkarma | `13-dizi-etiketleme.qmd` | 2467 | VALIDATED | [rapor](progress/13.md) | 3765 satır · mülakat 11 · kaynak 11 · SVG 5 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 14 | Özetleme | `14-ozetleme.qmd` | 1962 | VALIDATED | [rapor](progress/14.md) | 2904 satır · mülakat 10 · kaynak 15 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 15 | Makine Çevirisi | `15-makine-cevirisi.qmd` | 1564 | VALIDATED | [rapor](progress/15.md) | 2523 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 16 | Türkçe ve Morfolojik Olarak Zengin Diller | `16-turkce-nlp.qmd` | 1614 | REVISED | [rapor](progress/16.md) | 2421 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 17 | Prompting ve Bağlam İçi Öğrenme | `17-promptlama.qmd` | 1411 | REVISED | [rapor](progress/17.md) | 2479 satır · mülakat 11 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 18 | Kod Çözme ve Yapılandırılmış Çıktı | `18-cozumleme.qmd` | 1445 | NOT_STARTED | | | | | | | |
+| 18 | Kod Çözme ve Yapılandırılmış Çıktı | `18-cozumleme.qmd` | 1445 | REVISED | [rapor](progress/18.md) | 2371 satır · mülakat 10 · kaynak 14 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 19 | Erişim: Üretimden Önce Arama | `19-erisim.qmd` | 1478 | NOT_STARTED | | | | | | | |
 | 20 | Erişimle Zenginleştirilmiş Üretim (RAG) | `20-erisimle-uretim.qmd` | 1467 | NOT_STARTED | | | | | | | |
 | 21 | Çok Modlu Modeller | `21-cok-modlu.qmd` | 1205 | NOT_STARTED | | | | | | | |
