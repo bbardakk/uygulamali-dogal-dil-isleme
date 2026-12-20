@@ -845,6 +845,24 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Özgün ölçümün görev metinleri ve düzenek kodu repoda yok.
 - `gen_ai.server.*` metriklerinin belirli sunucularda (ollama, vLLM) uygulanıp uygulanmadığı kontrol edilmedi; metin bunu iddia etmiyor.
 
+### 36 · Araç Kullanan Ajanlar için Güvenlik
+
+- **make -k check:** bu dosyaya ait satır **yok** (ek, bağlantı, OJS, tablo, sözlük, markdown denetimleri). İlk turdaki 8 ek hatası düzeltildi.
+  - 37'nin numaraları eş zamanlı düzenlemede değiştiği için (`-onay` 37.6 → 37.5), 37'nin alt çapalarına yapılan iki gönderme eksiz biçime çevrildi ("onay kapıları başlığında (@sec-korkuluklar-onay)").
+- **Sandbox render** (iki kez; son dosyayla da): çıkış 0. Tek uyarı türü tek dosya render'ında beklenen "Unable to resolve crossref" (20 başka bölüm çapası; hepsi `make check-links` ile çözülüyor). Atıf uyarısı yok. Sandbox'lar silindi.
+- **SVG:** iki SVG `ElementTree` ile ayrıştı (kaynak ve render). Tarayıcıda `getBBox` ile viewBox dışına taşma 0, metin çakışması 0.
+- **Tarayıcı** (sandbox `_book`, kendi yerel sunucum ve kendi sekmem):
+  - 375 px'te sayfa yatay taşması 0. Şekiller 608 px, kendi kutularında kayıyor (karar günlüğündeki kural). Widget 324 px, taşma yok.
+  - Koyu temada widget ve SVG renkleri `--fig-*` değişkenlerini izliyor. OJS hatası 0, konsol hatası 0.
+  - Görünüm ayarı ve tema geri alındı; sekme kapatıldı, sunucu durduruldu.
+- **qa_chapter.py:** yukarıda; bütün hedefler sağlanıyor.
+
+**Bekleyen / doğrulanamayan.**
+
+- Deney kaydı 2'nin "kayıtsız iade sözü" sütunu tek kişinin etiketidir. İkinci bir etiketleyici ve uyuşma oranı yok; metin bunu söylüyor ve bir duyarlılık aralığı veriyor.
+- Deney kaydı 2 tek turlu: sonraki adımlar (çok adımlı döngü) ölçülmedi. Metinde sınır olarak yazıldı.
+- Deney kaydı 1 yeniden koşturulmadı (talimat gereği). Kabul ve gönderim sayaçları "ölçülmedi" olarak kalıyor.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

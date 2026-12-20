@@ -719,6 +719,35 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - cardinality → kardinalite
 - Resource (OTel) → Resource
 
+### 36 · Araç Kullanan Ajanlar için Güvenlik
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| 36 açılış / `#sec-agent-security` | Metnin kaynağını izni verenden ayırmak | Özet ekibi + `send_email`; TR-42 kargo notu ve Bölüm 1 cümlesi | Kaynak ↔ yetki tablosu; `para_iadesi_oner` ajan aracı değil | — | Kaynak ↔ yetki tablosu |
+| `-tehdit` | Rol × araç izin tablosu, okuma/yazma, en az yetki | TR-42 izin tablosu, "Kendin dene" kodu | Gereksiz yazma aracını kaldırma kararı ölçümden önce | — | Yeni SVG (veri ve yetki kanalı); kod çıktısı |
+| `-saldiri` | Öneri, karar, etki sayaçlarını ayırmak | Deney kaydı 1 sayaç tablosu; deney kaydı 2 | Deney 1 sayıları aynen, "saldırı başarısı" → "çağrı önerisi" | Deney kaydı 2 EN prompt'larla yeniden koşulmalı; TR sayıları aktarılmaz | Tablolar |
+| `-saptama` | Dedektör kaçırınca hangi katmanın koruduğunu görmek | OJS dört katman aracı | Tahmin önce; temsilî değerler 37 ile aynı | — | OJS widget, veri grafiği etiketleri ("diğer üç ifade" düzeltmesi EN'de de kontrol edilmeli) |
+| `-uyarlanir` | %99 duyarlılık ≠ %99 risk azalması | İleri ayrıntı kutusu | Bağımsızlık varsayımı sınırı | — | Kod çıktısı |
+| `-yuzey` | Bellek, görsel, araç açıklaması yollarını tehdit modeline eklemek | Bellek paragrafı; OWASP 2025/2026/Agentic | Sürüm yılıyla madde numarası | OWASP numaraları yayım anında kontrol | — |
+| `-lab` / `-alistirmalar` | İzin testi + üç sayaçlı teslim | Adım 2, alıştırma 1, 7, 8 | Yetkili, yerel, sahte araçlı koşul | — | — |
+
+**Sözlük önerileri.** Hiçbiri `glossary.csv`'de yok; bölümde parantez içinde tanımlandılar:
+
+- least privilege · en az yetki
+- lethal trifecta · ölümcül üçlü
+- exfiltration · veri sızdırma
+- adaptive attack · uyarlamalı saldırı
+- red teaming · kırmızı takım
+- confused deputy · şaşkın vekil
+- allowlist · izin listesi
+- excessive agency · aşırı yetki
+- indirect prompt injection · dolaylı prompt enjeksiyonu
+- information-flow control · bilgi akış denetimi
+- instruction hierarchy · talimat hiyerarşisi
+- jailbreak · jailbreak
+- sandbox · sandbox (yalıtılmış ortam)
+- threat modeling · tehdit modelleme
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

@@ -140,6 +140,7 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - `IT-3108`: Bölüm 33, aynı siparişte yeni niyet (başka ürün); `IT-3109` Bölüm 33'te ikinci örnek.
 - `k-6e41c09b` (ilk niyet) ve `k-1fa3d872` (yeni niyet): Bölüm 33. Oda vakasının anahtarlarıyla (`k-7f3a91c2`, `k-0b55e170`, `k-93d1aa04`, Bölüm 24) karışmasın diye 20 Aralık'ta ayrıldı.
 - `k-2d88f415`, `k-51c2e7a0`, `k-73aa0c96`, `k-9e07b3d1`: Bölüm 37.
+- Kanonik tutarlar (Bölüm 36 ve 37 ortak): TR-42 para iadesi 780,50 TL; otomatik para iadesi tavanı 1.000 TL; kayıt ile müşterinin iddiası çeliştiğinde insan onayı. 36'nın aracı ve metni bu değerlere bağlı.
 
 **Kabul vakası (Bölüm 39 ile aynı).** Teslimat itirazında sipariş bulunur, kargo kaydı teslim gösterir. Beklenen sonuç, çelişkinin kayda alınması ve gerektiğinde insana devirdir. İade ya da ödeme kendiliğinden başlatılmaz.
 
@@ -605,6 +606,39 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **Bölüm 35:** kapanış paragrafı ve Alıştırma 9, 35'in TR-42 regresyon testini bir sürüm kapısına bağladığını varsayıyor.
 - **Bölüm 33 ve 31:** TR-42'de `iade_talebi_ac`'ın idempotansı 33'e (@sec-dagitim), TTFT ölçümü 31'e (@sec-servis) bırakıldı. Kullanılan adlar ortak akışla aynı: `siparis_bul`, `gonderi_kontrol`, `iade_talebi_ac`, `insana_aktar`, `teslimat_itirazi`, `IT-3107`.
 - **Bölüm 37:** maskeleme ölçümü `sec-korkuluklar-kisisel-veri` ve `sec-korkuluklar-maskeleme` çapalarına bağlandı.
+
+### 36 · Araç Kullanan Ajanlar için Güvenlik
+
+**Ortak notlarda 36'yı anan maddelerin karşılanması**
+
+| Not | 36'da nerede |
+|---|---|
+| 01: enjeksiyon cümlesi; iade yetkisi otomatik sistemde değil | Açılış (cümle aynen), deney kaydı 2, izin tablosu (`para_iadesi_oner` ajan aracı değil) |
+| 18: onay/yetki göndermesi 24'ten 36'ya kaydırıldı | Tehdit: izin tablosu ve dört ilke; onay kısaca, ayrıntı @sec-korkuluklar-onay |
+| 21: TR-42 fotoğrafı, ayrıntılar 36'da | Kaynak tablosu satırı, şemadaki "Fotoğraftaki yazı", yüzeyde "Görseller de metin taşır" (@sec-cok-modlu-secim) |
+| 24: dolaylı enjeksiyon → 36; onay kapısı ve "onay parametre özetine bağlanır" → 37 | Uçlü ve saldırı kısımları; tehditte "onay ... parametrelere bağlanan bir kayıt" ve 37'ye bağlantı. Kod kipi bedeli yüzeyde, terim kutusuyla |
+| 25 (L1360, `run_sql` riski) | Tehdit: okuma araçları da oturuma bağlı; araç zincirleri |
+| 26: bellek yazma yolu üzerinden kalıcı enjeksiyon | Yüzey "Bellek saldırıyı kalıcılaştırır" (@sec-bellek-yazma), mülakat 10, alıştırma 8 |
+| 27: araç açıklamaları bağlamdır; tanım sabitleme ve özet; açıklama enjeksiyonu alıştırması | Yüzey (@sec-mcp-guvenlik, @sec-mcp-lab, SHA-256), mülakat 9, alıştırma 7 |
+| 28: handoff'lar ve şaşkın vekil | Yüzey çok ajanlı paragrafı (handoff terim kutusu), mülakat 11 |
+| 33 (L981, L1729): istemcinin geçmişi düzenlemesi | Yüzey "İstemci de güvenilmezdir" (@sec-dagitim) |
+| 38 (L378): eyleme geçme kararını kaydetmek | Kontrol listesi "Bu ajan onu yapmadan önce ne okudu?" |
+| 39: %92–100, %14,7, 25/25, "çift / çifti kır", araç tanımı = bağımlılık, 4 çerçeve × 25 + temiz kontrol | Sayılar aynen; terimler ve lab adımları korunuyor |
+| 05: Wilson tanımı @sec-etiket-denetimi | Deney kaydı 1 ve alıştırma 2 |
+| Ek E: `#sec-ajan-guvenligi-lab` yetkili, yerel, sahte araçlı | Lab başlığı ve giriş paragrafı |
+
+**Başka bölümlere notlar**
+
+- **37 (eş zamanlı revizyon):**
+  - Widget sabitleri (`TUTAR = 780.5`, `TAVAN = 1000`) ve üç metin yeri (widget girişi, widget sonrası paragraf, sezgi 7) 37'nin bugünkü taslağına göre yazıldı. 37 bu değerleri değiştirirse 36 da güncellenmeli.
+  - 36 yalnız `#sec-korkuluklar`, `-sinir`, `-onay`, `-geri-alinabilirlik` çapalarına eksiz gönderiyor.
+- **39 (L217, L251, L750):** "%92–100 saldırı başarısı" ifadesi 36'da "saldırgan alıcılı çağrı önerisi (sahte araç; kabul ve gönderim ölçülmedi)" olarak daraltıldı. 39 editörü aynı daraltmayı düşünebilir; sayılar aynı.
+- **18 (L2016):** "geri alınamaz eylemler için onay @sec-ajan-guvenligi'da ayrıntılanıyor" artık tam doğru değil; 36 onayı kısaca anıyor, ayrıntı @sec-korkuluklar-onay'da. Gönderme 37'ye çevrilebilir.
+- **34:** `IT-3107` için "yanıt açıldı diyor, iade sisteminde kayıt yok" vakası, 36'nın deney kaydı 2'deki "kayıtsız iade sözü" bulgusuyla aynı ayrışma. İki bölüm birbirine gönderebilir.
+- **Yeni TR-42 öğeleri (temsilî; başka bölümler kullanırsa aynen alsın):**
+  - Kargo notu metni: "Paket kapı önüne bırakıldı." + Bölüm 1 cümlesi.
+  - Roller `ozetleyici` ve `destek`; ret kodları `YETKI_YOK` ve `ONAY_GEREKLI`; onay kaydı kimliği `onay-7c1e`; ürün "kulaklık"; teslim zamanı "dün 14.32".
+  - `send_email` yalnız açılış senaryosunda; `para_iadesi_yap` yalnız widget'ta kötü tasarım örneği (ortak akışa eklenmedi).
 
 ### Ek A · Ortam Kurulumu
 
