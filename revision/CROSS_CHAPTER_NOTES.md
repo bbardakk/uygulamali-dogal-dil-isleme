@@ -333,7 +333,7 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
   - `K9` · oda bilgisi · "MK-204 grup çalışma odası 4 kişiliktir; rezervasyonla kullanılır."
   - `K10` · oda bilgisi · "MK-201 grup çalışma odası 2 kişiliktir; rezervasyonla kullanılır."
   - Kapasiteler 23–30'un oda tablosuyla aynı (MK-204 = 4, MK-201 = 2). Erişilebilirlik bilgisi (MK-204 evet, MK-201 hayır) bilerek eklenmedi; 25'in kısıt vakasıyla çelişmesin diye metinler yalnız kapasite içeriyor.
-- K1–K7 koordinatör metniyle birebir aynı; tabloda "temsilî" diye işaretli. Koordinatör notu: bu iki belge başta K8/K9 diye eklenmişti; K8 Bölüm 20’ye ayrıldığı için K9/K10 olarak yeniden adlandırıldı (kod yeniden çalıştırıldı, çıktılar değişmedi).
+- K1–K7 koordinatör metniyle birebir aynı; tabloda "temsilî" diye işaretli.
 - Bu bölümün derlemle ürettiği ve diğer bölümlerin atıf yapabileceği sayılar (temsilî): ana soru için BM25 ilk üç K1 1,53 / K2 1,46 / K6 1,01; anlam uzayı ilk dört K1 0,956 / K5 0,837 / K6 0,820 / K2 0,809; RRF (k = 60) K1 0,03279, K6 0,03175, K2 0,01613; yürürlük süzgeciyle BM25'te K2 birinci. Bölüm 20 K1/K2 çatışmasını cevap aşamasında ele alırken "erişim iki yöntemde de K1'i birinci getiriyor" bulgusuna dayanabilir.
 - Bölüm 20'ye ileri bağlar: @sec-rag (çatışma, kaynak gösterme), @sec-rag-parcalama. Bölüm 16'ya: @sec-turkce-nlp-erisim, @sec-turkce-nlp-normalizasyon.
 - 16 ile sorgu sayısı farkı (800 / 1.481) hem yöntem notunda hem deney kutusunda ve 19.4'te açıkça yazılı.
@@ -416,6 +416,23 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **Bölüm 28.** Yalıtım kısmı “alt ajan ebeveynin sabit kısıtını görmez; devirde açıkça ilet” notuyla @sec-cok-ajanli'ye bağlanıyor. 8. mülakat sorusu da aynı vakayı kullanıyor.
 - **Bölüm 23 ve 24.** Yalnız mevcut başvurular var (`@sec-ajan-anatomisi`, `@sec-arac-tasarimi`). Onların metnine dair yeni bir varsayım eklenmedi; `RZ-1042`, `oda_ayir` ve `rezervasyon_sorgula` ortak vaka tablosundaki biçimiyle kullanıldı.
 - **Bölüm 25'in iç numarası değişti.** Örneğin önbellek 25.1.1 kaldı, sıkıştırma 25.2'ye çıktı, uzun bağlam 25.3'e indi. Başka bölümler çapaya bağlandığı için etkilenmez. Ama başka bir bölümün metninde elle yazılmış “25.x” varsa kontrol edilmeli (taramada rastlanmadı).
+
+### 26 · Bellek Mimarileri
+
+- **25:** erişim cümlesi, `erisilebilir` değerleri ve `MK-204`/`MK-201` sonucu 25'e bağlı. 26, 25'in “Arkadaşım için” durumuna gizlilik bölümünde atıf yapıyor; 25 bu cümleyi değiştirirse 26 da güncellenmeli.
+- **24:** `hatirla` aracının hata adları 24'ün `EKSIK_ALAN`/`GECERSIZ_DEGER`/`ONAY_GEREKLI` türlerini izliyor. `istek_kimligi` biçimi `k-7f3a91c2`.
+- **27:** geçiş cümlesi: bellek kayıtları MCP üzerinden sunulurken kapsam, geçerlilik ve kaynak alanları taşınmalı.
+- **30:** 26'nın test tablosu yanlış hatırlamayı eksik hatırlamadan ayrı sayıyor. 30'daki “kaydın varlığı ölçülür” ilkesiyle uyumlu.
+- **36:** bellek yazma yolu üzerinden kalıcı prompt enjeksiyonu @sec-ajan-guvenligi'ne devrediliyor.
+- **38:** “rıza nadiren uygun dayanak” genellemesi 26'dan çıkarıldı. Dayanak seçimi ve KVKK ayrıntısı için @sec-yonetisim-kvkk'ye atıf var.
+- **Ortak vakaya eklenen yeni öğeler** (koordinatör CROSS_CHAPTER_NOTES'a eklemek isterse):
+  - araç `hatirla(...)`;
+  - bellek anahtarları `sube` ve `erisim`;
+  - kapsam değerleri `varsayilan` ve `istisna`;
+  - gün eşlemesi 1–6 = 16–21 Aralık 2026;
+  - 5. gün düzeltme cümlesi: “Derslerim artık Mühendislik'te; bundan sonra MF'yi tercih ederim.”;
+  - ikinci kullanıcı `öğrenci-23`;
+  - erişim kaydı değeri `erişilebilir oda`.
 
 ### Ek A · Ortam Kurulumu
 

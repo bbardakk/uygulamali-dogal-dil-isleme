@@ -482,6 +482,30 @@ EN baskıdaki çalışmayan `scores` bootstrap bloğu ve görünmeyen `ln-dash` 
 
 Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmedi ya da kurulmadı. Hiçbir model ya da ücretli API çağrılmadı. Bağlantılar yalnız HEAD isteğiyle doğrulandı. Yalnız üç izinli dosyadan ikisine yazıldı (bölüm dosyası ve bu rapor); `tr/references.bib`'e dokunulmadı.
 
+### 26 · Bellek Mimarileri
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| sec-memory (açılış) / sec-bellek | Kalıcı tercihi tek günlük istisnadan ayırmak | “Genelde MK… Bugün sadece MF” | zaman damgası ≠ geçerlilik aralığı; 3. gün önerisi MK | yok (temsilî) | yok |
+| sec-bellek-turler | Üç bellek türünü günlük akışla eşlemek | 3 günlük tablo, `öğrenci-17` | çalışma/epizodik/anlamsal ayrımı ve ömürleri | yok | tablo |
+| sec-bellek-yazma | Kapsam, geçerlilik, kaynak ve güven alanlı tercih kaydı | `tercih.py` | hedef güne göre okuma; aynı kapsamda yeni kayıt eskisini kapatır | kod çıktısı (deterministik, seed 26) | OJS “Hangi kayıt bugün geçerli?” |
+| sec-bellek-celiski | Ölçümün sınırını ve kuralın senaryoda yanılmasını görmek | yoklama tablosu | %0 / %33,3 / %83,3 ve konum etkisi; uzun vadeli hatırlama değil | EN'deki ölçüm aynen kalmalı | SVG (viewBox 760) |
+| sec-bellek-gizlilik | Hassas veride açık rıza, en az veri, türev kopyalarda silme | `erisim = erişilebilir oda`; “Arkadaşım için” | veri sahibinden rıza; GDPR 7/9/17 | yok | yok |
+| sec-bellek-degerlendirme | Yanlış hatırlamayı eksik hatırlamadan ayrı saymak | 7 satırlık test tablosu | hedef zaman, kullanıcı yalıtımı, silme testi | yok | tablo |
+| sec-bellek-lab | Sürümlü olgu tablosu, kısmi tekil indeks | PostgreSQL iskeleti | `[valid_from, valid_to)`, `scope`, advisory lock | PostgreSQL'de çalıştırılmalı | SQL |
+
+**Sözlük önerileri.** - working memory → çalışma belleği
+- episodic memory → epizodik bellek
+- semantic memory → anlamsal bellek
+- procedural memory → prosedürel bellek
+- validity interval → geçerlilik aralığı
+- bi-temporal → çift zamanlı
+- checkpoint → kontrol noktası (checkpoint)
+- time to live (TTL) → TTL (geçerlilik süresi)
+- explicit consent → açık rıza
+- data minimisation → veri en aza indirme
+- right to erasure → silme hakkı (unutulma hakkı)
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

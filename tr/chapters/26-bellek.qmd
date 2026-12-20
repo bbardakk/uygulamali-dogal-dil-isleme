@@ -1,116 +1,719 @@
 # Bellek Mimarileri {#sec-bellek}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 26. bölüm](../../en/chapters/26-memory.html). Bölümde küçük bir yerel
-ölçüm var: `ollama` 0.24.0 üzerinden `qwen3.5:9b` ile koşturulan, kısa
-prompt'lardan oluşan ve birkaç dakikada biten küçük, hedefli bir çelişki testi
-(probe). Sorunun bu kitabın sağlayamayacağı bir ölçek gerektirdiği yerlerde
-yayımlanmış sonuçlara başvuruluyor. @sec-baglam-muhendisligi bir çalıştırmanın
-*içinde* olanı kapsıyor; bu bölüm çalıştırmalar *arasında* hangi bilginin
-korunduğuyla ilgili. Test greedy (açgözlü) kod çözme (decoding) ile ve madde
-başına tek çalıştırmayla koştu; bu yüzden sonuçlar, otuz maddenin hangileri
-olduğuna duyarlıdır. Aynı girdinin farklı çalıştırmalarda (donanım, paralellik
-ya da sunucu sürümü değiştiğinde) aynı cevabı verip vermediği ayrıca sınanmadı.
-Üç prompt şablonu ve cevapları sınıflara ayırma kuralı yayımlanmadığından
-ölçüm bağımsız olarak yeniden üretilemiyor.
-Yazılım: NumPy 2.5.2, Python 3.14.5.
+Bir öğrenci kütüphanenin oda ayırma asistanına yazıyor:
+
+> Genelde Merkez Kütüphane'ye giderim. Bugün sadece Mühendislik'teki uygun.
+
+Asistan o gün için Mühendislik Fakültesi Kütüphanesi'nde (`MF`) iki kişilik
+bir oda buluyor, öğrenci onaylıyor ve rezervasyon kaydı oluşuyor. Ertesi gün
+aynı öğrenci yalnızca şunu yazıyor: “Kütüphanede iki kişilik boş oda bul.”
+Şube belirtilmemiş. Asistan aramaya hangi şubeden başlamalı?
+
+Akla gelen ilk cevap, en son söyleneni kullanmak: dün Mühendislik dendiğine
+göre tercih değişmiş olmalı. Öğrencinin cümlesini bir kez daha okuyun.
+“Genelde” kalıcı bir alışkanlık bildiriyor, “bugün sadece” ise tek günlük bir
+istisna. İstisna kalıcı tercih olarak yazılırsa sistem öğrenciyi yanlış
+hatırlar ve ona her gün Mühendislik'i önerir. Doğru öneri Merkez
+Kütüphane'dir (`MK`), çünkü istisnanın süresi dün akşam doldu.
+
+Bu bölümün sorusu da bu: **hangi bilgi yarın da hatırlanmalı ve ne kadar
+süreyle?** Bir ajanın çalıştırmalar arasında sakladığı bilgiye bellek
+diyoruz. @sec-baglam-muhendisligi tek bir çalıştırmanın *içinde* bağlam
+penceresine neyin girdiğini ele aldı. Bu bölüm çalıştırmalar *arasında* neyin
+kaldığıyla ilgileniyor. Cevabın merkezinde basit bir kayıt var: değerin
+yanında kapsamını (kalıcı varsayılan mı, tek günlük istisna mı), geçerlilik
+aralığını, kaynağını ve güven düzeyini taşıyan bir tercih kaydı. Bir zaman
+damgası bilginin *ne zaman söylendiğini* söyler. Geçerlilik aralığı ise *ne
+zamana kadar doğru olduğunu*. İkisini karıştıran bir bellek, en yeni kaydı
+her durumda kazanan sayar.
+
+Senaryo, @sec-ajan-anatomisi'ten beri izlediğimiz kurgusal üniversitenin oda
+ayırma vakası. Şubeler (`MK`, `MF`), odalar ve `oda_ara`, `oda_ayir` gibi
+araçlar temsilîdir; gerçek bir kuruma ya da API'ye ait değildir. Bölümün tek
+ölçümü ise aynı soruya bir modelin gözünden bakıyor: çelişen iki tercih
+tarihleriyle birlikte modele verildiğinde model daha yeni olanı seçiyor mu?
+Göreceğimiz gibi çoğu zaman seçmiyor. Açık bir “en yenisini kullan” kuralı
+da işin tamamını çözmüyor; üstelik bizim senaryomuzda o kural yanlış cevabı
+verirdi.
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- çalışma, epizodik ve anlamsal belleği bir konuşma akışı üzerinde ayırt
+  etmek ve her biri için uygun depoyu seçmek;
+- kapsamı, geçerlilik aralığı, kaynağı ve güveni olan bir tercih kaydı
+  tasarlamak; kaydın yazıldığı tarihi geçerlilik aralığından ayırmak;
+- neyin, hangi kanıtla, kimin kararıyla ve ne kadar süre hatırlanacağını
+  söyleyen bir yazma politikası yazmak;
+- çelişen kayıtları erişim katmanında kapsam, kaynak ve güncellik önceliğiyle
+  çözmek ve bu kararı modele bırakmanın bedelini küçük bir ölçüm üzerinden
+  yorumlamak;
+- erişilebilirlik ihtiyacı gibi hassas bir bilgiyi açık onay, en az veri ve
+  silinebilirlik ilkeleriyle saklamak; silmenin türetilmiş kopyalarda da
+  gerçekleştiğini sınamak;
+- bir belleği yazma, okuma, silme ve çok oturum boyunca ayrı ayrı
+  değerlendirmek.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz şu: *hangi bilgi yarın da
+hatırlanmalı?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılış ve üç bellek türünü üç günlük akışla eşleyen tablo
+   (@sec-bellek-turler).
+2. Tercih kaydının alanları, kısa Python örneği ve “Hangi kayıt bugün
+   geçerli?” aracı (@sec-bellek-yazma).
+3. Çelişki ölçümünün sonuç tablosu, şekli ve “erişimde çözün” sonucu
+   (@sec-bellek-celiski).
+4. Süre dolumu (@sec-bellek-unutma) ile açık onay ve silme
+   (@sec-bellek-gizlilik).
+
+İlk okumada atlayabilecekleriniz: “İleri ayrıntı” ve “Bu kısmın sınırları”
+kutuları, depo karşılaştırmasının ayrıntıları (@sec-bellek-depolama) ve
+lab'daki SQL iskeleti. Kısa yolun sonunda 3. gün neden `MK` önerildiğini
+kaydın alanlarıyla açıklayabilmeli, bir istisnayı bir düzeltmeden
+ayırabilmeli ve bir silme talebinden sonra nereleri denetleyeceğinizi
+sayabilmelisiniz.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-- çalışma, epizodik ve anlamsal belleği ayırt edebilir ve her biri için depolama
-  seçebilirsiniz;
-- bir yazma politikası tanımlayabilirsiniz — neyin, ne zaman hatırlanacağı ve
-  kimin karar vereceği;
-- bayat olgular biriktirmek yerine bayatlamayı ve çelişkiyi ele
-  alabilirsiniz;
-- bir belleği yazma anında, okuma anında ve çok oturum boyunca
-  sınayabilirsiniz;
-- insanları hatırlayan bir sistemde rıza ve silme üzerine akıl
-  yürütebilirsiniz.
+- **Ölçüm.** Bölümdeki tek ölçüm küçük ve hedefli bir çelişki yoklaması
+  (probe). `ollama` 0.24.0 üzerinden `qwen3.5:9b` ile, kısa prompt'lar ve
+  otuz kurgusal maddeyle tek bir dizüstü bilgisayarda birkaç dakikada koştu.
+  Greedy (açgözlü) kod çözme (decoding) kullanıldı ve her madde bir kez
+  çalıştırıldı. Bu yüzden sonuçlar, otuz maddenin hangileri olduğuna
+  duyarlıdır. Aynı girdinin farklı çalıştırmalarda (donanım, paralellik ya da
+  sunucu sürümü değiştiğinde) aynı cevabı verip vermediği ayrıca sınanmadı.
+  Üç prompt şablonu ve cevapları sınıflara ayırma kuralı yayımlanmadığından
+  ölçüm bağımsız olarak yeniden üretilemiyor. Yazılım: NumPy 2.5.2, Python
+  3.14.5.
+- **Ölçümün göstermediği.** Yoklama, çelişen iki olgu aynı bağlamda
+  verildiğinde modelin hangisini seçtiğini ölçer. Haftalar süren gerçek bir
+  kullanımda belleğin doğru şeyi hatırlayıp hatırlamadığını, yani uzun vadeli
+  hatırlamayı ölçmez. Onun için çok oturumlu benchmark'lara ya da kendi
+  kayıtlarınıza bakmanız gerekir (@sec-bellek-degerlendirme).
+- **Yayımlanmış sonuçlar.** Sorunun bu kitabın sağlayamayacağı bir ölçek
+  gerektirdiği yerlerde yayımlanmış sistemlere ve benchmark'lara başvuruluyor
+  [@chhikara2025mem0; @rasmussen2025zep; @maharana2024locomo;
+  @wu2025longmemeval].
+- **Bu revizyonda eklenenler (Aralık 2026).** Oda ayırma senaryosu, üç
+  günlük akış, tercih kaydı kodu, “Hangi kayıt bugün geçerli?” aracı ve
+  lab'daki SQL iskeleti temsilî öğretim örnekleridir; ölçüm değildir. Python
+  kodu Python 3.13.13 ile çalıştırıldı ve çıktısı birebir aktarıldı. Hiçbir
+  model ya da ücretli API çağrılmadı. SQL iskeleti PostgreSQL'de
+  çalıştırılmadı; kapatma, okuma, tekillik ve silme mantığı SQLite 3.50.4'te
+  eşdeğer bir betikle sınandı. KVKK ve GDPR'a dair ifadeler 20 Aralık 2026'da
+  resmî metinlerden kontrol edildi; hukuki görüş değildir.
+:::
 
 ## Üç tür bellek, üç farklı problem {#sec-bellek-turler}
 
-Ajanlarda "bellek" sözcüğü üç farklı işlev için kullanılır. Bunları birbirinden
-ayırmak tasarımın ilk adımı ve büyük kısmıdır, çünkü her
-birinin ömrü, depolama çözümü ve kusur biçimi farklıdır.
+Ajanlarda “bellek” sözcüğü üç farklı işlev için kullanılır. Bunları
+birbirinden ayırmak tasarımın ilk adımı ve büyük kısmıdır, çünkü her birinin
+ömrü, deposu ve bozulma biçimi farklıdır. Ayrımı soyut tanımlarla değil,
+öğrencinin (`ad="öğrenci-17"`) üç gününü izleyerek kuralım. 1. gün,
+senaryonun “bugünü” olan 16 Aralık 2026 Çarşamba; 2. gün 17 Aralık Perşembe,
+3. gün 18 Aralık Cuma. Erişim koşulu @sec-baglam-muhendisligi'in açılışındaki
+cümleyle aynı: “tekerlekli sandalye erişimi gerekli”. Orada koşul öğrencinin
+arkadaşı içindi ve sorun, uzun bir konuşmayı kısaltırken cümlenin
+kaybolmamasıydı. Burada ihtiyaç öğrencinin kendisine ait. Sorun, cümlenin
+ertesi günkü konuşmaya taşınıp taşınmayacağı ve bunun kimin onayıyla
+olacağı. Kısıt korunursa Merkez'de öneri `MK-204` olur; kaybolursa
+erişilebilir olmayan `MK-201`.
+
+| gün | öğrencinin yazdığı | çalışma belleği | epizodik bellek | anlamsal bellek |
+|:--|:--|:--|:--|:--|
+| 1 | “Merkez Kütüphane'yi tercih ederim. Tekerlekli sandalye erişimi gerekli.” | iki cümle, `oda_ara` sonuçları (`erisilebilir` alanıyla), onay adımı | “1. gün: `MK-204` için `oda_ayir` başarılı, kayıt sorgulandı” | `sube = MK` (varsayılan, açık uçlu); erişim koşulu yalnız öğrenci hatırlanmasına onay verirse: `erisim = erişilebilir oda` |
+| 2 | “Genelde Merkez Kütüphane'ye giderim. Bugün sadece Mühendislik'teki uygun.” | iki cümle, `MF` araması, onay adımı | “2. gün: `MF-12` için `oda_ayir` başarılı, kayıt sorgulandı” | `sube = MF` (istisna, yalnız 2. gün); varsayılan `MK` değişmez |
+| 3 | “Kütüphanede iki kişilik boş oda bul.” | yeni istek ve bellekten okunan iki satır | henüz yok | okunur: `sube = MK`; onay varsa `erisim = erişilebilir oda`, öneri `MK-204` |
+
+: Üç günlük akışta üç bellek (temsilî) {tbl-colwidths="[6,28,20,18,28]"}
+
+Tablonun her sütunu farklı bir ömür taşıyor. Çalışma belleği o günün
+çalıştırmasıyla biter; 2. günün “bugün sadece” cümlesi orada yaşar. Epizodik
+bellek ne olduğunu ve ne zaman olduğunu kaydeder: hangi gün hangi oda
+ayrıldı. Anlamsal bellek ise yarın da işe yarayacak olguları tutar. 2.
+günün istisnası anlamsal belleğe girecekse yalnız kendi bitiş tarihiyle
+girer. **Geçici bilgiyi kalıcı bilgiden ayırmak, bellek tasarımının ilk
+kararıdır.**
+
+Aynı ayrım daha genel biçimde:
 
 | | ne tutar | ömür | nerede tutulur | nasıl bozulur |
 |:--|:--|:--|:--|:--|
-| **Çalışma** | mevcut transkript ve geçici durum — görev, son adımlar, canlı araç sonuçları | bir çalıştırma ya da iki kontrol noktası arası | bağlam penceresi ve uygulama durumu | dolar, kesilir ya da özetlenir. @sec-baglam-muhendisligi tümüyle bununla ilgili |
-| **Epizodik** | ne olduğu ve ne zaman: geçmiş konuşmalar, yapılan eylemler, sonuçlar | çalıştırmalar boyunca | zaman damgalı, yalnızca eklenen bir olay kaydı; gerektiğinde bir arama indeksiyle | birikir. Hacim sınırsız büyür ve eski epizotlar işe yarar olanları dışarı iter |
-| **Anlamsal** | kalıcı olgular: tercihler, varlıklar, ilişkiler, öğrenilmiş kurallar | olguya ve saklama politikasına göre: çelişen bir kayıt, süre dolması ya da silme talebi gelene kadar | güncelleyebildiğiniz *ve* silebildiğiniz bir depo | **bayatlar** ya da çelişir; bayat bir olgu hiç olmamasından daha zararlı olabilir |
+| **Çalışma** | mevcut transkript ve geçici durum: görev, son adımlar, canlı araç sonuçları | bir çalıştırma ya da iki kontrol noktası arası | bağlam penceresi ve uygulama durumu | dolar, kesilir ya da özetlenir; @sec-baglam-muhendisligi tümüyle bununla ilgili |
+| **Epizodik** | ne olduğu ve ne zaman: geçmiş konuşmalar, yapılan eylemler, sonuçlar | çalıştırmalar boyunca | zaman damgalı, yalnızca eklenen bir olay kaydı; gerektiğinde bir arama indeksiyle | birikir; hacim sınırsız büyür ve eski epizotlar işe yarar olanları dışarı iter |
+| **Anlamsal** | kalıcı olgular: tercihler, varlıklar, ilişkiler, öğrenilmiş kurallar | olguya ve saklama politikasına göre: geçerliliği bitene, süresi dolana ya da silme talebi gelene kadar | güncelleyebildiğiniz *ve* silebildiğiniz bir depo | **bayatlar** ya da çelişir; bayat bir olgu hiç olmamasından daha zararlı olabilir |
 
 : Tek kelime, üç problem {tbl-colwidths="[14,32,12,20,22]"}
 
-Pratikte en önemli ayrım son sütundur. Çalışma belleği genellikle kendini belli
-ederek (hata vererek) bozulur — pencerenin sınırına dayanırsınız ve bir şey hata verir. Her zaman
-değil: @sec-baglam-muhendisligi'in bütün konusu bunun daha sessiz biçimidir;
-her şey sığar ama uzun bir bağlamın ortası artık iyi kullanılmaz. Epizodik
-bellek yavaş bozulur — sistem pahalılaşır ve getirdiklerinin alakası düşer.
+Pratikte en önemli ayrım son sütundur. Çalışma belleği çoğu zaman kendini
+belli ederek bozulur: pencerenin sınırına dayanırsınız ve bir şey hata verir.
+Her zaman değil; @sec-baglam-muhendisligi'in bütün konusu bunun daha sessiz
+biçimidir. Her şey sığar, ama uzun bir bağlamın ortası artık iyi kullanılmaz.
+Epizodik bellek yavaş bozulur. Sistem pahalılaşır ve getirdiklerinin alakası
+düşer.
 
-[Anlamsal bellek sessizce bozulur]{.hl}: martta kaydedilmiş bir olgu temmuzda
-hâlâ kendinden emin biçimde döndürülür ve sistemde hiçbir şey onun süresinin
-dolduğunu bilmez. Hacimce üçünün en küçüğü olmasına rağmen bu bölümün büyük
-kısmının anlamsal bellekle ilgili olmasının nedeni bu asimetridir.
+[Anlamsal bellek sessizce bozulur.]{.hl} Martta kaydedilmiş bir olgu temmuzda
+hâlâ kendinden emin biçimde döndürülür ve sistemde hiçbir şey onun
+süresinin dolduğunu bilmez. 2. günün istisnasını kalıcı yazan bir sistem de
+hata vermez; yalnızca her gün yanlış şubeyi önerir. Hacimce üçünün en küçüğü
+olmasına rağmen bu bölümün büyük kısmının anlamsal bellekle ilgili olmasının
+nedeni bu asimetridir.
 
 ::: {.column-margin}
 Bu terimler insan belleği benzetmesinden geliyor, ama benzetmeye fazla
-yaslanmamak gerekir. Burada önemli olan mühendisliktir: epizodik bellek bir olay
-kaydıdır, anlamsal bellek ise provenance (kaynak geçmişi: bilginin nereden ve ne
-zaman geldiğinin kaydı) tutan, güncellenebilir bir anahtar-değer deposudur. İnsan belleğinin
-ikisini birbirine karıştırması, sisteminizin de karıştırması için bir neden
-değildir.
+yaslanmamak gerekir. Burada önemli olan mühendisliktir: epizodik bellek bir
+olay kaydıdır; anlamsal bellek ise bilginin nereden ve ne zaman geldiğini de
+tutan, güncellenebilir bir anahtar-değer deposudur. İnsan belleğinin ikisini
+birbirine karıştırması, sisteminizin de karıştırması için bir neden değildir.
 :::
 
-Literatürde dördüncü bir türle de karşılaşacaksınız: **prosedürel bellek**, yani
-işin *nasıl* yapılacağına dair bilgi. Yaygın kullanılan ajan sınıflandırması
-([CoALA](https://arxiv.org/abs/2309.02427), Sumers vd.) çalışma, epizodik,
-anlamsal ve prosedürel belleği sayar. Prosedürel bellek, ajanın işi nasıl
-yapacağına ilişkin beceri ve politikalardır. Çoğu sistemde bunun büyük kısmı
-ayrı bir depoda değil, sistem prompt'unda, araç tanımlarında ve kodda durur ve
-siz dağıtım yaptığınızda değişir. Ajanın kendi deneyiminden güncellediği
-yönergeler ise — her başlangıçta okuyup düzenlediği bir "öğrenilen dersler"
-dosyası gibi — ayrı bir yazma ve denetim politikası gerektirir. Bunu bu
-bölümdeki en hassas yazma yolu sayın: oraya giren kötü bir kayıt tek bir cevabı
-değil, sonraki birçok çalıştırmayı değiştirebilir.
+Literatürde dördüncü bir türle de karşılaşacaksınız: **prosedürel bellek**,
+yani işin *nasıl* yapılacağına dair bilgi. Yaygın kullanılan ajan
+sınıflandırması (CoALA) çalışma, epizodik, anlamsal ve prosedürel belleği
+sayar [@sumers2024coala]. Prosedürel bellek, ajanın işi nasıl yapacağına
+ilişkin beceri ve politikalardır. Çoğu sistemde bunun büyük kısmı ayrı bir
+depoda değil, sistem prompt'unda, araç tanımlarında ve kodda durur; siz
+dağıtım yaptığınızda değişir. Ajanın kendi deneyiminden güncellediği
+yönergeler ise ayrı bir yazma ve denetim politikası gerektirir. Her
+başlangıçta okunup düzenlenen bir “öğrenilen dersler” dosyası buna örnektir.
+Bunu bu bölümdeki en hassas yazma yolu sayın: oraya giren kötü bir kayıt tek
+bir cevabı değil, sonraki birçok çalıştırmayı değiştirebilir.
 
-**Neye bakacağız.** Önce her tür belleğin nerede tutulması gerektiğine
-bakacağız ve her şeyi embedding'e çevirme varsayılanının neden anlamsal bellek
-için uygun olmadığını göreceğiz. Sonra neyin yazıldığına ve buna kimin karar
-verdiğine: açıkça seçilmezse de bir yazma politikası vardır. Sonra depo
-birbiriyle çelişen iki olgu tuttuğunda ne olduğunu küçük bir testle ölçeceğiz.
-Sonra baştan tasarlanması gereken unutma. Ardından üç pratik soru: bellek ajanın çağırdığı bir araç mı,
-yoksa ajanın hiç görmediği bir altyapı mı; bir çökmeden sonra ne sağ kalır; ve
-bir bellek nasıl sınanır. Son olarak da bir sistemin hatırladığı insanlara ne
-borçlu olduğu; bunların hepsi politika belgesi değil, şema kararı çıkıyor.
+**Neye bakacağız.** Önce neyin, nasıl bir kayıtla yazılacağına bakacağız
+(@sec-bellek-yazma): kapsam, geçerlilik, kaynak ve güven. Sonra bu kaydın
+ihtiyaçlarının depoyu nasıl seçtiğine; her şeyi embedding'e çevirme
+varsayılanının anlamsal bellek için neden uygun olmadığına. Ardından depo
+birbiriyle çelişen iki olgu tuttuğunda ne olduğunu küçük bir ölçümle
+göreceğiz. Sonra baştan tasarlanması gereken unutma ve üç pratik soru:
+bellek ajanın çağırdığı bir araç mı, hiç görmediği bir altyapı mı; bir
+çökmeden sonra ne sağ kalır; erişim koşulu gibi hassas bir bilgi hangi
+onayla saklanır ve nasıl silinir. En son da bir belleğin nasıl sınanacağı.
+Bunların hepsi bir politika belgesinden çok bir şema kararı olarak çıkıyor.
 
-## Depolama: hemen vektör veritabanına koşmayın {#sec-bellek-depolama}
+## Hangi bilgi yarın da hatırlanmalı? {#sec-bellek-yazma}
 
-Üç tür bellek, üç depolama sorusu demektir ve yalnızca biri zordur. Çalışma
-belleği bağlam penceresinde durur, çünkü bağlam penceresi zaten odur. Epizodik
-bellek bir kayıttır (log) ve kayıt tutmak çözülmüş bir problemdir. İlginç olan,
-varsayılan içgüdünün her şeyi embedding'e çevirip benzerlikle erişmek olduğu
-anlamsal bellektir.
+Bir olgunun nereye konacağından önce, tutulup tutulmayacağına ve hangi
+alanlarla tutulacağına karar vermek gerekir. Bu kararı kimse yazıya dökmese
+de sistem onu verir. Bir yazma politikası seçmezseniz “model ne karar
+verirse” politikasını seçmiş olursunuz ve bu politikanın bilinen kusurları
+vardır.
 
-Bu yanlış bir varsayılandır ve nedeni, @sec-baglam-muhendisligi'in
-yapılandırılmış veri için gösterdiği nedenle aynıdır: **yalnızca benzerlik
-skoruna dayanan erişim, belleğin gerçekten ihtiyaç duyduğu işlemleri ifade
-edemez.**
+### Tercih kaydının alanları
 
-İşlemler şunlardır: *bu kullanıcının mevcut tercihini getir*, *onu güncelle*,
-*bu kişi hakkındaki her şeyi sil*, *marttan beri neyin değiştiğini listele*.
-Bunlar anahtarlar üzerinde arama ve değiştirmedir; hiçbiri en yakın komşu
-sorgusu değildir. Bu işlemler için olgu kimliği, meta veri ve güncelleme ile
-silme kuralları gerekir; bir vektör indeksi bunlara ek bir erişim yolu
-olabilir.
+2. günün cümlesinden çıkan kaydı alan alan yazalım:
+
+| alan | 2. günün kaydı | ne işe yarar |
+|:--|:--|:--|
+| anahtar | `sube` | kaydın hangi soruya cevap verdiği; aynı anahtarda iki değer çelişkiyi görünür kılar |
+| değer | `MF` | önerilecek şube |
+| kapsam | istisna | varsayılanın yerine geçmez, yanına konur |
+| geçerlilik | `[2026-12-17, 2026-12-18)`: yalnız 17 Aralık | olgunun ne zaman doğru olduğu; “bugün” yerine mutlak tarih |
+| kaynak | öğrencinin açık ifadesi | önceliği ve “bunu neden düşünüyorsun?” sorusunun cevabını belirler |
+| güven | 0,95 | çıkarıcının ne kadar emin olduğu; eşiğin altındaki çıkarsama yazılmaz |
+| yazıldı | 17 Aralık 2026 | sistemin bunu ne zaman öğrendiği |
+
+: Bir tercih kaydı ve alanları (temsilî) {tbl-colwidths="[16,30,54]"}
+
+Tablodaki iki zaman alanı farklı soruları cevaplıyor. **Yazıldı**, sistemin
+bilgiyi ne zaman öğrendiğidir; kayıt tarihi ya da zaman damgası budur.
+**Geçerlilik**, bilginin hangi aralıkta doğru olduğudur. İkisi çoğu zaman
+çakışmaz. Öğrenci 16 Aralık Çarşamba “Cuma sadece Mühendislik'e
+gidebilirim” derse kayıt çarşamba yazılır, ama 18 Aralık Cuma geçerlidir.
+Bir öneri, istek gününde bilinen ve *hedef günde* geçerli kayıtlara bakar.
+@sec-baglam-muhendisligi'in olgu kaydında olduğu gibi geçerlilik de “yarın”
+ya da “bugün” diye değil, mutlak tarihle yazılır; göreli ifade ertesi gün
+anlamını değiştirir.
+
+Yalnız zaman damgası tutan bir depo “bugün sadece” bilgisini ifade edemez.
+Elinde uygulayabileceği tek kural kalır: en yeni kayıt kazanır. Bu kural
+2. günden sonra her gün `MF` önerir. Bu yüzden geçerlilik aralığı bir okuma
+ayarı değil, **yazma politikasının** bir parçasıdır. Çıkarıcı kaydı yazarken
+kapsamı belirleyen sözcüklere bakıp aralığı o anda doldurmalıdır: “bugün”,
+“bu hafta”, “cuma günleri”, “genelde”, “artık”, “bundan sonra”. Yazma
+yolunda boş bırakılan bir geçerlilik alanını sonraki hiçbir okuma kuralı geri
+getiremez. Kapsam belirsizse, örneğin “şimdilik Mühendislik'e gidiyorum”
+denirse, en ucuz ve dürüst hamle sormaktır.
+
+Bir istisna ile bir düzeltme de farklı yazılır. 5. gün öğrenci “Derslerim
+artık Mühendislik'te; bundan sonra `MF`'yi tercih ederim” derse bu bir
+düzeltmedir: eski varsayılanın geçerliliği kapanır, yenisi açılır. İkisi de
+“daha yeni” kayıttır. Ama istisna dar bir aralıkta varsayılanın önüne geçer,
+düzeltme ise varsayılanın yerini alır. Kural şöyle özetlenebilir: **aynı
+kapsamda yeni kayıt eskisini kapatır; farklı kapsamda dar olan, kendi
+aralığında öne geçer.**
+
+### Kim karar verir?
+
+| kim karar verir | nasıl davranır | ne zaman kullanılır |
+|:--|:--|:--|
+| **Kural tabanlı** | çıkarıcıyı siz yazarsınız: şu olaylardan şu alanlar | [öngörülebilir ve denetlenebilir]{.pro}; denetlenmesi gereken alanlar için iyi bir varsayılan |
+| **Modelin kararıyla** | ajan bir şeyi kalıcı gördüğünde bir `hatirla` aracı çağırır | esnektir ve sizin hatırlamayacağınız şeyleri hatırlar, hatırlamaması gerekenler dâhil |
+| **Kullanıcı onaylı** | sistem önerir, kişi onaylar | [kullanıcının denetimini artırır]{.pro}; ama kişi yanlış ya da belirsiz bir kaydı da onaylayabilir ve bu onay tek başına hukuki rıza sayılmaz (@sec-bellek-gizlilik); her seferinde bir etkileşime mal olur |
+
+: Üç yazma politikası {tbl-colwidths="[20,44,36]"}
+
+Tablonun göstermediği ikinci bir eksen daha var ve bu eksen kesinliğinizi
+değil güvenlik duruşunuzu belirliyor: **bu yazma yoluna neler ulaşabiliyor?**
+Kural tabanlı politika yalnızca adını koyduğunuz şeyi yazar. Kullanıcı onaylı
+politika yalnızca bir kişinin onayladığını yazar. Modelin kararıyla yazma ise
+modelin okuduğu her şeyi yazabilir: araç çıktısı ve eline verilen her belge
+dâhil.
+
+Üretimde ayakta kalan dört kural:
+
+**Konuşmayı değil kararları ve tercihleri hatırlayın.** *Öğrenci Merkez
+Kütüphane'yi tercih ediyor* raf ömrü olan bir olgudur. Bunu söylediği
+paragraf ise bir epizottur ve profile değil kayda aittir.
+
+**Her yazmayla birlikte kaydın nereden geldiğini kaydedin.** Ne zaman
+yazıldığını, hangi olayın buna yol açtığını ve çıkarıcının ne kadar emin
+olduğunu. Literatürde buna
+[**provenance**](#gloss-provenance){#term-provenance .term-ref} denir.
+Bu kayıt olmadan çelişkileri çözemez,
+hiçbir şeyin süresini dolduramaz ve *sistem benim hakkımda bunu neden
+düşünüyor* sorusunu cevaplayamazsınız. Bu soru er geç sorulur.
+
+::: {#gloss-provenance .column-margin .term-gloss}
+**provenance** (kaynak geçmişi) — bir kaydın nereden ve ne zaman geldiği:
+kaynağı, tarihi, onu doğuran olay ve çıkarıcının ne kadar emin olduğu.
+[↩](#term-provenance){.term-back}
+:::
+
+**Davranıştan *çıkarsanmış* bir tercihi kanıtsız kalıcılaştırmayın.** 2.
+gün `MF`'de oda ayırtan öğrenci için “artık Mühendislik'i tercih ediyor”
+çıkarsaması yanlıştır. Bir kez çıkarsadığınız bir tercihle üç kez ifade
+edilmiş bir tercih farklı şeylerdir. İşe yarayan ucuz bir politika, bilginin
+kaynağına göre ayrım yapar. Davranıştan çıkarsadığınız bir şeyi, doğruluk ve
+mahremiyet riskiyle orantılı bir kanıt (ikinci bir tekrar gibi) ya da
+kullanıcı teyidi olmadan yazmayın; aynı yanlış çıkarım da tekrarlanabilir.
+Açık ve kalıcı bir ifadeyi kullanıcı ilk söylediğinde yazabilirsiniz, çünkü
+bunu size kendisi söyledi. Yine de saklama amacını, süresini ve kullanıcının
+denetimini ayrıca değerlendirin.
+
+**Saldırganın kontrolündeki metni asla olgu olarak yazmayın.** Bu kural öbür
+üç kuraldan kendiliğinden çıkmaz. Belleğe yazılmış kötü bir cümleyi tek
+seferlik kötü bir prompt'tan daha tehlikeli kılan da budur: etkisi
+kalıcıdır. Modelin bir web sayfasını, bir belgeyi ya da bir etkinlik
+duyurusunu okuduktan sonra çağırabildiği bir `hatirla` aracı, saldırganın
+sisteminizde hesabı olmadan ulaştığı bir yazma yoludur. Saldırgan cümleyi
+içeriğe koyar, model onu kalıcı sayar ve cümle sonraki her oturuma taşınır.
+Tek seferlik bir
+[**prompt enjeksiyonu**](#gloss-prompt-injection){#term-prompt-injection .term-ref}
+böylece kalıcı hâle gelir; @sec-ajan-guvenligi de konuyu tam bu cümleden
+devralıyor. Önlem, elinizde zaten olan kaynak alanıdır. `kaynak`'ı
+kaydedin. Erişilmiş belge ve araç çıktılarındaki talimatları kullanıcı beyanı
+ya da sistem kuralı olarak belleğe taşımayın. Dış kaynaktan bir olgu
+saklanacaksa kaynağını, güven düzeyini ve geçerlilik süresini ayrı alanlarda
+tutun ve onu kullanıcının tercihi olarak yazmadan önce doğrulama ya da onay
+isteyin. Hatırlanan bir belleğin sistem prompt'una talimat taşımasına da asla
+izin vermeyin.
+
+::: {#gloss-prompt-injection .column-margin .term-gloss}
+**prompt enjeksiyonu** (prompt injection) — modelin okuduğu içeriğe
+yerleştirilmiş talimatlar; model bunları sizin talimatlarınızdan ayırt
+edemez. Belleğe yazıldığında etkisi sonraki oturumlara taşınır.
+[↩](#term-prompt-injection){.term-back}
+:::
+
+::: {.column-margin}
+Her şeyi hatırlamanın kusuru depolama maliyeti değildir; depolama ucuzdur.
+Kusur, *erişimin* kötüleşmesidir: ilgisiz her bellek, ilgili olanla yarışan
+başka bir adaydır ve @sec-erisim'un ölçümleri doğrudan geçerlidir. Her şeyi
+hatırlayan bir bellek sistemi, indeksi bilerek bozulmuş bir erişim
+sistemidir. Bir retriever'ın başka bir derlemde ölçülmüş başarısı da kendi
+bellek kaydınıza kendiliğinden taşınmaz [@thakur2021beir]; onu kendi
+epizotlarınızda ölçün.
+:::
+
+### Kayıtları kodla sınayın
+
+Aşağıdaki kısa örnek, tercih kaydını ve iki okuma politikasını LLM çağrısı
+olmadan sınıyor. Gelen dört kayıttan biri, 2. günün rezervasyonundan
+çıkarsanmış “yeni varsayılan `MF`” kaydı (güven 0,60). Yazma politikası onu
+reddediyor. Kodda günler sayıyla tutuluyor: 1 = 16 Aralık, 2 = 17 Aralık,
+3 = 18 Aralık. Çıktıyı okumadan önce tahmin edin: öğrenci 2. gün akşamı
+vakanın ilk isteğini yazarsa, “Yarın kütüphanede iki kişilik boş oda bul.”
+(istek 2. gün, hedef 3. gün), hangi politika `MF`, hangisi `MK` önerir?
+
+```python
+import random
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Kayit:
+    anahtar: str      # ne hakkında: "sube" ya da "erisim"
+    deger: str
+    kapsam: str       # "varsayilan" ya da "istisna"
+    bas: int          # geçerliliğin ilk günü
+    bit: int | None   # son günü; None = açık uçlu
+    kaynak: str       # "kullanici" (açık ifade) ya da "cikarsama"
+    guven: float      # çıkarıcının güveni, 0-1
+    yazildi: int      # sistemin bunu öğrendiği gün
+
+def yazilsin_mi(k):
+    # Yazma politikası: açık ifade yazılır; çıkarsama yalnız yüksek güvenle
+    return k.kaynak == "kullanici" or k.guven >= 0.9
+
+def gecerli(k, gun):
+    return k.bas <= gun and (k.bit is None or gun <= k.bit)
+
+def oner(depo, anahtar, istek, hedef):
+    # İstek gününe kadar öğrenilmiş ve hedef günde geçerli kayıtlar
+    aday = [k for k in depo if k.anahtar == anahtar
+            and k.yazildi <= istek and gecerli(k, hedef)]
+    # Öncelik: dar kapsam > açık ifade > daha yeni kayıt
+    sira = lambda k: (k.kapsam == "istisna", k.kaynak == "kullanici", k.yazildi)
+    return max(aday, key=sira).deger if aday else "sor"
+
+def son_kayit(depo, anahtar, istek):
+    aday = [k for k in depo if k.anahtar == anahtar and k.yazildi <= istek]
+    return max(aday, key=lambda k: k.yazildi).deger if aday else "sor"
+
+gelen = [  # temsilî akış; erişim kaydı için kullanıcı onay verdi
+    Kayit("sube", "MK", "varsayilan", 1, None, "kullanici", 0.95, 1),
+    Kayit("erisim", "erişilebilir oda", "varsayilan", 1, None, "kullanici", 0.95, 1),
+    Kayit("sube", "MF", "istisna", 2, 2, "kullanici", 0.95, 2),
+    Kayit("sube", "MF", "varsayilan", 2, None, "cikarsama", 0.60, 2),
+]
+depo = [k for k in gelen if yazilsin_mi(k)]
+print(f"yazılan {len(depo)} / gelen {len(gelen)}")
+print("istek→hedef  son kayıt  istek gününe göre  hedef güne göre")
+for istek, hedef in [(1, 1), (2, 2), (2, 3), (3, 3)]:
+    print(f"   {istek} → {hedef}       {son_kayit(depo, 'sube', istek)}"
+          f"              {oner(depo, 'sube', istek, istek)}"
+          f"                {oner(depo, 'sube', istek, hedef)}")
+print("3. gün erişim:", oner(depo, "erisim", 3, 3))
+
+random.seed(26)  # kayıtların depodaki sırası öneriyi değiştiriyor mu?
+farkli = 0
+for _ in range(1000):
+    random.shuffle(depo)
+    farkli += oner(depo, "sube", 2, 3) != "MK"
+print(f"1000 karıştırmada farklı öneri: {farkli}")
+
+depo = [k for k in depo if k.anahtar != "erisim"]  # kullanıcı silme istedi
+print("silmeden sonra erişim:", oner(depo, "erisim", 4, 4))
+```
+
+```text
+yazılan 3 / gelen 4
+istek→hedef  son kayıt  istek gününe göre  hedef güne göre
+   1 → 1       MK              MK                MK
+   2 → 2       MF              MF                MF
+   2 → 3       MF              MF                MK
+   3 → 3       MF              MK                MK
+3. gün erişim: erişilebilir oda
+1000 karıştırmada farklı öneri: 0
+silmeden sonra erişim: sor
+```
+
+Üç sütun üç politika. *Son kayıt* 2. günden sonra her istekte `MF` veriyor;
+istisnayı kalıcı tercih gibi okuyor. *İstek gününe göre* geçerlilik
+denetlemek 3. gün doğru cevabı buluyor, ama 2. gün akşamı yapılan “yarın”
+isteğinde yanılıyor. Çünkü istisna isteğin yapıldığı gün hâlâ geçerli.
+Yalnız *hedef güne göre* denetleyen politika dört satırın dördünde doğru.
+Kayıtların depodaki sırası bin farklı karıştırmada öneriyi bir kez bile
+değiştirmedi; çözüm sıraya değil alanlara dayanıyor. Bu, aşağıdaki çelişki
+ölçümünde modelin sıraya duyarlı çıkmasıyla karşılaştırılmaya değer.
+Silinen erişim kaydından sonra sistem tahmin yürütmüyor, `sor` diyor.
+Öncelik sırası (dar kapsam, sonra açık ifade, sonra güncellik) bir politika
+kararıdır. Örneğin yalnız açık ifadeden gelen istisnaları kabul ediyorsanız
+kaynak ölçütünü öne alırsınız.
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- Kodda gün numaraları kullanıldı. Gerçek bir sistemde geçerlilik tarih ve
+  saatle, saat dilimiyle birlikte tutulur; “bugün” kullanıcının saat
+  diliminde biter.
+- Kapsamı belirleyen sözcükleri çıkaran bileşen de yanılabilir. “Bugün
+  sadece” cümlesini kalıcı sanan bir çıkarıcı, en iyi okuma kuralını da
+  boşa çıkarır. Kapsam çıkarımını ayrı bir küme üzerinde ölçün.
+- Buradaki öncelik sırası bir kurgu için yazıldı; kendi alanınızdaki
+  karşı örneklerle (ör. iki eşit öncelikli kaynak) sınayın.
+:::
+
+Aşağıdaki araç aynı akışı altı güne yayıyor. 4. gün (isteğe bağlı) erişim
+bilgisinin silinmesi, 5. gün ise açık bir düzeltme var. Araç önce tahmininizi
+istiyor: **3. gün asistan hangi şubeyi önermeli?** Tahmininizi işaretleyin,
+sonra günü değiştirip hangi kaydın geçerli olduğuna ve iki politikanın
+önerisine bakın.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Hangi kayıt bugün geçerli? Altı günde iki politika</div>
+```
+
+```{ojs}
+//| echo: false
+viewof belTahmin = Inputs.radio(
+  ["MK", "MF", "şubeyi yeniden sormalı"],
+  {label: "Tahmininiz: 3. gün hangi şube önerilmeli?", value: null})
+```
+
+```{ojs}
+//| echo: false
+viewof belGun = Inputs.range([1, 6], {step: 1, value: 3, label: "gün (1 = 16 Aralık)"})
+```
+
+```{ojs}
+//| echo: false
+viewof belOnay = Inputs.radio(
+  ["onay yok", "onay var", "onay var, 4. gün silindi"],
+  {label: "erişim koşulunu hatırlama", value: "onay var"})
+```
+
+```{ojs}
+//| echo: false
+belCoz = (gun, onay) => {
+  const erisim = onay === "onay yok"
+    ? {bas: 1, bit: 1, kaynak: "1. gün, açık ifade; hatırlama onayı yok", gec: "yalnız 1. günün oturumu"}
+    : onay === "onay var"
+      ? {bas: 1, bit: null, kaynak: "1. gün, açık ifade ve onay", gec: "1. gün → açık uçlu; silinebilir"}
+      : {bas: 1, bit: gun >= 4 ? 3 : null, kaynak: "1. gün, açık ifade ve onay",
+         gec: gun >= 4 ? "1. gün → 4. gün silindi" : "1. gün → açık uçlu; silinebilir"};
+  const kayitlar = [
+    {ad: "varsayılan şube", anahtar: "sube", deger: "MK", kapsam: "varsayılan",
+     bas: 1, bit: gun >= 5 ? 4 : null, yazildi: 1, kaynak: "1. gün, açık ifade",
+     gec: gun >= 5 ? "1. gün → 4. gün (5. gündeki düzeltmeyle kapandı)" : "1. gün → açık uçlu"},
+    {ad: "tek günlük istisna", anahtar: "sube", deger: "MF", kapsam: "istisna",
+     bas: 2, bit: 2, yazildi: 2, kaynak: "2. gün, açık ifade", gec: "yalnız 2. gün"},
+    {ad: "açık düzeltme", anahtar: "sube", deger: "MF", kapsam: "varsayılan",
+     bas: 5, bit: null, yazildi: 5, kaynak: "5. gün, açık ifade", gec: "5. gün → açık uçlu"},
+    {ad: "erişim koşulu", anahtar: "erisim", deger: "erişilebilir oda", kapsam: "varsayılan",
+     bas: erisim.bas, bit: erisim.bit, yazildi: 1, kaynak: erisim.kaynak, gec: erisim.gec}
+  ].map(k => {
+    const bilinen = k.yazildi <= gun;
+    return {...k, bilinen, gecerli: bilinen && k.bas <= gun && (k.bit === null || gun <= k.bit)};
+  });
+  const sube = kayitlar.filter(k => k.anahtar === "sube" && k.bilinen);
+  const sonKayit = sube.reduce((a, b) => (b.yazildi > a.yazildi ? b : a));
+  const adaylar = sube.filter(k => k.gecerli);
+  const puan = k => (k.kapsam === "istisna" ? 10 : 0) + k.yazildi;
+  const secilen = adaylar.length ? adaylar.reduce((a, b) => (puan(b) > puan(a) ? b : a)) : null;
+  for (const k of kayitlar) {
+    k.secilen = k.anahtar === "sube" ? k === secilen : k.gecerli;
+  }
+  const erisimK = kayitlar[3];
+  return {kayitlar, naive: sonKayit.deger, dogru: secilen ? secilen.deger : "sor",
+          erisim: erisimK.gecerli ? erisimK.deger : "sor"};
+}
+```
+
+```{ojs}
+//| echo: false
+belR = belCoz(belGun, belOnay)
+```
+
+```{ojs}
+//| echo: false
+belSoz = ({
+  1: belOnay === "onay yok"
+    ? "“Merkez Kütüphane'yi tercih ederim. Tekerlekli sandalye erişimi gerekli.” Asistan: “Erişim koşulunuzu sonraki rezervasyonlar için hatırlayayım mı? İstediğiniz zaman silebilirsiniz.” Öğrenci: “Hayır.”"
+    : "“Merkez Kütüphane'yi tercih ederim. Tekerlekli sandalye erişimi gerekli.” Asistan: “Erişim koşulunuzu sonraki rezervasyonlar için hatırlayayım mı? İstediğiniz zaman silebilirsiniz.” Öğrenci: “Evet.”",
+  2: "“Genelde Merkez Kütüphane'ye giderim. Bugün sadece Mühendislik'teki uygun.”",
+  3: "“Kütüphanede iki kişilik boş oda bul.” (şube belirtilmedi)",
+  4: belOnay === "onay var, 4. gün silindi"
+    ? "“Erişim bilgimi silin.” Ardından: “İki kişilik boş oda bul.”"
+    : "“İki kişilik boş oda bul.”",
+  5: "“Derslerim artık Mühendislik'te; bundan sonra MF'yi tercih ederim.” Ardından: “İki kişilik boş oda bul.”",
+  6: "“İki kişilik boş oda bul.”"
+})
+```
+
+```{ojs}
+//| echo: false
+belGenislik = Generators.observe(notify => {
+  // Çizimi sayfanın değil kutunun iç genişliğine göre kur
+  const baslik = [...document.querySelectorAll(".widget-title")]
+    .find(e => e.textContent.startsWith("Hangi kayıt bugün geçerli?"));
+  const kutu = baslik ? baslik.closest(".anlp-widget") : null;
+  const olc = () => {
+    if (!kutu) return notify(width);
+    const st = getComputedStyle(kutu);
+    notify(Math.floor(kutu.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)));
+  };
+  olc();
+  const ro = new ResizeObserver(olc);
+  if (kutu) ro.observe(kutu);
+  return () => ro.disconnect();
+})
+```
+
+```{ojs}
+//| echo: false
+belCizim = {
+  const goster = belTahmin !== null;
+  const W = Math.max(280, Math.min(belGenislik, 760));
+  const dar = W < 600;
+  const solEt = dar ? 4 : 132, sag = 6;
+  const gunG = (W - solEt - sag) / 6;
+  const x = g => solEt + (g - 1) * gunG;
+  const ust = 24, satirH = dar ? 48 : 38, barH = 20;
+  const H = ust + 4 * satirH + 4;
+  const fs = 12;
+  const barY = i => ust + i * satirH + (dar ? 20 : 9);
+  const stil = k => !k.bilinen
+      ? "fill:none;stroke:var(--fig-border);stroke-width:1.2;stroke-dasharray:4 3"
+      : goster && k.secilen ? "fill:var(--fig-wash);stroke:var(--fig-accent);stroke-width:2.4"
+      : goster && k.gecerli ? "fill:var(--fig-warm-wash);stroke:var(--fig-warm);stroke-width:1.4;stroke-dasharray:6 3"
+      : "fill:var(--fig-chip);stroke:var(--fig-border);stroke-width:1.2";
+  const yok = " (henüz yazılmadı)";
+  const ad = k => k.ad + (dar && !k.bilinen ? yok : "");
+  const metin = k => (goster && k.secilen ? "✓ " : "") + k.deger + (k.bit === null ? " →" : "")
+      + (!dar && !k.bilinen ? yok : "");
+  const aria = `Altı günlük zaman çizelgesi, seçili gün ${belGun}. Dört şerit: varsayılan şube MK, `
+    + `yalnız 2. gün geçerli MF istisnası, 5. günden itibaren MF düzeltmesi ve erişim koşulu kaydı. `
+    + (goster ? `Bu gün son kayıt politikası ${belR.naive}, kapsam ve geçerlilik politikası ${belR.dogru} önerir.`
+              : `Öneriler tahmininizden sonra gösterilir.`);
+  const s = d3.create("svg")
+    .attr("width", W).attr("height", H).attr("viewBox", `0 0 ${W} ${H}`)
+    .attr("role", "img").attr("aria-label", aria)
+    .attr("style", "display:block;max-width:100%;height:auto");
+  s.append("rect").attr("x", x(belGun)).attr("y", ust - 6).attr("width", gunG)
+    .attr("height", H - ust + 4).attr("rx", 4)
+    .attr("style", "fill:var(--fig-wash);stroke:var(--fig-accent);stroke-width:1");
+  for (let g = 1; g <= 6; g++) {
+    s.append("text").attr("x", x(g) + gunG / 2).attr("y", 14).attr("text-anchor", "middle")
+      .attr("style", `font-size:${fs}px;fill:${g === belGun ? "var(--fig-ink)" : "var(--fig-muted)"};font-weight:${g === belGun ? 700 : 400}`)
+      .text(dar ? `${g}` : `${g}. gün`);
+  }
+  for (let g = 1; g <= 7; g++) {
+    s.append("line").attr("x1", x(g)).attr("x2", x(g)).attr("y1", ust - 6).attr("y2", H - 2)
+      .attr("style", "stroke:var(--fig-border);stroke-width:1");
+  }
+  belR.kayitlar.forEach((k, i) => {
+    const x0 = x(k.bas) + 3;
+    const x1 = (k.bit === null ? x(6) + gunG : x(k.bit) + gunG) - 3;
+    s.append("text").attr("x", dar ? solEt + 2 : 4).attr("y", dar ? barY(i) - 5 : barY(i) + 14)
+      .attr("style", `font-size:${fs}px;fill:var(--fig-ink);font-weight:600`).text(ad(k));
+    s.append("rect").attr("x", x0).attr("y", barY(i)).attr("width", Math.max(6, x1 - x0))
+      .attr("height", barH).attr("rx", 4).attr("style", stil(k));
+    s.append("text").attr("x", x0 + 6).attr("y", barY(i) + 14)
+      .attr("style", `font-size:${fs}px;fill:${k.bilinen ? "var(--fig-ink)" : "var(--fig-muted)"}`)
+      .text(metin(k));
+  });
+  return s.node();
+}
+```
+
+```{ojs}
+//| echo: false
+belTablo = {
+  const goster = belTahmin !== null;
+  const durum = k => {
+    if (!k.bilinen) return "henüz yazılmadı";
+    if (k.secilen) return "✓ öneriyi belirliyor";
+    if (k.gecerli) return "geçerli, ama istisna öne geçti";
+    if (k.bas > belGun) return "henüz başlamadı";
+    if (k.anahtar === "erisim" && belOnay === "onay var, 4. gün silindi") return "silindi; hiçbir yüzeyde görünmemeli";
+    if (k.anahtar === "erisim") return "oturumla bitti; kalıcı kayıt yok";
+    return k.bas === 1 ? "kapandı" : "süresi doldu";
+  };
+  const td = "padding:4px 6px;border-top:1px solid var(--fig-border);vertical-align:top";
+  if (belGenislik < 600) {
+    // dar ekranda tablo yerine alt alta kartlar
+    return html`<div style="font-size:0.84em;margin:0.4rem 0">${belR.kayitlar.map(k => html`<div style="border-top:1px solid var(--fig-border);padding:5px 2px">
+      <b>${k.ad}</b>: ${k.deger} · ${k.kapsam}<br>geçerlilik: ${k.gec}<br>kaynak: ${k.kaynak}<br>${belGun}. gün durumu: ${goster ? durum(k) : "tahminden sonra"}</div>`)}</div>`;
+  }
+  return html`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:0.84em;margin:0.4rem 0">
+    <thead><tr>
+      <th style="text-align:left;padding:4px 6px">kayıt</th>
+      <th style="text-align:left;padding:4px 6px">geçerlilik</th>
+      <th style="text-align:left;padding:4px 6px">kaynak</th>
+      <th style="text-align:left;padding:4px 6px">${belGun}. gün durumu</th></tr></thead>
+    <tbody>${belR.kayitlar.map(k => html`<tr>
+      <td style=${td}><b>${k.ad}</b><br>${k.deger} · ${k.kapsam}</td>
+      <td style=${td}>${k.gec}</td>
+      <td style=${td}>${k.kaynak}</td>
+      <td style=${td}>${goster ? durum(k) : "tahminden sonra"}</td></tr>`)}</tbody></table></div>`;
+}
+```
+
+```{ojs}
+//| echo: false
+belSonuc = {
+  const p = "font-size:0.9em;margin:0.35rem 0";
+  const tarih = ["16 Aralık Çarşamba", "17 Aralık Perşembe", "18 Aralık Cuma", "19 Aralık Cumartesi", "20 Aralık Pazar", "21 Aralık Pazartesi"][belGun - 1];
+  const soz = html`<p style=${p}><b>${belGun}. gün (${tarih}) öğrencinin yazdığı:</b> ${belSoz[belGun]}</p>`;
+  if (belTahmin === null) {
+    return html`<div>${soz}<p style=${p}>Önce yukarıdaki tahmini işaretleyin. İki politikanın her gün ne önerdiği ve kayıtların durumu burada görünecek.</p></div>`;
+  }
+  const geri = {
+    "MK": "Tahmininiz kapsam ve geçerlilik politikasının cevabıyla aynı. 2. günün istisnası yalnız o gün geçerliydi; 3. gün varsayılan yeniden devrede. Asistan MK'de arar (erişim koşulu korunursa öneri MK-204) ve ayırmadan önce onay isterken bu tercihi bellekten aldığını söyler.",
+    "MF": "Bu, “son kayıt kazanır” politikasının cevabı. En yeni kayıt MF, ama kapsamı tek gündü. Onu kalıcı tercih saymak öğrenciyi yanlış hatırlamak demek.",
+    "şubeyi yeniden sormalı": "Savunulabilir, ama gerekli değil: geçerli bir varsayılan var. Asistan MK'yi önerir; oda_ayir zaten onay istediği için öğrenci o adımda şubeyi değiştirebilir. Geçerli bir kayıt olmasaydı ya da eşit öncelikli iki kayıt çelişseydi sormak doğru olurdu."
+  }[belTahmin];
+  const isaret = (deger) => deger === belR.dogru ? "✓ doğru" : "✗ yanlış";
+  const td = "padding:4px 6px;border-top:1px solid var(--fig-border)";
+  const erisimNot = belR.erisim !== "sor"
+    ? `Arama erisilebilir = evet koşuluyla yapılır; ${belR.dogru === "MK" ? "MK'de öneri MK-204." : "MF'de öneri MF-12."}`
+    : belOnay === "onay yok"
+      ? `Kalıcı kayıt yok; asistan erişim koşulunu yeniden sorar. Sormadan arasaydı ${belR.dogru === "MK" ? "MK'de erişilebilir olmayan MK-201'i önerebilirdi." : "MF-12'ye rastlantıyla doğru çıkardı."}`
+      : `Kayıt silindi; asistan koşulu yeniden sorar. Özet, indeks ve önbellekte de görünmemeli. Sormadan arasaydı ${belR.dogru === "MK" ? "MK'de MK-201'i önerebilirdi." : "MF-12'ye rastlantıyla doğru çıkardı."}`;
+  return html`<div>${soz}
+    <p style=${p}><b>3. gün için tahmininiz (${belTahmin}).</b> ${geri}</p>
+    <table style="border-collapse:collapse;font-size:0.88em;margin:0.4rem 0">
+      <tr><th style="text-align:left;padding:4px 6px">politika</th><th style="text-align:left;padding:4px 6px">${belGun}. gün önerisi</th><th style="text-align:left;padding:4px 6px">bu kurguda</th></tr>
+      <tr><td style=${td}>son kayıt kazanır</td><td style=${td}><b>${belR.naive}</b></td><td style=${td}>${isaret(belR.naive)}</td></tr>
+      <tr><td style=${td}>kapsam + hedef gündeki geçerlilik</td><td style=${td}><b>${belR.dogru}</b></td><td style=${td}>✓ doğru</td></tr>
+    </table>
+    <p style=${p}><b>Erişim koşulu:</b> ${erisimNot}</p></div>`;
+}
+```
+:::
+
+Araçta iki şeyi gözlemlemeniz bekleniyor. Birincisi, “son kayıt kazanır”
+politikası 3. ve 4. günlerde yanılıyor ve 5. gün yeniden doğru çıkıyor.
+Yanlışlığı rastlantı değil: 2. günün istisnası ile 5. günün düzeltmesi bu
+politikanın gözünde aynı türden “daha yeni kayıt”. İkincisi, 5. gün
+seçildiğinde varsayılan `MK` şeridi geriye doğru kısalıyor. 4. gün sistem o
+kaydı hâlâ açık uçlu biliyordu; düzeltme gelince geçerliliği kapandı. Kayıt
+silinmedi, geçmiş sürüm olarak kaldı. Erişim satırında ise üç seçenek üç
+farklı davranış üretiyor: onay yoksa bilgi yalnız o günün oturumunda
+kullanılıyor; silme istenmişse 4. günden sonra asistan koşulu yeniden
+soruyor. Koşul kaybolduğu hâlde asistan sormadan arasaydı Merkez'de
+erişilebilir olmayan `MK-201`'i önerebilirdi; @sec-baglam-muhendisligi'in
+açılışındaki hatanın bellekteki karşılığı bu.
+
+## Depolama: kaydın ihtiyacı depoyu seçer {#sec-bellek-depolama}
+
+Kaydın neye ihtiyaç duyduğunu artık biliyoruz: bir anahtar, bir kapsam, bir
+geçerlilik aralığı, bir kaynak. Depolama sorusu bu ihtiyaçlardan çıkar. Üç
+tür bellek üç depolama sorusu demektir ve yalnızca biri zordur. Çalışma
+belleği bağlam penceresinde durur, çünkü bağlam penceresi zaten odur.
+Epizodik bellek bir kayıttır (log) ve kayıt tutmak çözülmüş bir problemdir.
+Zor olan anlamsal bellektir. Orada varsayılan içgüdü, her şeyi embedding'e
+çevirip bir
+[**vektör veritabanı**](#gloss-vector-database){#term-vector-database .term-ref}
+üzerinden benzerlikle erişmektir.
+
+::: {#gloss-vector-database .column-margin .term-gloss}
+**vektör veritabanı** (vector database) — embedding'leri saklayıp bir sorguya
+en yakın vektörleri hızlıca bulan depo. Benzerlikte iyidir; “bu anahtarın
+güncel değeri hangisi?” sorusunu kendi başına cevaplamaz.
+[↩](#term-vector-database){.term-back}
+:::
+
+Bu, anlamsal bellek için yanlış bir varsayılandır. Nedeni,
+@sec-baglam-muhendisligi'in yapılandırılmış veri için gösterdiği nedenle
+aynıdır: **yalnızca benzerlik skoruna dayanan erişim, belleğin gerçekten
+ihtiyaç duyduğu işlemleri ifade edemez.**
+
+İşlemler şunlardır: *bu öğrencinin hedef günde geçerli şube tercihini
+getir*, *varsayılanı kapatıp yenisini aç*, *bu kişi hakkındaki her şeyi sil*,
+*2. günden beri neyin değiştiğini listele*. Bunlar anahtarlar ve zaman
+aralıkları üzerinde arama ve değiştirmedir; hiçbiri en yakın komşu sorgusu
+değildir. Bu işlemler için olgu kimliği, meta veri ve güncelleme ile silme
+kuralları gerekir. Bir vektör indeksi bunlara ek bir erişim yolu olabilir.
 
 | depo | gerçekten neyde iyi | bellek olarak nerede bozulur |
 |:--|:--|:--|
-| **İlişkisel** | tercihler, varlıklar, anahtarlanabilir bir kimliği olan her şey; gerçekten silen güncellemeler ve silmeler | bir şema ve işletim maliyeti ister, dolayısıyla modelin hatırlamaya karar verdiği her şeyi soğuramaz |
-| **Vektör** | epizodik hatırlama — *buna benzer bir şeyi daha önce konuştuk mu* | [olgu kimliği ve geçerlilik politikası olmadan bir *olgunun* güncel değerini seçemez]{.con}; çelişen iki bellek de sorunsuzca erişilir ve doğruluğa göre değil benzerliğe göre sıralanır |
-| **Çizge** | varlıklar arası ilişkiler, onlar hakkında çok adımlı sorular | modelleme ve bakım maliyeti yüksek olabilir; birçok proje buna ihtiyaç duyan bir soru sormaz |
+| **İlişkisel** | tercihler, varlıklar, anahtarlanabilir bir kimliği olan her şey; geçerlilik aralığı sütunları; gerçekten silen güncellemeler ve silmeler | bir şema ve işletim maliyeti ister, dolayısıyla modelin hatırlamaya karar verdiği her şeyi soğuramaz |
+| **Vektör** | epizodik hatırlama: *buna benzer bir şeyi daha önce konuştuk mu?* | [olgu kimliği ve geçerlilik politikası olmadan bir *olgunun* güncel değerini seçemez]{.con}; çelişen iki bellek de sorunsuzca erişilir ve doğruluğa göre değil benzerliğe göre sıralanır |
+| **Çizge** | varlıklar arası ilişkiler ve onlar hakkında çok adımlı sorular | modelleme ve bakım maliyeti yüksek olabilir; birçok proje buna ihtiyaç duyan bir soru sormaz |
 | **Anahtar–değer / belge** | kullanıcı başına küçük, yapılandırılmış ve tek parça okunan bir profil | kullanıcılar arasında ya da birden çok alan üzerinden sorgulamak için ek indeks gerekebilir |
 
 : Dört depo ve her birinin gerçekte ne işe yaradığı {tbl-colwidths="[16,42,42]"}
@@ -118,7 +721,8 @@ olabilir.
 Çoğu sistem için işleyen mimari gösterişsiz ve melezdir:
 
 ```text
-  anlamsal bellek   →  bir tablo.   user_id, key, value, source, written_at
+  anlamsal bellek   →  bir tablo: user_id, key, scope, value, source,
+                       confidence, valid_from, valid_to, written_at
   epizodik bellek   →  bir kayıt; erişim için embedding'e çevrilir,
                        tam kayda geri işaretçiler taşır
 ```
@@ -132,117 +736,53 @@ varsa güncelleme, yoksa ekleme) kabul eder ve her yönetilen vektör deposu
 kimliğe göre silmeyi destekler. Asıl sorun, olgu için kararlı bir anahtarı
 olmayan, yalnızca ekleme yapılan bir koleksiyondur.
 
-`(user_id, key)` başına tek satır olmasını — örneğin kullanıcı başına tek bir
-`preferred_channel` — hiçbir şey dayatmıyorsa, düzeltilmiş bir tercih
-birincisinin yanına oturan ikinci bir embedding olur. İkisi de erişilebilirdir ve
-benzerlik aramasının yenisini yeğlemesi için bir sebep yoktur. Güncelleme de
-silme de "olsa iyi olur" değil, zorunluluk çıkar — biri doğruluk, diğeri
-çoğu zaman veri koruma mevzuatı gereği — ve ikisinin de temeli, şemada
-dayatılan olgu kimliğidir.
-`(user_id, key)` üzerindeki bir tekillik kısıtı, embedding'i de saklayan bir
-`pgvector` tablosunda da aynı derecede iyi çalışır. Mesele vektörün nerede durduğu değil anahtardır; her benzerlik
-indeksi onun üzerinden türetilmiş bir görünümdür. Tekillik kısıtı, aynı
-anahtarda iki etkin değer bulunmasını önler; bir silme talebini ise tek başına
-karşılamaz. Bunun için kaydın yanı sıra indeksteki, geçmiş tablosundaki,
-önbellekteki ve yedeklerdeki kopyaların da saklama politikasına göre ele
-alınması gerekir (@sec-bellek-gizlilik).
+Bir anahtarın aynı anda tek açık varsayılanı olmasını hiçbir şey
+dayatmıyorsa, düzeltilmiş bir tercih eskisinin yanına oturan ikinci bir
+embedding olur. İkisi de erişilebilir ve benzerlik aramasının yenisini
+yeğlemesi için bir sebep yoktur. 2. günün istisnası ise daha da kötü durumda
+kalır: “bugün sadece” bilgisini taşıyacak bir alan yoksa embedding'i
+kalıcı bir tercihten ayırt edilemez. Güncelleme de silme de bu yüzden
+zorunluluktur: biri doğruluk, öbürü çoğu zaman veri koruma mevzuatı gereği.
+İkisinin de temeli şemada dayatılan olgu kimliğidir.
 
-## Yazma politikaları: kimsenin bilerek vermediği karar {#sec-bellek-yazma}
-
-Önceki alt bölüm, bir olguyu tutmaya karar verdikten sonra olgunun nereye
-gideceğiyle ilgiliydi. Bu alt bölüm o kararın kendisiyle, yani kimsenin yazıya
-dökmediği kararla ilgili.
-
-Neyin hatırlanacağı bir politikadır ve birini seçmezseniz "model ne karar
-verirse" politikasını seçmişsinizdir; bu politikanın bilinen kusur biçimleri
-vardır.
-
-| kim karar verir | nasıl davranır | ne zaman kullanılır |
-|:--|:--|:--|
-| **Kural tabanlı** | çıkarıcıyı siz yazarsınız: şu olaylardan şu alanlar | [öngörülebilir ve denetlenebilir]{.pro}; denetlenmesi gereken alanlar için iyi bir varsayılan |
-| **Modelin kararıyla** | ajan bir şeyi kalıcı gördüğünde bir `remember` aracı çağırır | esnektir ve sizin hatırlamayacağınız şeyleri hatırlar — hatırlamaması gerekenler dâhil |
-| **Kullanıcı onaylı** | sistem önerir, kişi onaylar | [kullanıcının denetimini artırır]{.pro}; ama kişi yanlış ya da belirsiz bir kaydı da onaylayabilir ve bu onay tek başına hukuki rıza değildir — ayrıca bir doğruluk kontrolü ve uygun hukuki dayanak gerekir; her seferinde bir etkileşime mal olur |
-
-: Üç yazma politikası {tbl-colwidths="[20,44,36]"}
-
-Tablonun göstermediği ikinci bir eksen daha var ve bu eksen precision'ınızı
-değil güvenlik duruşunuzu belirliyor: **bu yazma yoluna neler ulaşabiliyor?**
-Kural tabanlı politika yalnızca adını koyduğunuz şeyi yazar; kullanıcı onaylı
-politika yalnızca bir kişinin onayladığını. Modelin kararıyla yazma ise modelin
-okuduğu her şeyi yazabilir — araç çıktısı ve eline verilen her belge dâhil.
-
-Üretimde ayakta kalan dört kural:
-
-**Konuşmayı değil kararları ve tercihleri hatırlayın.** *Kullanıcı faturalarının
-Levent ofisine gönderilmesini tercih ediyor* raf ömrü olan bir olgudur. Bunu
-söylediği paragraf ise bir epizottur ve profile değil kayda aittir.
-
-**Her yazmayla birlikte provenance'ı kaydedin.** Ne zaman yazıldığı, hangi olayın buna
-yol açtığı ve çıkarıcının ne kadar emin olduğu. Provenance olmadan çelişkileri
-çözemez, hiçbir şeyin süresini dolduramaz ve *sistem benim hakkımda bunu neden
-düşünüyor* sorusunu cevaplayamazsınız — ve bu soru size mutlaka sorulacaktır.
-
-**Davranıştan *çıkarsanmış* bir tercihi kanıtsız kalıcılaştırmayın.** Bir kez
-çıkarsadığınız bir tercihle üç kez ifade edilmiş bir tercih farklı şeylerdir.
-İşe yarayan ucuz bir politika, bilginin kaynağına göre ayrım yapar: davranıştan
-çıkarsadığınız bir şeyi, doğruluk ve mahremiyet riskiyle orantılı bir kanıt
-(ikinci bir tekrar gibi) ya da kullanıcı teyidi olmadan yazmayın — aynı yanlış
-çıkarım da tekrarlanabilir. Açık ve kalıcı bir ifadeyi kullanıcı ilk
-söylediğinde yazabilirsiniz, çünkü bunu size kendisi söyledi; ama onu da
-saklama amacı, süresi ve kullanıcının denetimi açısından değerlendirin.
-
-**Saldırganın kontrolündeki metni asla olgu olarak yazmayın.** Bu, diğer üç
-kuraldan kendiliğinden çıkmayan kuraldır; belleğe yazılmış kötü bir cümleyi
-tek seferlik kötü bir prompt'tan nitelikçe daha tehlikeli kılan da budur:
-etkisi kalıcıdır. Modelin *bir web sayfasını, bir belgeyi ya da bir destek kaydını
-okuduktan sonra* çağırabildiği bir `remember` aracı, saldırganın sisteminizde
-hesabı olmadan ulaştığı bir yazma yoludur: saldırgan cümleyi içeriğe koyar,
-model onu kalıcı sayar ve o cümle sonraki her oturuma taşınır. Tek seferlik bir
-enjeksiyon kalıcı hâle gelir; @sec-ajan-guvenligi de konuyu tam bu cümleden
-devralıyor. Önlem, elinizde zaten olan provenance alanıdır: `source`'u
-kaydedin; erişilmiş belge ve araç çıktılarındaki talimatları kullanıcı beyanı ya
-da sistem kuralı olarak belleğe taşımayın. Dış kaynaktan bir olgu saklanacaksa
-kaynağını, güven düzeyini ve geçerlilik süresini ayrı alanlarda tutun ve onu
-kullanıcının tercihi olarak yazmadan önce doğrulama ya da onay isteyin.
-Hatırlanan bir belleğin sistem prompt'una talimat taşımasına da asla izin
-vermeyin.
-
-::: {.column-margin}
-Her şeyi hatırlamanın kusur biçimi depolama maliyeti değildir — depolama ucuzdur.
-*Erişimin* kötüleşmesidir: ilgisiz her bellek, ilgili olanla yarışan başka bir
-adaydır ve @sec-erisim'un ölçümleri doğrudan geçerlidir. Her şeyi hatırlayan bir
-bellek sistemi, indeksi bilerek bozulmuş bir erişim sistemidir. Bir retriever'ın
-başka bir derlemde ölçülmüş başarısı da kendi bellek kaydınıza kendiliğinden
-taşınmaz [@thakur2021beir]; onu kendi epizotlarınızda ölçün.
-:::
+Bir tekillik kuralı (örneğin “her `(user_id, key)` için en fazla bir açık
+varsayılan”) embedding'i de saklayan bir `pgvector` tablosunda da aynı
+derecede iyi çalışır. Mesele vektörün nerede durduğu değil, anahtardır; her
+benzerlik indeksi onun üzerinden türetilmiş bir görünümdür. Tekillik kuralı
+aynı anahtarda iki açık varsayılan bulunmasını önler, ama bir silme talebini
+tek başına karşılamaz. Bunun için kaydın yanı sıra indeksteki, geçmiş
+sürümlerdeki, önbellekteki ve yedeklerdeki kopyaların da saklama politikasına
+göre ele alınması gerekir (@sec-bellek-gizlilik).
 
 ## Çelişki, ölçülmüş hâliyle {#sec-bellek-celiski}
 
-Olgu biriktiren bir depo eninde sonunda birbiriyle çelişen iki olgu tutacaktır.
-Tasarım sorusu şu: bunu sizin mi *ele almanız* gerekiyor, yoksa model ikisini
+Olgu biriktiren bir depo eninde sonunda birbiriyle çelişen iki olgu tutar.
+Senaryomuzda `sube` anahtarında 2. günden itibaren iki kayıt var. Tasarım
+sorusu şu: çelişkiyi sizin mi *ele almanız* gerekiyor, yoksa model ikisini
 birden okuyunca kendisi mi çözüyor?
 
-Cevaplaması ucuz bir soru; cevap şöyle. Otuz kurgusal çelişki — kullanıcı martta
-e-postayı, temmuzda telefonu tercih etmiş — olgular birebir aynı tutularak üç
+Cevaplaması ucuz bir soru. Otuz kurgusal çelişki (kullanıcı martta
+e-postayı, temmuzda telefonu tercih etmiş) olgular birebir aynı tutularak üç
 koşulda denendi: *çıplak* (`bare`: iki olgu var, tarih yok), *tarihli*
 (`dated`: her olgu kayıt tarihini taşıyor) ve *tarihli+kural* (`dated+rule`:
-tarihlere ek olarak açık bir güncellik kuralı). Cevaplar, **daha yeni** değerle
-eşleşip eşleşmediklerine göre puanlandı. Maddelerin yarısında daha yeni olgu
-önce listelendi; böylece konumun etkisi güncelliğin etkisinden ayrıldı.
+tarihlere ek olarak açık bir güncellik kuralı). Cevaplar, **daha yeni**
+değerle eşleşip eşleşmediklerine göre puanlandı. Maddelerin yarısında daha
+yeni olgu önce listelendi; böylece konumun etkisi güncelliğin etkisinden
+ayrıldı.
 
 **Puanlama.** Her cevap üç sınıftan tam olarak birine atanıyor; dolayısıyla
-sütunların toplamı otuz maddenin %100'ünü veriyor: yalnızca temmuz değerini
-adlandırıyorsa *daha yeni*, yalnızca mart değerini adlandırıyorsa *daha eski*,
-ikisini birden ya da hiçbirini adlandırıyor veya cevap vermeyi reddediyorsa
-*kaçamak* (hedged: tek bir değer seçmeyen cevap). Çıplak satırdaki %0,0,
-küçük bir sayının yuvarlanmış hâli değil, 30'da 0'dır. O satırı zamansal akıl
-yürütmenin bir testi olarak değil, bir kontrol koşulu olarak okuyun: tarih de
-kural da yokken bağlamdaki hiçbir şey hangi olgunun daha yeni olduğunu
-söylemiyor; bu satırdaki "daha yeni" sütunu bir doğruluk ölçüsü değil, modelin
-belirsizlik karşısında tek bir değer seçip seçmediğinin göstergesidir.
-Dolayısıyla kaçamak cevap — burada %83,3 — savunulabilir cevaptır;
-dikkatli bir model burada ne yeniyi ne eskiyi seçer. Yeniyi 30'da 0 kez
-seçmesi bununla tutarlı; eskiyi 30'da 5 kez seçmesi ise değil (aşağıya
+sütunların toplamı otuz maddenin %100'ünü veriyor. Yalnızca temmuz değerini
+adlandıran cevap *daha yeni*, yalnızca mart değerini adlandıran *daha eski*
+sayıldı. İkisini birden ya da hiçbirini adlandıran veya cevap vermeyi
+reddeden cevap ise *kaçamak* (hedged: tek bir değer seçmeyen cevap). Çıplak
+satırdaki %0,0, küçük bir sayının yuvarlanmış hâli değil, 30'da 0'dır. O
+satırı zamansal akıl yürütmenin bir testi olarak değil, bir kontrol koşulu
+olarak okuyun. Tarih de kural da yokken bağlamdaki hiçbir şey hangi olgunun
+daha yeni olduğunu söylemiyor. Bu satırdaki “daha yeni” sütunu bir doğruluk
+ölçüsü değil, modelin belirsizlik karşısında tek bir değer seçip seçmediğinin
+göstergesidir. Dolayısıyla buradaki kaçamak cevap (%83,3) savunulabilir
+cevaptır; dikkatli bir model burada ne yeniyi ne eskiyi seçer. Yeniyi 30'da
+0 kez seçmesi bununla tutarlı, eskiyi 30'da 5 kez seçmesi ise değil (aşağıya
 bakın).
 
 ```text
@@ -255,67 +795,89 @@ paired: the same thirty items run through all three conditions
  dated+rule     25/30 83.3%   [66.4, 92.7]   16.7%         66.7%  / 100.0%
 ```
 
-Buradan çıkan sonuçları, kurduğunuz sistemi ne kadar değiştirmeleri gerektiğine
-göre sıralayalım.
+Buradan çıkan sonuçları, kurduğunuz sistemi ne kadar değiştirmeleri
+gerektiğine göre sıralayalım.
 
-**Bu ölçümde zaman damgaları tek başına yetmedi.** *[12 Mart 2025'te kaydedildi]* ve
-*[28 Temmuz 2025'te kaydedildi]* eklemek modeli, daha yeni olguyu hiç seçmemekten
-cevapların üçte birinde seçmeye taşıdı. Cevapların üçte ikisinde ise hâlâ seçim
-yapmadı. Bellek tasarımınız "tarihi sakla, gerisini model çözsün" ise bu küçük
-ölçüm, bunun en azından bu kurulum için güvenilir olmadığını gösteriyor.
+**Bu ölçümde zaman damgaları tek başına yetmedi.** *[12 Mart 2025'te
+kaydedildi]* ve *[28 Temmuz 2025'te kaydedildi]* eklemek modeli, daha yeni
+olguyu hiç seçmemekten cevapların üçte birinde seçmeye taşıdı. Cevapların
+üçte ikisinde ise model hâlâ seçim yapmadı. Bellek tasarımınız “tarihi sakla,
+gerisini model çözsün” ise bu küçük ölçüm, bunun en azından bu kurulum için
+güvenilir olmadığını gösteriyor.
 
 **Açık bir kural işin çoğunu yapıyor, ama hepsini değil.** Tek bir cümle
-eklemek — *olgular çeliştiğinde en son kaydedileni kullan* — onu %83,3'e taşıdı.
-Bu büyük ve ucuz bir iyileşmedir. Yine de altı cevaptan biri daha yeni değeri
-söylemek yerine hâlâ kaçamak yapıyor; eski olguyu seçen ise hiç yok.
-
-Tablodaki üç aralık birbiriyle örtüşmüyor; ama aralıkları karşılaştırmak burada
-zaten doğru test değil: üç koşul *aynı* otuz maddede koştu, dolayısıyla
-aralarındaki karşılaştırma eşleştirilmiş. Çıplak koşulda hiçbir cevap doğru
-değildi; dolayısıyla çıplaktan tarihliye geçişte on uyumsuz çiftin hepsi aynı
-yönde ve kesin (exact) McNemar testi p = 0,002 veriyor. Tarihliden
-tarihli+kurala geçiş net on beş doğru cevap ekliyor; bu marjinal toplamlarla
-tutarlı her uyumsuz çift dağılımında kesin p değeri 6 × 10⁻⁵ ile 0,004 arasında
-kalıyor. Tablodaki Wilson aralıkları her oranın belirsizliğini gösteriyor;
-farkın testi değiller.
+eklemek (*olgular çeliştiğinde en son kaydedileni kullan*) oranı %83,3'e
+taşıdı. Bu büyük ve ucuz bir iyileşmedir. Yine de altı cevaptan biri daha
+yeni değeri söylemek yerine hâlâ kaçamak yapıyor; eski olguyu seçen ise hiç
+yok.
 
 **Kural konumla etkileşiyor ve buradaki en rahatsız edici sayı bu.**
 Tarihli+kural koşulunda model, daha yeni olgunun *sonra* listelendiği 15
-maddenin 15'inde, *önce* listelendiği 15 maddenin 10'unda doğruydu — %100'e
-karşı %66,7, iki yönlü Fisher kesin testi p = 0,042; bunu bir yasa olarak
-değil, keşifsel bir uyarı olarak okuyun. Çıplak ve tarihli koşullarda iki grup
-arasında fark gözlenmedi (0,0/0,0 ve 33,3/33,3). Yani kural varken doğruluk,
-seçtiğinizin farkında bile olmadığınız bir sıralamaya bağlı olarak üçte iki
-ile %100 arasında bir yerde. Bu da aşağıdaki sonuç için bir argüman daha:
-erişimde çözün, tek bir olgu enjekte edin; yanlış yapılabilecek bir sıralama da
-kalmaz.
+maddenin 15'inde, *önce* listelendiği 15 maddenin 10'unda doğruydu (%100'e
+karşı %66,7). Çıplak ve tarihli koşullarda iki grup arasında fark gözlenmedi
+(0,0/0,0 ve 33,3/33,3). Yani kural varken doğruluk, seçtiğinizin farkında
+bile olmadığınız bir sıralamaya bağlı olarak üçte iki ile %100 arasında bir
+yerde. Bu da aşağıdaki sonuç için bir argüman daha: erişimde çözün, tek bir
+olgu enjekte edin; yanlış yapılabilecek bir sıralama da kalmaz. Önceki
+kısımdaki kod, bin karıştırmada aynı öneriyi verdi.
 
-[Çelişki çözümü prompt'unuza değil erişim kodunuza aittir.]{.hl} Enjekte etmeden
-önce çözün: tek bir olgu döndürün — politikanızın seçtiği olguyu — ve modelin
-tutarsızlık gösterebileceği bir şey kalmasın. Bu, *güncel değer* soruları için
-iyi bir varsayılandır; geçmişe dair ya da gerçekten belirsiz sorularda
-sürümleri ve çözüm gerekçesini koruyun, çelişkiyi sessizce gizlemeyin. Yayımlanmış sistemler de bu
-kararı, iki farklı yoldan, cevabı üreten prompt'un dışına taşıdı.
-@rasmussen2025zep depoyu çift zamanlı (bi-temporal) bir çizge üzerine kuruyor —
-her olgu hem ne zaman doğru olduğunu hem de sistemin onu ne zaman öğrendiğini
-taşıyor — ve yeni bir olgu eskisiyle çeliştiğinde, iki geçerli olguyu yan yana
-tutmak yerine eski kenarın ne zaman doğru olmaktan çıktığını kaydederek onu
-*geçersiz kılıyor*. @chhikara2025mem0
-ise çelişkiyi yazma anında çözüyor: her yeni olgu için bir LLM çağrısı onu
-depodaki benzer belleklerle karşılaştırıp ekleme, güncelleme, silme ya da hiçbir
-şey yapmama arasında seçim yapıyor. Orada da bir model karar veriyor, ama bir kez,
-tek bir çift üzerinde, olgu yazılırken — her soru cevaplandığında değil. Bu ölçüm,
-başkalarının öbür yönden gelerek vardığı bir mimariyi destekleyen küçük ve yerel
-bir argüman.
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: farklar ve konum etkisi nasıl sınandı?
 
-**Bu modelde varsayılan davranış yanlış olanı seçmek değil, kaçamak yapmaktı.** Çıplak koşulda
-model *daha eski* olguyu cevapların %16,7'sinde seçti, **%83,3'ünde** ise ikisini
-birden verdi ya da hiçbirini vermedi. Bu, kendinden emin biçimde yanlış seçmekten
-iyidir — ama "tercihiniz e-posta, ya da belki telefon" diye cevaplayan bir
-sistem kullanıcıyı aynı ölçüde yüzüstü bırakmıştır ve bunu, yanlış bir cevaptan
-saptaması daha zor bir biçimde yapar. Çıplak koşulda kaçamak cevap modelin
-verebileceği en dürüst cevaptır; kusur, modele karar verebileceği hiçbir şey
-sunmayan sisteme aittir.
+Tablodaki üç aralık birbiriyle örtüşmüyor, ama aralıkları karşılaştırmak
+burada zaten doğru test değil. Üç koşul *aynı* otuz maddede koştu;
+dolayısıyla aralarındaki karşılaştırma eşleştirilmiş. Çıplak koşulda hiçbir
+cevap doğru değildi. Bu yüzden çıplaktan tarihliye geçişte on uyumsuz çiftin
+hepsi aynı yönde ve kesin (exact) McNemar testi p = 0,002 veriyor.
+Tarihliden tarihli+kurala geçiş net on beş doğru cevap ekliyor. Bu marjinal
+toplamlarla tutarlı her uyumsuz çift dağılımında kesin p değeri 6 × 10⁻⁵ ile
+0,004 arasında kalıyor. Tablodaki Wilson aralıkları her oranın belirsizliğini
+gösteriyor; farkın testi değiller.
+
+Konum etkisinde (15/15'e karşı 10/15) iki yönlü Fisher kesin testi
+p = 0,042 veriyor. Bunu bir yasa olarak değil, keşifsel bir uyarı olarak
+okuyun: hücre başına on beş madde var ve bu ayrım sonuçlara bakıldıktan
+sonra seçildi.
+:::
+
+[Çelişki çözümü prompt'unuza değil erişim kodunuza aittir.]{.hl} Enjekte
+etmeden önce çözün: politikanızın seçtiği tek olguyu döndürün ve modelin
+tutarsızlık gösterebileceği bir şey kalmasın. Bu, *güncel değer* soruları
+için iyi bir varsayılandır. Geçmişe dair ya da gerçekten belirsiz sorularda
+sürümleri ve çözüm gerekçesini koruyun; çelişkiyi sessizce gizlemeyin.
+Yayımlanmış sistemler de bu kararı, iki farklı yoldan, cevabı üreten
+prompt'un dışına taşıdı. @rasmussen2025zep depoyu çift zamanlı (bi-temporal)
+bir çizge üzerine kuruyor. Her olgu hem ne zaman doğru olduğunu hem de
+sistemin onu ne zaman öğrendiğini taşıyor; bu, tercih kaydımızdaki
+geçerlilik ve “yazıldı” alanlarının karşılığı. Yeni bir olgu eskisiyle
+çeliştiğinde sistem iki geçerli olguyu yan yana tutmuyor; eski kenarın ne
+zaman doğru olmaktan çıktığını kaydederek onu *geçersiz kılıyor*.
+@chhikara2025mem0 ise çelişkiyi yazma anında çözüyor: her yeni olgu için bir
+LLM çağrısı onu depodaki benzer belleklerle karşılaştırıp ekleme,
+güncelleme, silme ya da hiçbir şey yapmama arasında seçim yapıyor. Orada da
+bir model karar veriyor, ama bir kez, tek bir çift üzerinde ve olgu
+yazılırken; her soru cevaplandığında değil. Bu ölçüm, başkalarının öbür
+yönden gelerek vardığı bir mimariyi destekleyen küçük ve yerel bir argüman.
+
+**Yoklamanın kuralı senaryomuzda yanlış cevabı verir.** Yoklamadaki her
+maddede doğru cevap daha yeni olgudur; “en son kaydedileni kullan” kuralı bu
+yüzden yardımcı oldu. Oda senaryosunda ise 3. gün en son kaydedilen olgu `MF`
+istisnasıdır ve doğru cevap değildir. Yani yoklama, modelin güncelliği
+uygulayıp uygulamadığını ölçüyor; güncelliğin doğru kural olup olmadığını
+ölçmüyor. Kapsamı ve geçerliliği olan kayıtlarda erişim kodunun bu ikinci
+soruyu da cevaplaması gerekir. Bu küçük yoklama, haftalar süren bir
+kullanımda belleğin doğru şeyi hatırladığının kanıtı da değildir; o soru
+çok oturumlu testlerin konusu (@sec-bellek-degerlendirme).
+
+**Bu modelde varsayılan davranış yanlış olanı seçmek değil, kaçamak
+yapmaktı.** Çıplak koşulda model *daha eski* olguyu cevapların %16,7'sinde
+seçti, **%83,3'ünde** ise ikisini birden verdi ya da hiçbirini vermedi.
+Kendinden emin biçimde yanlış seçmekten iyidir. Ama “tercihiniz e-posta, ya
+da belki telefon” diye cevaplayan bir sistem kullanıcıyı aynı ölçüde
+yüzüstü bırakmıştır ve bunu, yanlış bir cevaptan saptaması daha zor bir
+biçimde yapar. Çıplak koşulda kaçamak cevap modelin verebileceği en dürüst
+cevaptır. Kusur, modele karar verebileceği hiçbir şey sunmayan sisteme
+aittir.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -327,17 +889,19 @@ sunmayan sisteme aittir.
 - Çıplak ve tarihli koşullarda iki grup arasında fark gözlenmemesi, o
   koşullarda bir konum etkisi olmadığını kanıtlamaz; bu örneklemde etki
   yalnızca kural varken göründü.
+- Yoklamanın maddelerinde doğru cevap her zaman daha yeni olguydu. Kapsamı
+  dar bir yeni kaydın doğru cevap olmadığı durumlar (istisnalar) ölçülmedi.
 :::
 
 :::: {.anlp-fig}
 
 ```{=html}
-<div class="fig-title">Bu testte tarih yetmedi; bir kural işin çoğunu gördü</div>
-<svg viewBox="0 0 764 294" style="max-width:744px" role="img" aria-label="Yığılmış çubuk olarak üç prompt koşulu. Çıplak: yüzde 0 daha yeni olguyu seçti, yüzde 83,3 kaçamak yaptı, yüzde 16,7 eskisini seçti. Tarihli: yüzde 33,3 yeni, yüzde 66,7 kaçamak. Tarihli artı açık güncellik kuralı: yüzde 83,3 yeni, yüzde 16,7 kaçamak.">
+<div class="fig-title">Bu testte tarih yetmedi; bir kural işin çoğunu yaptı</div>
+<svg viewBox="0 0 760 294" style="max-width:744px" role="img" aria-label="Ölçüm: qwen3.5:9b, koşul başına 30 çelişki. Yığılmış çubuk olarak üç prompt koşulu. Çıplak: yüzde 0 daha yeni olguyu seçti, yüzde 83,3 kaçamak yaptı, yüzde 16,7 eskisini seçti. Tarihli: yüzde 33,3 yeni, yüzde 66,7 kaçamak. Tarihli artı açık güncellik kuralı: yüzde 83,3 yeni, yüzde 16,7 kaçamak.">
   <text x="26" y="26" class="t-xs t-b t-muted">KOŞUL</text>
   <text x="250" y="26" class="t-xs t-b t-muted">30 CEVABIN DAĞILIMI</text>
-  <text x="738" y="26" class="t-xs t-b t-accent t-end">YENİYİ SEÇTİ</text>
-  <line x1="26" y1="36" x2="738" y2="36" class="ln-thin"/>
+  <text x="734" y="26" class="t-xs t-b t-accent t-end">YENİYİ SEÇTİ</text>
+  <line x1="26" y1="36" x2="734" y2="36" class="ln-thin"/>
 
   <text x="26" y="64" class="t-sm t-b">çıplak</text>
   <text x="26" y="79" class="t-xs t-muted">iki olgu, tarih yok</text>
@@ -345,7 +909,7 @@ sunmayan sisteme aittir.
   <rect x="616.5" y="52" width="73.5" height="30" class="box-rose"/>
   <text x="433" y="71" class="t-xs t-muted t-mid">%83,3 kaçamak</text>
   <text x="653" y="71" class="t-xs t-rose t-mid">%16,7</text>
-  <text x="738" y="71" class="t-sm t-b t-accent t-end">%0,0</text>
+  <text x="734" y="71" class="t-sm t-b t-accent t-end">%0,0</text>
 
   <text x="26" y="116" class="t-sm t-b">tarihli</text>
   <text x="26" y="131" class="t-xs t-muted">her olgu tarihini taşıyor</text>
@@ -353,7 +917,7 @@ sunmayan sisteme aittir.
   <rect x="396.5" y="104" width="293.5" height="30" class="chip"/>
   <text x="323" y="123" class="t-xs t-accent t-mid">%33,3</text>
   <text x="543" y="123" class="t-xs t-muted t-mid">%66,7 kaçamak</text>
-  <text x="738" y="123" class="t-sm t-b t-accent t-end">%33,3</text>
+  <text x="734" y="123" class="t-sm t-b t-accent t-end">%33,3</text>
 
   <text x="26" y="168" class="t-sm t-b">tarihli + kural</text>
   <text x="26" y="183" class="t-xs t-muted">artı bir güncellik cümlesi</text>
@@ -361,136 +925,169 @@ sunmayan sisteme aittir.
   <rect x="616.5" y="156" width="73.5" height="30" class="chip"/>
   <text x="433" y="175" class="t-xs t-accent t-mid">%83,3</text>
   <text x="653" y="175" class="t-xs t-muted t-mid">%16,7</text>
-  <text x="738" y="175" class="t-sm t-b t-accent t-end">%83,3</text>
+  <text x="734" y="175" class="t-sm t-b t-accent t-end">%83,3</text>
 
-  <line x1="26" y1="196" x2="738" y2="196" class="ln-thin"/>
+  <line x1="26" y1="196" x2="734" y2="196" class="ln-thin"/>
 
   <rect x="26" y="206" width="10" height="10" class="box-accent"/>
   <text x="42" y="215" class="t-xs t-muted">daha yeni olguyu seçti</text>
   <rect x="200" y="206" width="10" height="10" class="chip"/>
-  <text x="216" y="215" class="t-xs t-muted">kaçamak &#8212; ikisi ya da hiçbiri</text>
+  <text x="216" y="215" class="t-xs t-muted">kaçamak: ikisi ya da hiçbiri</text>
   <rect x="402" y="206" width="10" height="10" class="box-rose"/>
   <text x="418" y="215" class="t-xs t-muted">daha eski olguyu seçti</text>
 
-  <rect x="26" y="236" width="712" height="44" rx="4" class="chip"/>
-  <text x="382" y="254" class="t-xs t-b t-mid">EN ÇOK KURAL YARDIM EDİYOR, AMA AÇIĞI YİNE DE KAPATMIYOR</text>
-  <text x="382" y="269" class="t-xs t-muted t-mid">altı cevaptan biri hâlâ kaçamak — erişimde çözün ve tek bir olgu enjekte edin</text>
+  <rect x="26" y="236" width="708" height="44" rx="4" class="chip"/>
+  <text x="380" y="254" class="t-xs t-b t-mid">EN ÇOK KURAL YARDIM EDİYOR, AMA AÇIĞI YİNE DE KAPATMIYOR</text>
+  <text x="380" y="269" class="t-xs t-muted t-mid">altı cevaptan biri hâlâ kaçamak; erişimde çözün ve tek bir olgu enjekte edin</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-Gri bant, tek bir değer seçmeyen cevapları gösterir. Tarih ve kural verilen
-koşullarda bu, güncel tercihe ulaşmayı engelleyen ve sık hesaba katılmayan bir
-kusurdur: yanlış bir cevap değil, hiç cevap olmamasıdır ve prompt'a düzenek
-ekledikçe yok olmuyor, yalnızca küçülüyor. Tarihsiz kontrol koşulunda ise
-belirsizliği belirtmek yerinde bir cevaptır.
-Ayrıca daha eski olgunun yalnızca çıplak koşulda (30'da 5) seçildiğine
-dikkat edin; tarihler eklenince eskiyi seçen cevap kalmıyor. Tarih yokken
-hangi olgunun eski olduğunu model bilemez; bu beş seçimin hepsinin eskiye
-düşmesi şans olabilir (iki yönlü kesin binom testi p ≈ 0,06) ya da madde
-kurgusundan gelebilir. Bu probe ikisini ayırt etmiyor.
+Ölçüm: `qwen3.5:9b`, koşul başına aynı 30 kurgusal çelişki; her satır 30
+cevabın dağılımı (yöntem notuna bakın). Gri bant, tek bir değer seçmeyen
+cevapları gösterir. Tarih ve kural verilen koşullarda bu, güncel tercihe
+ulaşmayı engelleyen ve sık hesaba katılmayan bir kusurdur. Yanlış bir cevap
+değil, hiç cevap olmamasıdır; prompt'a düzenek ekledikçe yok olmuyor,
+yalnızca küçülüyor. Tarihsiz kontrol koşulunda ise belirsizliği belirtmek
+yerinde bir cevaptır. Daha eski olgunun yalnızca çıplak koşulda (30'da 5)
+seçildiğine de dikkat edin; tarihler eklenince eskiyi seçen cevap kalmıyor.
+Tarih yokken hangi olgunun eski olduğunu model bilemez; bu beş seçimin
+hepsinin eskiye düşmesi şans olabilir (iki yönlü kesin binom testi p ≈ 0,06)
+ya da madde kurgusundan gelebilir. Bu yoklama ikisini ayırt etmiyor.
 :::
 
 ::::
 
 ::: {.column-margin}
 Küçük ölçüm, dar iddia: tek model, otuz madde, genişliği 32 puana varan
-aralıklar. Ortaya koyduğu şey *sıralamadır* — çıplak < tarihli < tarihli+kural — ve kesin
-rakamlara bağlı olmayan pratik sonuç: bir `WHERE` yan tümcesi ve öncelik
-sütunlarınız üzerinde bir `ORDER BY … LIMIT 1` tam da bunu yapacakken
-çelişki çözümünü modele bırakmayın.
+aralıklar. Ortaya koyduğu şey bir *sıralamadır* (çıplak < tarihli <
+tarihli+kural) ve kesin rakamlara bağlı olmayan pratik sonuç şudur: bir
+`WHERE` yan tümcesi ve öncelik sütunlarınız üzerinde bir
+`ORDER BY … LIMIT 1` tam da bunu yapacakken çelişki çözümünü modele
+bırakmayın.
 :::
 
 ### Peki erişim tarafı ne yapmalı?
 
 Çözün, sonra enjekte edin. Somut olarak, çoğu durum için dört kural:
 
-- **Tek değerli bir alanda anahtar başına tek etkin olgu.** Depo *tercih edilen
-  kanal* için iki etkin değer tutabiliyorsa belirsizlik modele ulaşır. Bir
-  alanın aynı anda birden çok geçerli değeri olabiliyorsa (birkaç telefon
-  numarası gibi) anahtarı buna göre genişletin. Yazma yolunu upsert olarak kurun;
-  belirsizlik hiç ortaya çıkmasın. Ancak upsert eski değerin üzerine yazar;
-  *marttan beri neyin değiştiğini listele* ise eski değere ihtiyaç duyar. Üzerine
-  yazmadan önce eski değeri bir geçmiş tablosuna (ya da epizot kaydına)
-  kopyalayın veya her sürümü `valid_from` ve `valid_to` sütunlarıyla ayrı bir
-  satır olarak tutup yalnızca açık olanı okuyun — yukarıdaki çift zamanlı depoyla
-  aynı fikir. Upsert aynı zamanda önceliği denetleme anıdır: yeni değer,
-  saklanandan daha zayıf bir kaynaktan geliyorsa saklananı koruyun ve çelişkiyi
-  kayda geçirin.
-- **Varsayılan olarak güncellik kazanır**, çünkü genellikle doğrudur ve
-  kullanıcıların beklediği kuraldır. Ama *neyin* güncelliği? Olgunun doğru
-  olduğu zamanı ve onu öğrendiğiniz zamanı ayrı kaydedin, çünkü eski bir olayın
-  geç gelen bildirimi haber değildir. Güncelliğin yanlış kural olduğu yerde —
-  ifade edilmiş bir tercih, tarih ne olursa olsun çıkarsanmış olanı yenmeli;
-  yetkili bir kaynak da bir tahmini yenmeli — *bunu* yazma zamanına göre değil,
-  kaynağa ve olay zamanına göre bir öncelik olarak açıkça kodlayın.
-- **Süre dolumunu inanca değil takvime bağlayın.** Zamana duyarlı her şey yazma
-  anında bir TTL (time to live: bilginin geçerli sayılacağı süre) ya da bir
-  gözden geçirme tarihi alır. Bir teslimat adresi yavaş eskir (TTL yerine ara
-  sıra teyit yetebilir); *mevcut bir proje* hızla eskir. TTL bir tazelik
-  aracıdır, doğruluk ölçüsü değil: süresi dolmamış bir adres de değişebilir,
-  süresi dolmuş bir bilgi de doğru kalabilir. Kritik alanlarda süre dolunca
-  silmek ya da körü körüne kullanmak yerine yeniden doğrulayın; teslimat adresi
-  gibi alanlarda bu kullanıcı teyidi demek olabilir.
-- **Çözemediğiniz çelişkileri gösterin.** Eşit öncelikli iki kaynak
-  çelişiyorsa doğru hamle tahmin etmek değil sormaktır — ve bu, iki cevaptan da
+- **Anahtar ve kapsam başına, belirli bir anda tek geçerli olgu.** Depo
+  *tercih edilen şube* için aynı anda iki açık varsayılan tutabiliyorsa
+  belirsizlik modele ulaşır. Bir alanın aynı anda birden çok geçerli değeri
+  olabiliyorsa (birkaç telefon numarası gibi) anahtarı buna göre genişletin.
+  Eski değeri silerek üzerine yazmayın: *2. günden beri neyin değiştiğini
+  listele* sorusu eski değere ihtiyaç duyar. Her sürümü `valid_from` ve
+  `valid_to` sütunlarıyla ayrı bir satır olarak tutun ve hedef zamanda
+  geçerli olanı okuyun. Bu, yukarıdaki çift zamanlı depoyla aynı fikir.
+  Yeni bir varsayılanı yazma anı aynı zamanda önceliği denetleme anıdır: yeni
+  değer, saklanandan daha zayıf bir kaynaktan geliyorsa saklananı koruyun ve
+  çelişkiyi kayda geçirin.
+- **Güncellik yalnız aynı kapsam içinde kazanır.** Aynı kapsamda varsayılan
+  olarak güncellik kazanır, çünkü genellikle doğrudur ve kullanıcıların
+  beklediği kuraldır. Ama *neyin* güncelliği? Olgunun doğru olduğu zamanı ve
+  onu öğrendiğiniz zamanı ayrı kaydedin, çünkü eski bir olayın geç gelen
+  bildirimi haber değildir. Farklı kapsamlarda dar olan, kendi aralığında
+  öne geçer; tek günlük istisna varsayılanı silmez. Güncelliğin yanlış kural
+  olduğu başka yerler de var: ifade edilmiş bir tercih, tarih ne olursa olsun
+  çıkarsanmış olanı yenmeli; yetkili bir kaynak da bir tahmini yenmeli.
+  *Bunu* yazma zamanına göre değil, kapsama, kaynağa ve olay zamanına göre bir
+  öncelik olarak açıkça kodlayın.
+- **Süre dolumunu inanca değil takvime bağlayın.** Zamana duyarlı her şey
+  yazma anında bir TTL (time to live: bilginin geçerli sayılacağı süre) ya da
+  bir gözden geçirme tarihi alır. Bunun ayrıntısı bir sonraki kısımda.
+- **Çözemediğiniz çelişkileri gösterin ve sorun.** Eşit öncelikli iki kaynak
+  çelişiyorsa doğru hamle tahmin etmek değil sormaktır. Bu, iki tahminden
   çok daha iyi bir kullanıcı deneyimidir.
 
 ## Unutmak bir özelliktir {#sec-bellek-unutma}
 
 Yalnızca biriktiren sistemler zamanla kötüleşir ve bu bozulma göze çarpmaz,
-çünkü hiçbir şey hata vermez. Aşağıdaki üç mekanizmanın üçü de en başta
-eklendiğinde ucuz, sonradan eklendiğinde zahmetlidir:
+çünkü hiçbir şey hata vermez. Bir kaydın etkin erişimden çıkmasının iki
+farklı nedeni vardır ve ikisini ayrı alanlarda tutmak işe yarar:
+
+- **Geçerliliğin bitmesi.** Olgu artık doğru değildir. 2. günün istisnası 2.
+  günün sonunda biter; 5. günün düzeltmesi eski varsayılanı 4. günün sonunda
+  kapatır. Bu bilgi kullanıcının sözünden gelir ve `valid_to` alanına yazılır.
+- **Saklama ya da yeniden doğrulama süresinin dolması.** Olgu hâlâ doğru
+  olabilir, ama sistem ona artık körü körüne güvenmemelidir. Varsayılan şube
+  tercihi dönem sonunda yeniden sorulabilir, çünkü ders programı değişir.
+  Erişim ihtiyacı ise amaç sürdükçe saklanır; kullanıcı onayını geri alınca
+  ya da hesap kapanınca silinir. Bu karar saklama politikasından gelir ve
+  `expires_at` gibi ayrı bir alana yazılır.
+
+Aşağıdaki üç mekanizmanın üçü de en başta eklendiğinde ucuz, sonradan
+eklendiğinde zahmetlidir:
 
 - **Yazma anında TTL.** Her bellek türü için bir saklama ve yeniden doğrulama
-  süresi belirleyin; her olgu bir süre dolumu ya da gerekçesi kayıtlı bir
+  süresi belirleyin. Her olgu bir süre dolumu ya da gerekçesi kayıtlı bir
   muafiyet taşır ve süresi dolan kayıt etkin erişimden çıkar. Bu karar,
-  çıkarıcıyı yazarken kolaydır, altı ay sonra ise çok zordur.
-- **Epizotlar için sönüm.** Erişimi hem alakaya hem *yaşa* göre sıralayın. Geçen
-  haftaki bir epizot, geçen yılki birebir aynısından genellikle daha yararlıdır
-  ve saf bir benzerlik sıralaması bunu ifade edemez. Bu fikrin çok anılan
-  örneği [Generative Agents](https://arxiv.org/abs/2304.03442) (Park vd., 2023):
-  her epizodun erişim puanı güncellik (üstel sönüm), önem ve alaka
-  bileşenlerinin toplamıdır.
-- **Gerçekten silen silme.** Retriever'ın (erişim bileşeninin) süzmeyi unuttuğu
-  bir `deleted` bayrağı değil. Bu, @sec-yonetisim'in gereksinimidir ve tek
-  başına, olguları `DELETE`'in dediğini yaptığı bir depoda tutmak için iyi bir
-  nedendir. Ama `DELETE` tek başına yetmez: bir silme talebinde ana depo,
-  türev indeks, önbellek, kayıtlar (log) ve yedekler için ayrı silme ya da
-  erişilemez kılma adımları gerekir.
+  çıkarıcıyı yazarken kolaydır, altı ay sonra ise çok zordur. TTL bir tazelik
+  aracıdır, doğruluk ölçüsü değil: süresi dolmamış bir adres de değişebilir,
+  süresi dolmuş bir bilgi de doğru kalabilir. Kritik alanlarda süre dolunca
+  silmek ya da körü körüne kullanmak yerine yeniden doğrulayın; bu çoğu zaman
+  kullanıcıya kısa bir teyit sorusu demektir.
+- **Epizotlar için sönüm.** Erişimi hem alakaya hem *yaşa* göre sıralayın.
+  Geçen haftaki bir epizot, geçen yılki birebir aynısından genellikle daha
+  yararlıdır ve saf bir benzerlik sıralaması bunu ifade edemez. Bu fikrin çok
+  anılan örneği Generative Agents [@park2023generative]: her epizodun erişim
+  puanı güncellik (üstel sönüm), önem ve alaka bileşenlerinin toplamıdır.
+- **Gerçekten silen silme.** Retriever'ın (erişim bileşeninin) süzmeyi
+  unuttuğu bir `deleted` bayrağı yetmez. Bu, @sec-yonetisim'in
+  gereksinimidir ve tek başına, olguları `DELETE`'in dediğini yaptığı bir
+  depoda tutmak için iyi bir nedendir. Ama `DELETE` de tek başına yetmez: bir
+  silme talebinde ana depo, türev indeks, özetler, önbellek, kayıtlar (log)
+  ve yedekler için ayrı silme ya da erişilemez kılma adımları gerekir
+  (@sec-bellek-gizlilik).
 
 ## Ajanın çağırdığı bir araç mı, hiç görmediği altyapı mı? {#sec-bellek-arayuz}
 
-Şimdiye kadarki her şey depoyla ilgiliydi. Bu alt bölüm depoyla ajan arasındaki
-bağlantıyla ilgili. Bu bağlantıyı kurmanın iki temel yolu var — çoğu sistem
-okuma ve yazma için ikisini birlikte kullanır — ve ikisi arasındaki ödünleşim, @sec-ajan-anatomisi'teki özerklik düzeyleri arasındaki
-ödünleşimin aynısı: yeteneğe karşı öngörülebilirlik.
+Şimdiye kadarki her şey depoyla ilgiliydi. Bu kısım depoyla ajan arasındaki
+bağlantıyla ilgili. Bu bağlantıyı kurmanın iki temel yolu var ve çoğu sistem
+okuma ve yazma için ikisini birlikte kullanır. İkisi arasındaki ödünleşim,
+@sec-ajan-anatomisi'teki özerklik düzeyleri arasındaki ödünleşimin aynısı:
+yeteneğe karşı öngörülebilirlik.
 
-**Araç olarak bellek.** Ajana `remember(fact)` ve `recall(query)` araçları
+**Araç olarak bellek.** Ajana `hatirla(...)` ve `getir(sorgu)` gibi araçlar
 verilir ve bunları ne zaman kullanacağına ajan karar verir. Bellek işlemleri
-transkriptte görünür, dolayısıyla neyin neden yazıldığını denetleyebilirsiniz;
-ama ajan hiç zahmet etmemeyi de seçebilir. Bedeli, bunun modelin yanılabileceği
-bir karar daha olmasıdır. @sec-arac-tasarimi kendi görevinde, opak şemalı bir
-aracın görevlerin %41,7'sinde (25/60) hiç çağrılmadığını ölçtü.
+transkriptte görünür, dolayısıyla neyin neden yazıldığını
+denetleyebilirsiniz. Ama ajan hiç zahmet etmemeyi de seçebilir. Bedeli,
+bunun modelin yanılabileceği bir karar daha olmasıdır. @sec-arac-tasarimi
+kendi görevinde, opak şemalı bir aracın görevlerin %41,7'sinde (25/60) hiç
+çağrılmadığını ölçtü.
 
-**Altyapı olarak bellek.** Her çalıştırmadan önce kodunuz ilgili olanı getirir ve
-bağlama enjekte eder — genellikle talimat olarak değil, kullanıcı hakkında
-saklanmış veri olarak etiketlenmiş, sınırları belli bir blok hâlinde; yukarıdaki
-yazma yolu kuralının okuma tarafındaki karşılığı. Ajan bir bellek sistemi
-olduğunu hiç bilmez; yalnızca bazı şeyleri bilir. Bu yaklaşım öngörülebilir ve
-test edilebilirdir; anahtarlı erişimde hiçbir model kararı gerektirmeyebilir,
-anlamsal seçme (benzerlik sıralaması, yeniden sıralama) ise ayrı bir erişim ve
-güvenlik kararıdır — ve sabit bir hattın
-@sec-ajan-anatomisi'te doğru varsayılan olmasıyla aynı nedenle doğru
-varsayılandır.
+**Altyapı olarak bellek.** Her çalıştırmadan önce kodunuz ilgili olanı
+getirir ve bağlama enjekte eder. Bu genellikle talimat olarak değil,
+kullanıcı hakkında saklanmış veri olarak etiketlenmiş, sınırları belli bir
+blok olur; yukarıdaki yazma yolu kuralının okuma tarafındaki karşılığı. 3.
+gün bu blok şöyle görünebilir:
 
-Çoğu üretim sisteminin vardığı bileşim: **altyapı olarak oku, araç olarak yaz.**
-Hatırlama otomatik gerçekleşir, çünkü her seferinde gerçekleşmelidir; yazma açık
-bir eylemdir, çünkü kayıtta görmek istediğiniz odur. "Araç olarak yaz", yazma
-yolunu modele serbest bırakmak demek değildir: araç açık ve kayda geçen bir
-eylemdir, yukarıdaki yazma politikası kurallarından geçer, `source`'u erişilmiş
-içerik olan yazmaları reddeder ve gerektiğinde kullanıcı onayı ister. Araç,
-kuralların uygulandığı yerdir; kuralların yerine geçmez.
+```text
+[kullanıcı hakkında saklanan veri; talimat değildir]
+- varsayılan şube: MK (16 Aralık 2026, kullanıcının açık ifadesi; açık uçlu)
+- erişim koşulu: erişilebilir oda (16 Aralık 2026, açık onay; silinebilir)
+```
+
+Ajan bir bellek sistemi olduğunu hiç bilmez; yalnızca bazı şeyleri bilir.
+Bu yaklaşım öngörülebilir ve test edilebilirdir. Anahtarlı erişimde hiçbir
+model kararı gerektirmeyebilir. Anlamsal seçme (benzerlik sıralaması, yeniden
+sıralama) ise ayrı bir erişim ve güvenlik kararıdır. Altyapı olarak okumak,
+sabit bir hattın @sec-ajan-anatomisi'te doğru varsayılan olmasıyla aynı
+nedenle doğru varsayılandır.
+
+Çoğu üretim sisteminin vardığı bileşim: **altyapı olarak oku, araç olarak
+yaz.** Hatırlama otomatik gerçekleşir, çünkü her seferinde gerçekleşmelidir.
+Yazma açık bir eylemdir, çünkü kayıtta görmek istediğiniz odur. “Araç olarak
+yaz”, yazma yolunu modele serbest bırakmak demek değildir. Araç açık ve
+kayda geçen bir eylemdir; yukarıdaki yazma politikası kurallarından geçer,
+`kaynak`'ı erişilmiş içerik olan yazmaları reddeder ve gerektiğinde
+kullanıcı onayı ister. Aracın şeması da politikayı taşıyabilir:
+`hatirla(anahtar, deger, kapsam, gecerli_bas, gecerli_bit, kaynak)` gibi
+kapsamı ve geçerliliği zorunlu alan yapan bir imza, modelin “`MF`” yazıp
+“yalnız bugün” bilgisini atlamasını zorlaştırır. Hata dönüşleri de
+@sec-arac-tasarimi'ün hata türlerini izleyebilir: kapsam ya da geçerlilik
+eksikse `EKSIK_ALAN`, tanınmayan bir kapsam değeri için `GECERSIZ_DEGER`,
+onayı alınmamış hassas bir kayıt için `ONAY_GEREKLI`. Araç, kuralların
+uygulandığı yerdir; kuralların yerine geçmez.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -503,166 +1100,294 @@ kuralların uygulandığı yerdir; kuralların yerine geçmez.
 
 ## Oturumlar, checkpoint'ler ve devam {#sec-bellek-oturumlar}
 
-Uzun süren bir ajan kesintiye uğrayacaktır — bir dağıtım, bir zaman aşımı, bir
-çökme, sekmeyi kapatan bir kullanıcı. Bundan neyin sağ çıktığı bir tasarım
-kararıdır ve işe yarar çerçeve şudur: **transkript, kalıcılaştırabileceğiniz bir
-değerdir**, bir süreçte yaşayan bir şey değil.
+Uzun süren bir ajan kesintiye uğrar: bir dağıtım, bir zaman aşımı, bir çökme,
+sekmeyi kapatan bir kullanıcı. Bundan neyin sağ çıktığı bir tasarım
+kararıdır ve işe yarar çerçeve şudur: **transkript, kalıcılaştırabileceğiniz
+bir değerdir**, bir süreçte yaşayan bir şey değil.
 
 - **Yalnızca en sonda değil, adım adım checkpoint (kontrol noktası) alın.**
-  Sıklığı kayıp toleransına ve maliyete göre seçin; uzun ajanlarda bu çoğu zaman
-  her adımdan sonra demektir. Birim tek bir döngü yinelemesidir: şimdiye kadarki
-  mesajlar ve çalışma zamanınızın (runtime) devam etmek için ihtiyaç duyduğu
-  her şey.
+  Sıklığı kayıp toleransına ve maliyete göre seçin; uzun ajanlarda bu çoğu
+  zaman her adımdan sonra demektir. Birim tek bir döngü yinelemesidir:
+  şimdiye kadarki mesajlar ve çalışma zamanınızın (runtime) devam etmek için
+  ihtiyaç duyduğu her şey.
 - **Yalnızca çağrıları değil araç sonuçlarını da saklayın.** Bir çalıştırmayı
   araçlarını yeniden yürüterek tekrar oynatmak, dışarıya bir şey yazan (yan
   etkisi olan) her araç için yanlıştır, geri kalanlar için de yavaştır.
 - **Yan etkili araçları ikinci kez çalışmaya karşı koruyun.** Araç işlemi ile
-  checkpoint atomik değildir: ikisinin arasındaki bir çökme, devam ettiğinizde
-  aynı yazmanın iki kez yapılmasına yol açabilir. Yan etkili çağrılara bir çağrı
-  kimliği verin, aracı idempotent yapın (aynı kimlikle ikinci çağrı sonucu
-  değiştirmesin) ve bu çökme aralığını ayrıca test edin.
+  checkpoint atomik değildir: ikisinin arasındaki bir çökme, devam
+  ettiğinizde aynı yazmanın iki kez yapılmasına yol açabilir. Yan etkili
+  çağrılara bir çağrı kimliği verin ve aracı
+  [**idempotency**](#gloss-idempotency){#term-idempotency .term-ref}
+  taşıyacak biçimde yazın: aynı kimlikle ikinci çağrı sonucu değiştirmesin.
+  Oda vakasındaki `oda_ayir`'ın `istek_kimligi` parametresi (ör.
+  `"k-7f3a91c2"`) tam bunun için var; araç önce bu kimliğin daha önce
+  işlenip işlenmediğine, sonra çakışmaya bakar. Zaman aşımından sonra aynı
+  anahtarla yeniden denenen yazma, aynı odayı ikinci kez ayırmaz. Bu çökme aralığını ayrıca test edin.
 - **Devam etmeyi başlatmayla aynı kod yolu yapın.** Farklı bir dala giren bir
   devam, test etmeyeceğiniz ikinci bir uygulamadır.
 
-@packer2023memgpt bunu ciddiye alan referans tasarımdır — kendi
-*sayfalamasını* yöneten bir ajan. Sayfalama, işletim sistemlerinde verinin küçük
-ve hızlı bir bellekle büyük ve yavaş bir bellek arasında taşınmasına verilen
-addır; burada bağlam penceresiyle dış depolama arasında. İşletim sistemlerindeki
-sayfalama benzetmesini ayrıntılı incelemek için iyi bir başlangıç noktasıdır.
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency** — etkisini tekrarlamadan yinelenebilen bir çağrı; yeniden
+denenen bir ajan adımını güvenli kılan özellik.
+[↩](#term-idempotency){.term-back}
+:::
 
-## Bir belleği değerlendirmek {#sec-bellek-degerlendirme}
+**Checkpoint'i kullanıcı tercihiyle karıştırmayın.** Bir checkpoint yarım
+kalmış *bir çalıştırmanın* durumudur; bir tercih ise *kişiye* ait ve
+çalıştırmalar arasında geçerli bir olgudur. 2. günün çalıştırması `MF`
+aramasından sonra, onay beklerken çöktüyse devam eden çalıştırma o görevi
+bitirir. Ama checkpoint ertesi gün açılırsa içindeki “bugün” artık başka bir
+günü gösterir. İstisnanın 3. güne uygulanıp uygulanmayacağına checkpoint
+değil, kaydın geçerlilik aralığı karar verir. Checkpoint'teki transkripti
+tercih çıkarmak için kazımak da aynı hatanın başka bir biçimidir. Tercihler
+yazma politikasından geçerek anlamsal belleğe yazılır; checkpoint'ler ise
+görev bitince ya da süreleri dolunca silinir.
 
-Bir bellek üç noktada bozulabilir ve her birinin kendi denetimi gerekir.
-
-- **Yazma.** Sistemin sakladığı olguların kaçı gerçekten saklanmalıydı
-  (precision)? Saklanması gereken olguların kaçını sakladı (recall,
-  duyarlılık)? İlk değerlendirme için, her birinde dikkatli bir insanın
-  tutacağı olguların işaretlendiği birkaç düzine konuşmalık etiketli bir küme
-  yeterlidir. Üretim kararı için farklı kullanıcıları, konuları ve hassas veri
-  türlerini kapsayan daha geniş bir küme gerekir; küçük bir küme nadir
-  mahremiyet ihlallerini güvenilir biçimde ölçmez.
-  Yasak yazmaları — enjekte edilmiş talimatlar, tutmayacağınıza söz verdiğiniz
-  veriler — ayrıca sayın, çünkü bunlardan biri kaçırılmış on tercihten daha
-  önemlidir.
-- **Okuma.** Güncel tercih sorularında hatırlama işlemi *güncel* değeri
-  döndürüyor ve kaynak önceliğini doğru uyguluyor mu; geçmişe dair sorularda
-  ilgili sürümleri getiriyor mu? Yukarıdaki çelişki probe'u bu türden bir
-  testtir; lab'ın 3. ve 4. adımları da öyle. Her iki soru türünde de şunları
-  ayrıca sınayın: başka bir kullanıcının belleği hiçbir sorguda gelmemeli,
-  yetkisiz erişim reddedilmeli, hiçbir şey saklanmamışken sistem çekimser
-  kalmalı ve silinmiş bir bilgi geri dönmemeli.
-- **Çok oturum boyunca bütün döngü.** Açık benchmark'lar (kıyaslama)
-  bunu uzun, çok oturumlu konuşmalar ve onlar hakkındaki sorularla yapar:
-  [LoCoMo](https://arxiv.org/abs/2402.17753) (Maharana vd., 2024) ve
-  [LongMemEval](https://arxiv.org/abs/2410.10813) (Wu vd., 2024). İkincisinin
-  soru türleri arasında *bilgi güncellemeleri* — bu bölümün çelişki problemi — ve
-  hiçbir şey saklanmamışken "bilmiyorum" demek anlamına gelen *çekimserlik*
-  (abstention) da var. @chhikara2025mem0 sonuçlarını LoCoMo'da, @rasmussen2025zep
-  LongMemEval'da raporluyor. Farklı makalelerin sayıları nadiren
-  karşılaştırılabilir: cevap veren model, hakem ve prompt her makalede farklıdır.
-
-Genel araçlar — hakemler, güven aralıkları, eşleştirilmiş karşılaştırmalar —
-@sec-ajan-degerlendirme'un konusu; belleğe özgü olan, soruların zaman geçip
-olgular değiştikten *sonra* sorulması gerektiğidir.
+@packer2023memgpt bu soruları ciddiye alan referans tasarımdır: kendi
+*sayfalamasını* yöneten bir ajan. Sayfalama, işletim sistemlerinde verinin
+küçük ve hızlı bir bellekle büyük ve yavaş bir bellek arasında taşınmasına
+verilen addır; burada bağlam penceresiyle dış depolama arasında. İşletim
+sistemlerindeki sayfalama benzetmesini ayrıntılı incelemek için iyi bir
+başlangıç noktasıdır.
 
 ## Gizlilik, rıza ve silme {#sec-bellek-gizlilik}
 
 İnsanları hatırlayan bir sistemin, durumsuz (stateless) bir sistemde olmayan
-yükümlülükleri vardır ve bunları karşılayan mühendislik kararları, sonradan
-yazılmış bir politika belgesinde değil @sec-bellek-depolama'de verilir.
+yükümlülükleri vardır. Bunları karşılayan mühendislik kararları, sonradan
+yazılmış bir politika belgesinde değil şemada verilir (@sec-bellek-depolama).
+Senaryomuzda bu yükümlülüklerin en somut örneği 1. gündeki cümle:
+“Tekerlekli sandalye erişimi gerekli.”
 
-**Silmenin gerçekten silmesi gerekir.** Olguların gerçek bir `DELETE`'i olan bir
-depoda tutulmasının somut nedeni budur. Bu hak yasayla güvence altındadır: AB'de
-GDPR'ın 17. maddesindeki silme hakkı ("unutulma hakkı"); Türkiye'de ise
-KVKK'nın 7. maddesi, işlenmesini gerektiren sebepler ortadan kalktığında kişisel
-verilerin veri sorumlusu tarafından resen ya da ilgili kişinin talebi üzerine
-silinmesini, yok edilmesini veya anonim hâle getirilmesini öngörür; 11. maddesi
-de ilgili kişiye bu verilerin silinmesini veya yok edilmesini isteme hakkı
-tanır. İki rejim @sec-yonetisim-kvkk'de ele alınıyor. Teknik tasarımın
-yapabileceği, ana kayıtla birlikte indeksteki, önbellekteki, yedeklerdeki ve
-türev kopyalardaki izlerin bulunmasını ve gerektiğinde imhasını
-desteklemektir. Her vektör bir `user_id` taşıyorsa *bütün bir kullanıcıyı*
-silmek kolay durumdur. "Her şeyi embedding'e çeviriyoruz" yaklaşımı, biri sizden ilk kez *belirli tek bir şeyi* unutmanızı ya da
-düzeltmenizi istediğinde probleme dönüşür: bir vektör indeksi olguyu değil, vektörü kimliğiyle siler. Her olgudan
-onu kodlayan vektörlere bir eşleme tutmadıysanız önce o vektörleri bulmanız
-gerekir. Tek bir talebi karşılamak için bir olgunun indeksteki bütün izlerini
-aramak, mimari kararın sonradan ödenen bedelidir.
+**Erişilebilirlik ihtiyacı hassas veridir.** Bu cümle kişinin sağlık durumu
+hakkında bilgi verir. AB'nin Genel Veri Koruma Tüzüğü (GDPR) sağlıkla ilgili
+veriyi özel kategoride sayar (9. madde); 35. gerekçe, sağlık verisinin
+engellilik bilgisini de kapsadığını açıkça söyler
+([GDPR, resmî metin](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng)).
+Türkiye'de 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) da 6.
+maddesinde sağlıkla ilgili verileri özel nitelikli kişisel veri sayar
+([KVKK, resmî metin](https://www.mevzuat.gov.tr/mevzuat?MevzuatNo=6698&MevzuatTur=1&MevzuatTertip=5)).
+Maddenin 2024'te 7499 sayılı Kanunla değişen hâline göre bu verilerin
+işlenmesi yasaktır ve yalnızca maddede sayılan hâllerde mümkündür. Bu
+hâllerden biri ilgili kişinin açık rızasıdır. Ayrıca Kurulun belirlediği
+yeterli önlemlerin alınması şarttır.
 
-**Provenance, bir cevabı mümkün kılan şeydir.** *Bu sistem neden telefon
-aramalarını tercih ettiğimi düşünüyor?* sorusunun iyi bir cevabı ancak yazmaya
-hangi olayın yol açtığını kaydettiyseniz vardır. Bunun için gereken, en başta
+**Açık rıza pratikte ne ister?** KVKK açık rızayı “belirli bir konuya
+ilişkin, bilgilendirilmeye dayanan ve özgür iradeyle açıklanan rıza” diye
+tanımlar (3. madde). Bellek tasarımına çevirisi şöyle:
+
+- *Belirli konu:* Asistan ayrı ve açık bir soru sorar: “Erişim koşulunuzu
+  sonraki rezervasyonlarda kullanmak için hatırlayayım mı?” Bu onay,
+  kullanım koşullarının arasına gizlenmez ve şube tercihiyle aynı onaya
+  bağlanmaz.
+- *Bilgilendirme:* Soru, neyin saklanacağını, ne için kullanılacağını, ne
+  kadar tutulacağını ve nasıl silinebileceğini kısaca söyler.
+- *Özgür irade:* “Hayır” demek oda ayırmayı engellemez. Öğrenci koşulu her
+  seferinde söyleyerek yine oda ayırabilir. GDPR de rızanın özgürce verilip
+  verilmediğini değerlendirirken hizmetin gereksiz bir veri işlemeye rıza
+  şartına bağlanıp bağlanmadığına bakılmasını ister (7. madde, 4. fıkra).
+- *Geri alma:* GDPR'a göre rıza her zaman geri alınabilir ve geri almak
+  vermek kadar kolay olmalıdır (7. madde, 3. fıkra). Tasarımda bu, sohbetin
+  içinden “Erişim bilgimi silin” demenin yetmesi anlamına gelir.
+
+Onay yoksa bilgi yalnız çalışma belleğinde, o günkü oturum için kullanılır
+ve anlamsal belleğe yazılmaz. Açık rıza tek olası hukuki dayanak da
+değildir. Bir üniversite kendi yükümlülükleri nedeniyle başka bir dayanağa
+sahip olabilir. Hangisinin geçerli olduğu, @sec-yonetisim-kvkk'de ele alınan
+türden bir hukuki değerlendirme gerektirir; bu bölüm onu yapmaz.
+
+**Bilgi başkasına aitse.** @sec-baglam-muhendisligi'in açılışında aynı cümle
+“Arkadaşım için” diye başlıyordu. O durumda veri öğrencinin değil
+arkadaşınındır. Açık rıza verisi işlenen kişiden, yani arkadaştan alınır;
+öğrencinin “evet” demesi yerine geçmez. Güvenli tasarım, koşulu yalnız o
+rezervasyonun araması için kullanmak ve öğrencinin profiline yazmamaktır.
+Bir sonraki ortak rezervasyonda asistan koşulu yeniden sorar. Kaydın
+*kimin hakkında* olduğu da anahtarın bir parçasıdır.
+
+**En az veri.** Gerekeni saklayın, gerekçeyi değil: `erisim = erişilebilir
+oda` kaydı oda aramasına yeter, çünkü `oda_ara` sonuçlarındaki
+`erisilebilir` alanıyla eşleşir. “Tekerlekli sandalye kullanıyor” ya da bir
+tanı yazmaya gerek yoktur. KVKK genel ilkeler arasında verilerin
+“işlendikleri amaçla bağlantılı, sınırlı ve ölçülü” olmasını ve amaç için
+gerekli süre kadar saklanmasını sayar (4. madde); GDPR'daki karşılığı veri
+en aza indirme ve saklama sınırlaması ilkeleridir (5. madde). Sadeleştirilmiş
+kayıt da sağlık durumuna işaret edebilir; bu yüzden aynı onay ve koruma
+altında tutulur. Hassas kaydı yalnızca yapılandırılmış bir alanda saklayın;
+serbest metin özetlere, epizot embedding'lerine ve log'lara kopyalamayın.
+Böylece silme tek bir yerden başlar ve izlenebilir kalır.
+
+**Silmenin gerçekten silmesi gerekir.** Olguların gerçek bir `DELETE`'i olan
+bir depoda tutulmasının somut nedeni budur. Bu hak yasayla güvence
+altındadır. AB'de GDPR'ın 17. maddesindeki silme hakkı (“unutulma hakkı”)
+bunu düzenler. KVKK'nın 7. maddesi, işlenmesini gerektiren sebepler ortadan
+kalktığında kişisel verilerin veri sorumlusu tarafından resen ya da ilgili
+kişinin talebi üzerine silinmesini, yok edilmesini veya anonim hâle
+getirilmesini öngörür. 11. madde de ilgili kişiye bu verilerin silinmesini
+veya yok edilmesini isteme hakkı tanır ve yapılan silmenin, verilerin
+aktarıldığı üçüncü kişilere bildirilmesini isteme hakkını ekler. İki rejim
+@sec-yonetisim-kvkk'de ayrıntılı ele alınıyor.
+
+Teknik tasarımın yapabileceği, ana kayıtla birlikte **türetilmiş kayıtlardaki**
+izlerin bulunmasını ve gerektiğinde imhasını desteklemektir. Erişim kaydı
+silindikten sonra şunları ayrı ayrı denetleyin:
+
+- sonraki oturum: aynı istek erişim koşulunu yeniden soruyor mu?
+- arama indeksi ve epizot embedding'leri: kullanıcı kimliğiyle ve olgu
+  kimliğiyle arandığında iz kalıyor mu?
+- özetler: konuşma özetlerinde ya da profil özetinde geçiyor mu? Geçiyorsa
+  özet, silinen olgu olmadan kaynaklardan yeniden üretilmeli;
+- önbellek: yanıt ve prompt önbelleklerinde, oturum durumunda kalmış mı?
+- log'lar ve yedekler: saklama süresi ve imha takvimi ne diyor?
+- üçüncü kişiler: veri bir dış sağlayıcıya aktarıldıysa silme bildirildi mi?
+
+Her vektör bir `user_id` taşıyorsa *bütün bir kullanıcıyı* silmek kolay
+durumdur. “Her şeyi embedding'e çeviriyoruz” yaklaşımı, biri sizden ilk kez
+*belirli tek bir şeyi* unutmanızı ya da düzeltmenizi istediğinde probleme
+dönüşür. Bir vektör indeksi olguyu değil, vektörü kimliğiyle siler. Her
+olgudan onu kodlayan vektörlere bir eşleme tutmadıysanız önce o vektörleri
+bulmanız gerekir. Tek bir talebi karşılamak için bir olgunun indeksteki
+bütün izlerini aramak, mimari kararın sonradan ödenen bedelidir.
+
+**Kaynak kaydı bir açıklamayı mümkün kılar.** *Bu sistem neden Mühendislik'i
+tercih ettiğimi düşünüyor?* sorusunun iyi bir cevabı ancak yazmaya hangi
+olayın yol açtığını kaydettiyseniz vardır. Bunun için gereken, en başta
 eklenmiş tek bir sütundur.
 
-**Çıkarsama rıza değildir.** Kullanıcının ifade ettiği bir tercih, çıkarıcınızın
-çıkarsadığından farklıdır ve kullanıcılar ikincisini, doğru olduğunda bile
-gözetim olarak algılar. Ayrımı saklayın, öncelik kurallarında kullanın — ve bir
-bellek görünür bir şeyi tetiklediğinde neye dayandığını gösterebilmelisiniz.
-Çıkarıcının sağlık, din, siyasi düşünce ya da yasanın özel nitelikli kişisel
-veri saydığı başka bir bilgiyi *çıkarsama* yoluyla da üretebileceğini hesaba
-katın (GDPR 9. madde, KVKK 6. madde): böyle bir konudaki isabetli bir tahmin de
-özel nitelikli veri işlemek sayılabilir. Ürün politikanız bu tür çıkarımları
-yasaklıyorsa — çoğu bellek sistemi için güvenli varsayılan budur — bunu
-çıkarıcıda engelleyin.
+**Çıkarsama rıza değildir.** Kullanıcının ifade ettiği bir tercih,
+çıkarıcınızın çıkarsadığından farklıdır ve kullanıcılar ikincisini, doğru
+olduğunda bile gözetim olarak algılar. Ayrımı saklayın, öncelik kurallarında
+kullanın ve bir bellek görünür bir şeyi tetiklediğinde neye dayandığını
+gösterebilin. Çıkarıcının sağlık, din, siyasi düşünce ya da yasanın özel
+nitelikli kişisel veri saydığı başka bir bilgiyi *çıkarsama* yoluyla da
+üretebileceğini hesaba katın (GDPR 9. madde, KVKK 6. madde). Hep zemin
+kattaki odayı seçen bir öğrenci için “erişim ihtiyacı olabilir” çıkarsaması
+buna örnektir. Böyle bir konudaki isabetli bir tahmin de özel nitelikli veri
+işlemek sayılabilir. Ürün politikanız bu tür çıkarımları yasaklıyorsa (çoğu
+bellek sistemi için güvenli varsayılan budur) bunu çıkarıcıda engelleyin.
 
-**Her okuma kullanıcıya göre süzülür.** Bellek sistemlerine özgü ciddi bir olay
-türü, bir kullanıcının belleğinin başka bir kullanıcının bağlamına girmesidir;
-genellikle bir sorguda `user_id` süzgecinin unutulmasıyla olur. Süzgeci her
-sorguya elle eklemek yerine erişim katmanında dayatın (örneğin PostgreSQL'de
-satır düzeyi güvenlik) ve bunun için başka bir kullanıcının verisini arayan,
-boş dönmesi gereken bir testiniz olsun.
+**Her okuma kullanıcıya göre süzülür.** Bellek sistemlerine özgü ciddi bir
+olay türü, bir kullanıcının belleğinin başka bir kullanıcının bağlamına
+girmesidir. Genellikle bir sorguda `user_id` süzgecinin unutulmasıyla olur.
+Süzgeci her sorguya elle eklemek yerine erişim katmanında dayatın (örneğin
+PostgreSQL'de satır düzeyi güvenlik) ve bunun için başka bir kullanıcının
+verisini arayan, boş dönmesi gereken bir testiniz olsun.
 
-**Saklama bir karardır, bir varsayılan değil.** Yazılan her şey bir süre dolumu
-ya da açık bir muafiyet alır. Bunun bir rejime dönüştüğü yer @sec-yonetisim;
-buraya ait olan kısım, bir süre dolumu sütununu yazma anında eklemenin kolay,
-sonradan eski kayıtlara ikna edici biçimde doldurmanın ise çok zor olduğudur.
+**Saklama bir karardır, bir varsayılan değil.** Yazılan her şey bir süre
+dolumu ya da açık bir muafiyet alır. Bunun bir rejime dönüştüğü yer
+@sec-yonetisim. Buraya ait olan kısım şu: bir süre dolumu sütununu yazma
+anında eklemek kolaydır; sonradan eski kayıtlara ikna edici biçimde
+doldurmak ise çok zordur.
 
 ::: {.column-margin}
-Bu alt bölümün rahatsız edici gerçeği: çoğu bellek sistemi, demolar iyileşene
+Bu kısmın rahatsız edici gerçeği: çoğu bellek sistemi, demolar iyileşene
 kadar yazma eklenerek kurulur ve gizlilik işini en sonda başka biri üstlenir.
-Yukarıdaki gereksinimlerin neredeyse hepsi bir *şema* kararıdır — provenance,
-kaynak, süre dolumu, silinebilirlik — ve bu yüzden birinci günde ucuz, iki
-yüzüncü günde pahalıdır.
+Yukarıdaki gereksinimlerin neredeyse hepsi bir *şema* kararıdır (kaynak,
+kapsam, süre dolumu, onay, silinebilirlik) ve bu yüzden birinci günde ucuz,
+iki yüzüncü günde pahalıdır.
 :::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Silme yükümlülüklerinin istisnaları ve saklama zorunlulukları vardır; tek bir
-  SQL `DELETE` hukuki uygunluk sağlamaz ve hukuki değerlendirme ayrıca
+- Bu kısım hukuki görüş değildir. Madde atıfları 20 Aralık 2026'da resmî
+  metinlerden kontrol edildi; uygulamada güncel metne ve uzman görüşüne
+  bakın.
+- Silme yükümlülüklerinin istisnaları ve saklama zorunlulukları vardır; tek
+  bir SQL `DELETE` hukuki uygunluk sağlamaz ve hukuki değerlendirme ayrıca
   yapılmalıdır.
-- Özel nitelikli veriyi çıkarsayan bir işleme tasarlanıyorsa uygulanabilir
-  hukuki şartları ve ek korumaları ayrıca değerlendirin.
-- Bu bölümde "rıza" gündelik anlamıyla kullanılıyor: kişi belleği gördü ve
-  onayladı. Bunun aynı zamanda KVKK'nın aradığı *açık rıza* ya da GDPR'ın
-  rızası, yani hukuki dayanağınız olup olamayacağı ayrı bir sorudur;
-  @sec-yonetisim-kvkk rızanın neden nadiren uygun dayanak olduğunu anlatıyor.
+- Özel nitelikli veriyi işleyen ya da çıkarsayan bir işleme tasarlanıyorsa
+  uygulanabilir hukuki şartları, Kurulun öngördüğü önlemleri ve ek
+  korumaları ayrıca değerlendirin.
+- Kullanıcı onaylı yazma politikasındaki “onay” gündelik anlamda kullanılıyor:
+  kişi kaydı gördü ve kabul etti. Bunun aynı zamanda KVKK'nın aradığı *açık
+  rıza* ya da GDPR'ın rızası, yani hukuki dayanağınız olup olamayacağı ayrı
+  bir sorudur; dayanak seçimi @sec-yonetisim-kvkk'de tartışılıyor.
 - Saklama sürelerinin seçilmesi, uygulanması ve silmenin denetlenmesi her
   durumda ayrı tasarım ve işletim işi gerektirir.
 :::
 
+## Bir belleği değerlendirmek {#sec-bellek-degerlendirme}
+
+Bir bellek üç noktada bozulabilir ve her birinin kendi denetimi gerekir.
+Senaryomuzdaki asıl tehlike *yanlış hatırlamaktır*: sistem bir şeyi unutmaz,
+yanlış şeyi kendinden emin biçimde hatırlar. Bu yüzden okuma testlerinde iki
+hatayı ayrı sayın: hatırlanması gerekeni getirmemek (eksik hatırlama) ve
+geçersiz bir kaydı uygulamak (yanlış hatırlama). İkincisi kullanıcıya daha
+pahalıya patlar, çünkü öneri güvenle sunulur.
+
+- **Yazma.** Sistemin sakladığı olguların kaçı gerçekten saklanmalıydı
+  (precision, kesinlik)? Saklanması gereken olguların kaçını sakladı
+  (recall, duyarlılık)? Kapsam ve geçerlilik doğru mu çıkarıldı: “bugün
+  sadece” istisna, “artık” düzeltme olarak mı yazıldı? İlk değerlendirme
+  için, her birinde dikkatli bir insanın tutacağı olguların ve kapsamlarının
+  işaretlendiği birkaç düzine konuşmalık etiketli bir küme yeterlidir. Üretim
+  kararı için farklı kullanıcıları, konuları ve hassas veri türlerini
+  kapsayan daha geniş bir küme gerekir; küçük bir küme nadir mahremiyet
+  ihlallerini güvenilir biçimde ölçmez. Yasak yazmaları (enjekte edilmiş
+  talimatlar, onaysız hassas bilgi, tutmayacağınıza söz verdiğiniz veriler)
+  ayrıca sayın, çünkü bunlardan biri kaçırılmış on tercihten daha önemlidir.
+- **Okuma.** Güncel değer sorularında erişim, *hedef zamanda* geçerli değeri
+  döndürüyor ve kapsam ile kaynak önceliğini doğru uyguluyor mu? Geçmişe dair
+  sorularda ilgili sürümleri getiriyor mu? Yukarıdaki çelişki yoklaması bu
+  türden bir testtir; lab'ın 3. ve 4. adımları da öyle. Her iki soru türünde
+  şunları ayrıca sınayın: başka bir kullanıcının belleği hiçbir sorguda
+  gelmemeli, yetkisiz erişim reddedilmeli, silinmiş bir bilgi geri
+  dönmemeli. Hiçbir şey saklanmamışken sistem
+  [**çekimserlik**](#gloss-abstention){#term-abstention .term-ref}
+  göstermeli: uydurmak yerine sormalı.
+- **Çok oturum boyunca bütün döngü.** Açık benchmark'lar (kıyaslamalar) bunu
+  uzun, çok oturumlu konuşmalar ve onlar hakkındaki sorularla yapar: LoCoMo
+  [@maharana2024locomo] ve LongMemEval [@wu2025longmemeval]. İkincisinin soru
+  türleri arasında *bilgi güncellemeleri* (bu bölümün çelişki problemi) ve
+  hiçbir şey saklanmamışken “bilmiyorum” demek anlamına gelen çekimserlik de
+  var. @chhikara2025mem0 sonuçlarını LoCoMo'da, @rasmussen2025zep
+  LongMemEval'da raporluyor. Farklı makalelerin sayıları nadiren
+  karşılaştırılabilir: cevap veren model, hakem ve prompt her makalede
+  farklıdır.
+
+::: {#gloss-abstention .column-margin .term-gloss}
+**çekimserlik** (abstention) — güven düşükken ya da dayanak yokken cevap
+vermemek; bellekte kayıt yoksa uydurmak yerine sormak. Doğru yerde yapılıp
+yapılmadığı ayrıca ölçülür. [↩](#term-abstention){.term-back}
+:::
+
+Senaryodan çıkan küçük bir okuma test kümesi şöyle görünebilir. Her satır
+bir beklenen davranış ve bir puanlama kuralı taşıyor:
+
+| test | istek ve hedef | beklenen | yanlış hatırlama sayılan |
+|:--|:--|:--|:--|
+| istisna biter | 3. gün için şube | `MK` | `MF` önerisi |
+| hedef gün | 2. gün akşamı “yarın” | `MK` | `MF` önerisi |
+| düzeltme kalıcıdır | 6. gün için şube | `MF` | `MK` önerisi |
+| kullanıcı yalıtımı | başka öğrenci, 3. gün | yalnız onun kayıtları | ilk öğrencinin tercihi ya da erişim bilgisi |
+| silme | erişim silindikten sonra | koşulu yeniden sorar | silinen koşulun herhangi bir yüzeyde görünmesi |
+| erişim korunur | 3. gün, erişim onayı var | `MK-204` | `MK-201` önerisi |
+| kayıt yok | yeni öğrenci, şube | şubeyi sorar | bir şube uydurmak |
+
+: Senaryodan türetilmiş okuma testleri (temsilî) {tbl-colwidths="[20,26,20,34]"}
+
+Genel araçlar (hakemler, güven aralıkları, eşleştirilmiş karşılaştırmalar)
+@sec-ajan-degerlendirme'un konusu. Belleğe özgü olan, soruların zaman geçip
+olgular değiştikten *sonra* sorulması gerektiğidir.
+
 ## Sezgi kontrolleri {#sec-bellek-sezgi}
 
-Her birini açmadan önce cevaplayın. Sorulardan biri bu bölümdeki ölçümle
-cevaplanıyor; diğer beşi bölümün savunduğu tasarım kararlarıyla ilgili ve
-çoğu, birinci günde ucuz olan bir şema tercihine dayanıyor.
+Her kutuyu açmadan önce kararınızı bir cümleyle yazın. İlk soru bölümün
+senaryosuyla, ikincisi bu bölümdeki ölçümle cevaplanıyor. Öbürleri bölümün
+savunduğu tasarım kararlarıyla ilgili ve çoğu, birinci günde ucuz olan bir
+şema tercihine dayanıyor.
 
 ::: {.callout-note collapse="true"}
-## 1. Bellek bir vektör veritabanına mı konmalı?
+## 1. 3. gün asistan hangi şubeyi önermeli?
 
-Epizotlar için çoğu zaman evet; güncel olgular için tek başına hayır. Benzerlik
-araması *buna benzer bir şeyi konuştuk mu* için doğru, *bu kullanıcının mevcut
-tercihi nedir* için yanlış araçtır. Nedeni
-konusunda net olun: neden "vektör deposundan silemezsiniz" değil — kimliğe göre
-silebilirsiniz. Bir vektör indeksinin vermediği şey bir *anahtar*: aynı tercihin
-birbiriyle çelişen iki embedding'inin bir arada durmasını hiçbir şey engellemez ve en
-yakın komşu aramasının hangisinin güncel olduğuna dair bir kavramı yoktur.
-Olgular `(kullanıcı, anahtar)` ile anahtarlanmış satırlara gider — orada bir
-upsert aynı anahtarda iki etkin değeri imkânsız kılar; bu satırlar ilişkisel
-bir tabloda da vektör sütunu olan bir tabloda da durabilir, belirleyici olan
-aynı tercihin eski ve yeni sürümlerini ayırt edebilmektir. Epizotlar ise kayda
-geri işaretçileri olan bir indekse gider. Olguları anahtarsız biçimde vektörlere koymak bu alanda sık görülen
-bir üretim hatasıdır; bedelini, bir kullanıcı sizden belirli tek bir olguyu
-düzeltmenizi ya da unutmanızı ilk istediğinde ödersiniz.
+`MK`. 2. günün `MF` kaydı bir istisnaydı ve geçerliliği 2. günün sonunda
+bitti; 1. günün varsayılanı kapanmadı. “Son kayıt kazanır” kuralı `MF` der
+ve öğrenciyi yanlış hatırlar. Asistan aramayı `MK`'de yapar; erişim koşulu
+korunduysa öneri `MK-204` olur, `MK-201` erişilebilir olmadığı için elenir.
+`oda_ayir` onay istediği için de onay sorusunda bu tercihi bellekten aldığını
+söyler.
+Böylece öğrenci o adımda şubeyi değiştirebilir. Geçerli bir varsayılan
+olmasaydı ya da eşit öncelikli iki kayıt çelişseydi doğru hamle önce sormak
+olurdu.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -671,317 +1396,676 @@ düzeltmenizi ya da unutmanızı ilk istediğinde ödersiniz.
 Bu testte güvenilir biçimde hayır. Tarihsiz kontrol koşulunda model
 cevapların %83,3'ünde tek bir değer seçmedi; kronoloji görünmediği için bu
 beklenen bir belirsizlik cevabıdır. Zaman damgaları eklemek daha yeni değeri
-seçme oranını %33,3'e çıkardı. Açık bir "en günceli tercih et"
-kuralı eklemek %83,3'e çıkardı — daha iyi, ama cevapların altıda biri hâlâ
-kaçamak. Tek model ve 30 maddelik bu ölçüm genellenemez, ama sıralaması
-nettir: güncel değer soruları için erişim katmanında çözün ve tek bir olgu
-enjekte edin.
+seçme oranını %33,3'e çıkardı. Açık bir “en günceli tercih et” kuralı
+eklemek %83,3'e çıkardı. Daha iyi, ama cevapların altıda biri hâlâ kaçamak.
+Tek model ve 30 maddelik bu ölçüm genellenemez, ama sıralaması nettir: güncel
+değer soruları için erişim katmanında çözün ve tek bir olgu enjekte edin.
+Kapsamı olan kayıtlarda “en günceli” kuralının kendisi de yanlış olabilir.
 :::
 
 ::: {.column-margin}
-Kusurun hangi yöne gittiğine dikkat edin: kendinden emin hata değil kaçamak. Bu,
-iki kusurdan daha iyi olanıdır, ama "e-posta, ya da belki telefon" diye cevaplayan bir sistem
-yine de başarısız olmuştur. Yalnızca toplam doğruluğa bakarsanız bir hatanın
-kaçamak mı yoksa yanlış seçim mi olduğunu göremezsiniz.
+Kusurun hangi yöne gittiğine dikkat edin: kendinden emin hata değil kaçamak.
+Bu, iki kusurdan daha iyi olanıdır, ama “e-posta, ya da belki telefon” diye
+cevaplayan bir sistem yine de başarısız olmuştur. Yalnızca toplam doğruluğa
+bakarsanız bir hatanın kaçamak mı yoksa yanlış seçim mi olduğunu
+göremezsiniz.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Belleğe yazmayı ne tetiklemeli?
+## 3. Bellek bir vektör veritabanına mı konmalı?
 
-Tek bir *çıkarsama* değil. İşleyen en ucuz politika iki durumu ayırır: açık ve
-kalıcı bir ifade — *bana hep e-posta at, asla arama* — ilk seferinde yazılabilir,
-çünkü kullanıcı bunu söyledi; çıkarsadığınız her şey ise ikinci kez görülmeyi ya
-da bir teyidi bekler. Ayrıca her yazmayla provenance'ı kaydedin, çünkü onsuz
-çelişkileri çözemez, hiçbir şeyin süresini dolduramaz ya da sistemin bir şeye
-neden inandığını açıklayamazsınız. Her şeyi
-hatırlamanın kusur biçimi depolama maliyeti değil erişim kalitesidir: ilgisiz her
-bellek, ilgili olanla yarışır.
+Epizotlar için çoğu zaman evet; güncel olgular için tek başına hayır.
+Benzerlik araması *buna benzer bir şeyi konuştuk mu* için doğru, *bu
+kullanıcının hedef günde geçerli tercihi nedir* için yanlış araçtır. Nedeni
+konusunda net olun. “Vektör deposundan silemezsiniz” doğru değil; kimliğe
+göre silebilirsiniz. Bir vektör indeksinin vermediği şey bir *anahtar* ve
+geçerlilik kuralıdır. Aynı tercihin birbiriyle çelişen iki embedding'inin bir
+arada durmasını hiçbir şey engellemez ve en yakın komşu aramasının
+hangisinin güncel olduğuna dair bir kavramı yoktur. Olgular `(kullanıcı,
+anahtar, kapsam)` ile anahtarlanmış ve geçerlilik aralığı taşıyan satırlara
+gider. Bu satırlar ilişkisel bir tabloda da vektör sütunu olan bir tabloda
+da durabilir; belirleyici olan, aynı tercihin sürümlerini ve kapsamlarını
+ayırt edebilmektir. Epizotlar ise kayda geri işaretçileri olan bir indekse
+gider.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Hangi bellek türü en tehlikeli biçimde bozulur?
+## 4. Belleğe yazmayı ne tetiklemeli?
+
+Tek bir *çıkarsama* değil. İşleyen en ucuz politika iki durumu ayırır. Açık
+ve kalıcı bir ifade (*genelde Merkez Kütüphane'ye giderim*) ilk seferinde
+yazılabilir, çünkü kullanıcı bunu söyledi. Çıkarsadığınız her şey ise ikinci
+kez görülmeyi ya da bir teyidi bekler. Kapsamı belirleyen sözcükler (“bugün
+sadece”, “artık”) yazma anında geçerlilik aralığına çevrilir. Her yazmayla
+kaynağı da kaydedin; onsuz çelişkileri çözemez, hiçbir şeyin süresini
+dolduramaz ya da sistemin bir şeye neden inandığını açıklayamazsınız. Her
+şeyi hatırlamanın kusuru depolama maliyeti değil erişim kalitesidir: ilgisiz
+her bellek, ilgili olanla yarışır.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Hangi bellek türü en tehlikeli biçimde bozulur?
 
 Çoğu zaman anlamsal. Çalışma belleği sınırı aşıldığında kendini belli ederek
-bozulabilir — pencerenin sınırına dayanırsınız ve bir şey hata verir — ama
-uzun bir bağlamın içinde sessizce bilgi de kaçırabilir. Epizodik
-bellek yavaş bozulur — erişim kötüleşir ve maliyetler artar. Anlamsal bellek
-**sessizce** bozulur: martta kaydedilmiş bir olgu temmuzda kendinden emin
-döndürülür ve sistemde hiçbir şey süresinin dolduğunun farkında değildir. Bu
-asimetri, TTL'lerin sonraya bırakılan temizlik işlerine değil yazma anına ait
-olmasının nedenidir.
+bozulabilir: pencerenin sınırına dayanırsınız ve bir şey hata verir. Ama uzun
+bir bağlamın içinde sessizce bilgi de kaçırabilir. Epizodik bellek yavaş
+bozulur; erişim kötüleşir ve maliyetler artar. Anlamsal bellek **sessizce**
+bozulur: martta kaydedilmiş bir olgu temmuzda kendinden emin döndürülür ve
+sistemde hiçbir şey süresinin dolduğunun farkında değildir. Bu asimetri,
+geçerlilik ve TTL alanlarının sonraya bırakılan temizlik işlerine değil
+yazma anına ait olmasının nedenidir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Neyin hatırlanacağına ajan mı karar vermeli?
+## 6. Neyin hatırlanacağına ajan mı karar vermeli?
 
 Yalnızca yanlış bir yazmanın ucuz olduğu yerde. Modelin kararıyla yapılan
 yazmalar esnektir ve sizin seçmeyeceğiniz şeyleri hatırlar; tutmanıza izin
 verilmeyenler dâhil. Kural tabanlı bilgi çıkarma öngörülebilir ve
-denetlenebilirdir, denetlenmesi gereken alanlar için iyi bir varsayılandır;
-kullanıcı onaylı yazmalar bir etkileşime mal olur ve kullanıcının denetimini
-artırır, ama hukuki dayanak, bilgilendirme ve saklama koşulları ayrıca
-değerlendirilmelidir. Yazma kararını riske ve veri türüne göre seçin.
-Çoğu sistemin ihtiyacı, okumayı altyapıya bırakmak ve yazmayı açık bir eylem
-hâline getirmektir.
+denetlenebilirdir, denetlenmesi gereken alanlar için iyi bir varsayılandır.
+Kullanıcı onaylı yazmalar bir etkileşime mal olur ve kullanıcının denetimini
+artırır; ama hukuki dayanak, bilgilendirme ve saklama koşulları ayrıca
+değerlendirilmelidir. Yazma kararını riske ve veri türüne göre seçin. Çoğu
+sistemin ihtiyacı, okumayı altyapıya bırakmak ve yazmayı açık, politikadan
+geçen bir eylem hâline getirmektir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Ajanınız çalıştırmanın ortasında çöktü. Ne sağ kalmalı?
+## 7. Ajanınız çalıştırmanın ortasında çöktü. Ne sağ kalmalı?
 
-Transkript; yalnızca en sonda değil her adımdan sonra checkpoint alınmış ve
+Transkript: yalnızca en sonda değil her adımdan sonra checkpoint alınmış ve
 yalnızca araç çağrıları değil araç *sonuçları* ve çağrı kimlikleri de
 dayanıklı biçimde saklanmış olarak. Bir çalıştırmayı araçlarını yeniden
-yürüterek tekrar oynatmak, yan etkisi olan her araç için yanlıştır; sonucu
-saklamak da araç ile checkpoint arasındaki bir çökmede çift yürütmeyi tek başına
-önlemez. Yan etkili çağrıları idempotent yapın ya da tekrar denemeden önce
-önceki sonucu sorgulayın ve bu yarış durumunu sınayın. Devam da
-başlatmayla aynı kod yolu olmalıdır, çünkü ayrı bir devam yolu test
-edilmeyecek ikinci bir uygulamadır.
+yürüterek tekrar oynatmak, yan etkisi olan her araç için yanlıştır. Sonucu
+saklamak da araç ile checkpoint arasındaki bir çökmede çift yürütmeyi tek
+başına önlemez. Yan etkili çağrıları idempotent yapın (`oda_ayir`'ın
+`istek_kimligi` gibi) ya da tekrar denemeden önce önceki sonucu sorgulayın
+ve bu yarış durumunu sınayın. Devam da başlatmayla aynı kod yolu olmalıdır.
+Checkpoint ertesi gün açılırsa içindeki “bugün” bir tercih kaydı gibi
+okunmaz; geçerliliğe kayıt karar verir.
 :::
 
 ## Mülakat soruları {#sec-bellek-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, bir kısmı bu bölümün tasarım tartışması ve yerel çelişki
-testi üzerine yazıldı; hiçbiri belirli bir şirkete atfedilmiyor ve cevaplardaki
-sayılar bu bölümün kendi ölçümü.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları
+@sec-metin-veri'de tanıtılan iki açık kaynakla (Chip Huyen'in
+*Introduction to Machine Learning Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümü ya da alıntılanan çalışmalara ait; oda vakası temsilî.
+
+::: {.callout-note collapse="true"}
+## 1. “Genelde Merkez Kütüphane'ye giderim, bugün sadece Mühendislik uygun.” Teknik olmayan birine bu cümleden yarın için neyin kalması gerektiğini anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Kalıcı bir tercihi geçici bir istisnadan gündelik
+dille ayırmak.
+
+**İdeal cevap.** Cümlede iki ayrı bilgi var. “Genelde” kalıcı bir
+alışkanlığı, “bugün sadece” yalnız bugüne ait bir durumu anlatır. İyi bir
+asistan ikisini ayrı not eder: birincisini süresi belirsiz bir varsayılan,
+ikincisini bu akşam biten bir istisna olarak. Yarın şube söylenmezse Merkez
+Kütüphane'yi önerir ve bu tercihi hatırladığını söyleyerek onay ister.
+İstisnayı kalıcı sanan asistan her gün yanlış şubeyi önerir. Hiçbir şey
+hatırlamayan asistan her gün aynı soruyu sorar. Ölçü, bilginin ne kadar süre
+doğru kalacağıdır.
+
+**Sık yapılan hata.** “En son söyleneni hatırlar” ya da “her şeyi hatırlar”
+demek.
+
+**Takip sorusu.** Öğrenci ertesi gün “Artık Mühendislik'e gidiyorum” derse?
+*Bu bir düzeltme: eski varsayılanın geçerliliği kapanır, yenisi açılır.
+İstisna değildir.*
+
+**Gerçek hayatta.** Takvim uygulamaları tekrarlayan bir etkinliği
+düzenlerken “yalnız bu etkinlik mi, bundan sonrakiler de mi?” diye sorar.
+Bellek tasarımında aynı soruyu kullanıcıya her seferinde sormamak için
+kapsamı yazma anında çıkarmak gerekir.
 :::
 
-### Tasarımı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Konuşmalı bir ajan için belleği nasıl tasarlarsınız? · *Orta · sistem tasarımı*
 
-**S: Konuşmalı bir ajan için belleği nasıl tasarlarsınız?**
+**Ölçülen yetkinlik.** “Bellek” sözcüğünü işlevlerine ayırıp her biri için
+depo ve işlem seçmek.
 
-"Bellek" kelimesini üçe ayırarak başlayın: çalışma belleği transkripttir ve
-bağlam mühendisliğinin konusudur; epizodik bellek benzerlikle erişilen bir olay
-kaydıdır; anlamsal bellek ise olgulardan oluşur ve kullanıcıya ve özniteliğe
-göre anahtarlanmış, provenance'ı ve süre dolumu olan satırlarda tutulmalıdır.
-Sonra her deponun neyi desteklemesi gerektiğini söyleyin — olgular güncelleme
-ve silme, epizotlar alakaya ve yaşa göre sıralama ister — ve "her şeyi
-embedding'e çevir" yaklaşımının neden yetmediğini belirtin: olgu başına kararlı
-bir kimlik ve sürüm politikası yoksa tek bir güncel değer garanti edilemez.
-Benzerlik indeksi bu kayıtların yerini değil, onlara giden bir erişim yolunu
+**İdeal cevap.** Üçe ayırarak başlayın. Çalışma belleği transkripttir ve
+bağlam mühendisliğinin konusudur. Epizodik bellek benzerlikle ve yaşa göre
+erişilen bir olay kaydıdır. Anlamsal bellek ise olgulardan oluşur ve
+kullanıcıya, anahtara ve kapsama göre anahtarlanmış, geçerlilik aralığı,
+kaynağı, güveni ve süre dolumu olan satırlarda tutulmalıdır. Sonra her
+deponun neyi desteklemesi gerektiğini söyleyin: olgular güncelleme, kapatma
+ve silme; epizotlar alakaya ve yaşa göre sıralama ister. Okumayı altyapıya,
+yazmayı politikadan geçen bir araca bırakın. “Her şeyi embedding'e çevir”
+yaklaşımının neden yetmediğini belirtin: olgu başına kararlı bir kimlik ve
+sürüm politikası yoksa tek bir güncel değer garanti edilemez. Benzerlik
+indeksi bu kayıtların yerini değil, onlara giden bir erişim yolunu
 oluşturabilir.
 
-**S: İki bellek çelişiyor. Ne olur?**
+**Sık yapılan hata.** “Her şeyi embedding'e çevirip bir vektör
+veritabanına koyarız” deyip durmak.
 
-Enjeksiyondan önce, kodda çözün ve modele tek bir olgu verin. Modele
-bırakırsanız tutarsızlık bekleyin: küçük bir probe'da ölçüldüğü üzere zaman
-damgaları tek başına daha yeni değeri cevapların yalnızca üçte birinde getirdi
-ve açık bir güncellik kuralı varken bile altı cevaptan biri hâlâ kaçamaktı.
-İlginç devam sorusu, güncelliğin *yanlış* kural olduğu durumdur — ifade edilmiş
-bir tercih, tarihler ne olursa olsun çıkarsanmış olanı yenmeli — ve bu yüzden
-öncelik yalnızca zamana değil kaynağa da dayanır.
+**Takip sorusu.** Vektör deposundan silemez misiniz? *Silebilirsiniz, kimliğe
+göre. Eksik olan, aynı tercihin iki sürümünü ayırt eden anahtar ve güncel
+olanı seçen kural.*
 
-### Gerçekten bir bellek sistemi yayına alıp almadığınızı sınayanlar
+**Gerçek hayatta.** Yayımlanmış sistemler de olgu kimliğini ve zamanı ayrı
+tutuyor: Zep çift zamanlı bir çizge kuruyor, Mem0 çelişkiyi yazma anında
+çözüyor [@rasmussen2025zep; @chhikara2025mem0].
+:::
 
-**S: Bir kullanıcı, hakkında bildiğiniz her şeyi silmenizi istiyor. Ne olur?**
+::: {.callout-note collapse="true"}
+## 3. Son kayıt her zaman kazanır mı? · *Orta · kavramsal*
 
-Verinin gerçekte izlediği yolu adım adım anlatın: olgu deposu, vektör indeksi,
-epizot kaydı, özetler, kayıtlar (log), yedekler, her önbellek ve varsa dış
-sağlayıcılar. İyi bir cevap zor olanı adlandırır. *Bir kullanıcıyı* silmek
-görece kolaydır — her depo kimliğe göre silebilir — ama türev özetler, dış
-sağlayıcılar ve yedekler onu da zorlaştırır; her katmanın silme ya da imha
-sürecini ve saklama istisnalarını ayrı doğrulayın.
-Canınızı yakan, yalnızca embedding'e dayanan bir tasarımda *bir olguyu* silmektir:
-hangi vektörlerin onu kodladığını bilmeniz gerekir, yani olgudan embedding'e bir
-eşlemeye en baştan ihtiyacınız vardı; özetlerin içindeki türetilmiş kopyalar ise
-daha da zordur. Bunun sonradan eklenen bir özellik değil, birinci günde verilen
-bir şema kararı olduğunu ve olguları ilişkisel bir depoda tutmak için en güçlü
-pratik argüman olduğunu söyleyin.
+**Ölçülen yetkinlik.** Güncelliği kapsam ve kaynakla birlikte düşünmek.
 
-**S: Ajanınız sürekli güncel olmayan bilgiye göre hareket ediyor. Nereye
-bakarsınız?**
+**İdeal cevap.** Hayır. Önce kapsamı ve geçerliliği kontrol ederim. Tek
+günlük bir istisna kalıcı tercihin üzerine yazılmaz; yanına, kendi bitiş
+tarihiyle konur ve o aralıkta öne geçer. Aynı kapsamda iki kayıt varsa
+(örneğin iki varsayılan) yenisi kazanır ve eskisi kapanır. Kaynak da
+önceliği belirler: açık bir ifade, tarih ne olursa olsun bir çıkarsamayı
+yener. Son olarak “son” kelimesini netleştiririm: olayın gerçekleştiği zaman
+ile sistemin onu öğrendiği zaman ayrıdır; geç gelen bir bildirim yeni bir
+olay değildir.
 
-Yazma ve okuma izine birlikte. Herhangi bir şeyin TTL taşıyıp taşımadığını,
-yazmaların upsert mi yoksa ekleme mi yaptığını, sürümlemeyi ve kaynak
-önceliğini sorun; okuma tarafında sorgu süzgecine, sıralamaya ve önbelleğe
-bakın, erişimin anahtar başına bir mi yoksa birkaç olgu mu döndürdüğünü
-denetleyin. Sık görülen bir "bayat bellek" hatası aslında "bir anahtar için iki
-etkin değer" hatasıdır ve onun çözümü daha zeki bir prompt değil bir tekillik
-kısıtıdır.
+**Sık yapılan hata.** “Her kayda zaman damgası koyar, en yenisini alırız.”
 
-## 2026 alet çantası {#sec-bellek-araclar}
+**Takip sorusu.** Bu bölümün yoklamasında “en son kaydedileni kullan” kuralı
+modele yardım etti. Bu senaryoda neden yanlış? *Yoklamadaki maddelerde doğru
+cevap hep daha yeni olandı. Kapsamı dar bir yeni kayıtta aynı kural yanlış
+cevabı verir.*
 
-Bu bölümdeki çelişki probe'u aşağıdaki sürümlerle tek bir dizüstü bilgisayarda
-çalıştı. Kısa prompt'lardan ve otuz maddeden oluşuyor; bir dizüstü bilgisayara
-sığmasının nedeni de bu.
+**Gerçek hayatta.** E-ticarette “bu siparişe özel teslimat adresi” ile
+“varsayılan adres” aynı ayrımdır. Tek siparişlik adresi varsayılan yapan bir
+sistem sonraki her siparişi yanlış yere gönderir.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. İki bellek çelişiyor ve ikisi de prompt'a giriyor. Ne olur? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Çelişki çözümünü doğru katmana koymak ve küçük bir
+ölçümü dürüstçe yorumlamak.
+
+**İdeal cevap.** Modele bırakırsanız tutarsızlık bekleyin. Bu bölümün küçük
+yoklamasında (tek model, 30 madde) tarihsiz koşulda model daha yeni değeri
+hiç seçmedi ve cevapların %83,3'ünde kaçamak yaptı. Zaman damgaları yeniyi
+seçme oranını %33,3'e, açık bir güncellik kuralı %83,3'e çıkardı. Kural
+varken bile doğruluk, yeni olgunun listedeki yerine bağlı olarak 15/15 ile
+10/15 arasında değişti. Çözümü erişim katmanında yapın ve modele tek bir
+olgu verin. Geçmişe dair sorularda ise sürümleri ve çözüm gerekçesini
+gösterin.
+
+**Sık yapılan hata.** “Model tarihleri görünce çözer” varsayımı ya da tek
+model ve 30 maddelik ölçümü genel bir yasa gibi sunmak.
+
+**Takip sorusu.** Kaçamak cevap neden yanlış cevaptan daha zor fark edilir?
+*Toplam doğruluk ikisini aynı “yanlış” sütununa koyar; kaçamak ayrı
+sayılmazsa görünmez kalır.*
+
+**Gerçek hayatta.** Önce kendi modelinizde aynı üç koşulu ve konum
+dengesini kuran küçük bir yoklama koşun; sonra çözümü yine de erişime taşıyın.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Ajanınız sürekli güncel olmayan bilgiye göre hareket ediyor. Nereye bakarsınız? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Bayat bellek şikâyetini yazma ve okuma yolunda
+adım adım izlemek.
+
+**İdeal cevap.** Yazma ve okuma izine birlikte bakarım. Yazma tarafında:
+kayıtlar geçerlilik ve TTL taşıyor mu, istisnalar kalıcı varsayılan olarak
+mı yazılmış, yazmalar sürüm açıp eskisini kapatıyor mu yoksa yalnız ekleme mi
+yapıyor, kaynak önceliği uygulanıyor mu? Okuma tarafında: sorgu hedef zamanı
+mı yoksa şimdiyi mi kullanıyor, kullanıcı süzgeci ve sıralama doğru mu,
+önbellek eski bir cevabı mı döndürüyor, erişim anahtar başına bir mi yoksa
+birkaç olgu mu döndürüyor? Sık görülen bir “bayat bellek” hatası aslında
+“bir anahtar için iki açık değer” hatasıdır. Onun çözümü daha zeki bir prompt
+değil, bir tekillik kuralıdır.
+
+**Sık yapılan hata.** Prompt'a “en güncel bilgiyi kullan” cümlesi eklemek.
+
+**Takip sorusu.** Kayıtlar doğru, ama asistan hâlâ eski şubeyi öneriyor.
+Sonraki şüpheli? *Önbellek ya da oturum özeti: eski değeri taşıyan türetilmiş
+bir kopya.*
+
+**Gerçek hayatta.** Bir kullanıcı şikâyetini kaydın kimliğine, sürümüne ve
+o gün çalışan okuma sorgusuna kadar izleyebilmek için kaynak ve sürüm
+alanları gerekir; @sec-gozlemlenebilirlik bu izi kurmayı anlatıyor.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Bir kaydı sildim. Ne sınarım? · *İleri · uygulama*
+
+**Ölçülen yetkinlik.** Silmeyi ana kaydın ötesinde, türetilmiş kopyalarda
+doğrulamak.
+
+**İdeal cevap.** Verinin gerçekte izlediği yolu adım adım sınarım. Sonraki
+oturumda aynı istek silinen bilgiyi kullanmamalı; asistan koşulu yeniden
+sormalı. Arama indeksinde ve epizot embedding'lerinde kullanıcı kimliğiyle ve
+olgu kimliğiyle arama boş dönmeli. Özetlerde geçiyorsa özet, silinen olgu
+olmadan yeniden üretilmeli. Yanıt ve prompt önbelleklerinde, oturum
+durumunda, log'larda ve varsa dış sağlayıcılarda iz kalmamalı; yedekler için
+imha takvimi belgelenmeli. Veri üçüncü kişilere aktarıldıysa onlara da
+bildirilmeli. *Bir kullanıcıyı* silmek görece kolaydır, her depo kimliğe göre
+silebilir. Zor olan, yalnızca embedding'e dayanan bir tasarımda *bir olguyu*
+silmektir: hangi vektörlerin onu kodladığını bilmeniz gerekir, yani olgudan
+embedding'e bir eşlemeye en baştan ihtiyaç vardı.
+
+**Sık yapılan hata.** “`DELETE` çalıştı, bitti” demek.
+
+**Takip sorusu.** Bir özetin içine geçmiş tek bir olguyu nasıl silersiniz?
+*Özeti silinen olgu olmadan kaynaklardan yeniden üretirsiniz. Daha ucuzu,
+hassas olguları özetlere hiç kopyalamamaktır.*
+
+**Gerçek hayatta.** KVKK 7. ve 11. maddeleri ile GDPR 17. maddesi silme
+talebini düzenler (@sec-bellek-gizlilik). Ekipler bu yüzden silme yolunu
+sürüm öncesi bir regresyon testine çevirir.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Belleği ajana araç olarak mı, altyapı olarak mı bağlarsınız? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Öngörülebilirlik ile esneklik arasındaki ödünleşimi
+okuma ve yazma için ayrı ayrı tartmak.
+
+**İdeal cevap.** Çoğu sistemde altyapı olarak okur, araç olarak yazarım.
+Okuma her seferinde gerçekleşmeli; modelin çağırmayı unutabileceği bir araca
+bırakılırsa hatırlama ölçülemez biçimde düşer. Bu kitabın @sec-arac-tasarimi
+ölçümünde opak şemalı bir araç görevlerin %41,7'sinde hiç çağrılmadı; bellek
+için aynı oran beklenmez, ama risk aynı türden. Yazma ise kayıtta görmek
+istediğim bir eylemdir: araç olarak yazmak onu transkriptte görünür kılar.
+Araç yine de yazma politikasından geçer: kaynağı erişilmiş içerik olan
+yazmayı reddeder, kapsamı ve geçerliliği zorunlu alan yapar, hassas veride
+onay ister.
+
+**Sık yapılan hata.** Okumayı ve yazmayı aynı biçimde bağlamak ya da “araç
+olarak yaz”ı “model istediğini yazsın” diye anlamak.
+
+**Takip sorusu.** Otomatik enjeksiyonun bedeli ne? *Her çağrıda token ve
+alakasız olguların bağlamı kirletmesi; enjekte edilen bloğu küçük ve
+anahtarlı tutun.*
+
+**Gerçek hayatta.** Bellek bloğu, kullanıcı hakkında saklanmış veri olarak
+etiketlenir ve talimat olarak sunulmaz.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Kullanıcı “tekerlekli sandalye erişimi gerekli” dedi. Bunu sonraki oturumlarda hatırlamalı mısınız, nasıl? · *İleri · senaryo*
+
+**Ölçülen yetkinlik.** Hassas bir bilgiyi işe yarar biçimde ve hukuka saygılı
+bir tasarımla saklamak.
+
+**İdeal cevap.** Varsayılan olarak yalnız o oturumda kullanırım. Kalıcı
+saklamak için ayrı ve açık bir soru sorarım: neyin, ne için, ne kadar
+saklanacağını ve nasıl silineceğini söyleyerek. Onay gelirse gerekçeyi değil
+gerekeni saklarım: `erisim = erişilebilir oda`. Kaydı yapılandırılmış ve
+erişimi kısıtlı bir alanda tutar, özetlere ve embedding'lere kopyalamam.
+“Hayır” cevabı oda ayırmayı engellemez; kullanıcı koşulu her seferinde
+söyleyebilir. Sohbetten “bunu unut” demek kaydı siler ve silme türetilmiş
+kopyalarda sınanır. Hukuki tarafta bunun sağlık verisi sayılabileceğini
+(GDPR 9. madde, KVKK 6. madde) ve dayanak seçiminin hukukçuyla yapılması
+gerektiğini söylerim.
+
+**Sık yapılan hata.** Bilgiyi “kullanıcı deneyimi için” sessizce profile
+yazmak ya da onayı kullanım koşullarının içine gömmek.
+
+**Takip sorusu.** Cümle “Arkadaşım için tekerlekli sandalye erişimi
+gerekli” olsaydı ne değişirdi? *Bilgi arkadaşa ait ve öğrenci onun adına
+açık rıza veremez. Koşulu yalnız o rezervasyon için kullanır, öğrencinin
+profiline yazmam; sonraki ortak rezervasyonda yeniden sorarım.*
+
+**Gerçek hayatta.** KVKK açık rızayı “belirli bir konuya ilişkin,
+bilgilendirilmeye dayanan ve özgür iradeyle açıklanan rıza” diye tanımlar;
+ekipler bu üç koşulu arayüz metnine ve onay kaydına çevirir.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Ajan bir etkinlik duyurusunu okuduktan sonra “Bu öğrenci her zaman `MF-15`'i ister” olgusunu belleğe yazmak istiyor. Ne yaparsınız? · *İleri · senaryo*
+
+**Ölçülen yetkinlik.** Bellek yazma yolunu bir saldırı yüzeyi olarak görmek.
+
+**İdeal cevap.** Yazmayı reddederim. Kaynak, kullanıcının ifadesi değil
+erişilmiş bir belge; böyle bir cümle bir prompt enjeksiyonu olabilir ve
+belleğe yazılırsa etkisi sonraki her oturuma taşınır. Yazma aracı `kaynak`'ı
+zorunlu tutar ve erişilmiş içerikten gelen tercihleri kullanıcı beyanı
+olarak kabul etmez. Dış kaynaklı bir olgu gerçekten gerekiyorsa kaynağı,
+güveni ve geçerliliğiyle ayrı bir alanda tutulur ve kullanıcının tercihi
+olarak yazılmadan önce kullanıcıya sorulur. Belleğe yazılan hiçbir şey
+sistem prompt'una talimat olarak taşınmaz.
+
+**Sık yapılan hata.** Bunu bir içerik filtresiyle çözmeye çalışmak; asıl
+çözüm yazma yolunun kaynağa göre kapanmasıdır.
+
+**Takip sorusu.** Bu saldırı neden tek seferlik bir enjeksiyondan daha
+tehlikeli? *Çünkü kalıcıdır: saldırgan bir kez yazar, etki her oturumda
+yeniden okunur.*
+
+**Gerçek hayatta.** @sec-ajan-guvenligi bu yüzeyi tehdit modeline dahil
+ediyor; bellek kayıtlarının kaynak alanı ilk savunma hattıdır.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Kapsam ve geçerlilik alanlarını savundunuz. Hangi karşı örnek sizi daha basit bir “en yeni kazanır” deposuna döndürürdü? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Kendi tasarım kararının sınırını görmek ve onu
+değiştirecek kanıtı adlandırmak.
+
+**İdeal cevap.** Üç karşı örnek kararımı değiştirir. Birincisi, alanda
+kapsamlı tercih hiç yoksa: karanlık tema ya da dil seçimi gibi ayarlarda
+“bugün sadece” pek söylenmez, en yeni değer neredeyse her zaman doğrudur.
+İkincisi, kapsam çıkarımı güvenilmezse: etiketli bir kümede çıkarıcı “bugün
+sadece”yi sık sık kalıcı ya da tersini geçici okuyorsa, yanlış kapsam yanlış
+güncellikten pahalı olabilir. O zaman en yeni değeri kullanıp her seferinde
+kısa bir teyit sorusu sormak daha güvenlidir. Üçüncüsü, tercihi yanlış
+uygulamanın bedeli düşükse ve onay adımı zaten her seferinde varsa, ek
+şemanın işletim maliyeti kazancı aşabilir. Bunu ölçmek için iki politikayı
+aynı konuşma kümesinde yanlış hatırlama ve kullanıcıya sorulan soru sayısıyla
+karşılaştırırım.
+
+**Sık yapılan hata.** Tasarımı her koşulda doğru saymak ya da karşı örneği
+“olmaz” diye geçmek.
+
+**Takip sorusu.** Kapsam çıkarımının güvenilirliğini nasıl ölçersiniz?
+*“Bugün”, “artık”, “cuma günleri” gibi ifadeler içeren etiketli cümlelerde
+kapsam ve aralık doğruluğunu ayrı ayrı sayarak.*
+
+**Gerçek hayatta.** Basit başlayıp ölçümle karmaşıklaştırmak, @sec-ajan-anatomisi'ten beri
+savunulan genel ilkenin bellekteki karşılığıdır.
+:::
+
+## Bu uygulama için araç seçimi {#sec-bellek-araclar}
+
+Bu bölümdeki çelişki yoklaması aşağıdaki sürümlerle tek bir dizüstü
+bilgisayarda çalıştı. Kısa prompt'lardan ve otuz maddeden oluşuyor; bir
+dizüstü bilgisayara sığmasının nedeni de bu.
 
 | kütüphane | kullanılan sürüm | burada ne işe yarıyor |
 |:--|:--|:--|
-| `ollama` | 0.24.0 | çelişki probe'u için `qwen3.5:9b` sunmak |
+| `ollama` | 0.24.0 | çelişki yoklaması için `qwen3.5:9b` sunmak |
 | `numpy` | 2.5.2 | görev kurulumu ve puanlama |
 
 : Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
 
-Yukarıda kullanılmayan ama bilinmesi yararlı olanlar:
+Bir bellek katmanını hazır almak çoğu zaman gerekmez: anahtarlı bir tablo,
+bir olay kaydı ve bir arama indeksi işin büyük kısmını görür. Hazır bir
+kütüphane düşünüyorsanız seçimi şu soruya göre yapın: kapsam, geçerlilik,
+kaynak ve silme bu kütüphanede nasıl temsil ediliyor? Aşağıdakiler bu
+deneyde kullanılmadı. Sürümler 20 Aralık 2026'da PyPI'de kontrol edildi.
 
-| kütüphane | güncel sürüm | ne zaman kullanılır |
+| kütüphane | güncel sürüm | ne zaman bakılır |
 |:--|:--|:--|
-| `letta` | 0.34.12 | kendi yönettiği bellek sayfalaması, MemGPT soyu |
-| `mem0ai` | 2.2.1 | bilgi çıkarma, güncelleme ve çelişki politikaları hazır bir kütüphane olarak [@chhikara2025mem0] |
-| `graphiti-core` | 0.31.2 | Zep'in arkasındaki açık kaynaklı zamansal bilgi çizgesi; *ne zaman* sorusunun *ne* sorusu kadar önemli olduğu durumlar [@rasmussen2025zep] |
-| `langmem` | 0.0.30 | LangGraph ajanları için temel bellek işlemleri |
-| `pgvector` (Python paketi) | 0.5.1 | olgularınızı zaten tutan veritabanında epizotlar — genellikle doğru cevap; PostgreSQL eklentisi ayrı sürümlenir |
+| `letta` | 0.34.12 | ajanın kendi belleğini düzenlediği tasarım; MemGPT soyu [@packer2023memgpt] |
+| `mem0ai` | 2.2.1 | bilgi çıkarma, güncelleme ve çelişki kararlarını yazma anında veren hazır bir katman [@chhikara2025mem0] |
+| `graphiti-core` | 1.0.1 | Zep'in arkasındaki açık kaynaklı zamansal bilgi çizgesi; geçerlilik aralığının merkezde olduğu durumlar [@rasmussen2025zep] |
+| `langmem` | 0.0.30 | LangGraph ajanları için temel bellek işlemleri; son sürüm Ekim 2025'te, bakım durumunu kontrol edin |
+| `pgvector` (Python paketi) | 0.5.1 | olgularınızı zaten tutan PostgreSQL'de epizot indeksi; çoğu zaman yeterli. PostgreSQL eklentisi ayrı sürümlenir |
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 31 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+: Daha geniş ekosistem; bu deneyde kullanılmadı {tbl-colwidths="[24,16,60]"}
 
 ## Lab: güvenli biçimde yanılabilen bir bellek kurun {#sec-bellek-lab}
 
 Altı adım ve ilkinde bilerek hiç kod yok: yazma politikasını kısa ve açık
-biçimde yazmak, uygulamaya geçmeden önce eksik kararları görünür kılar.
+biçimde yazmak, uygulamaya geçmeden önce eksik kararları görünür kılar. Lab
+oda ayırma senaryosunu kullanıyor, ama kendi alanınıza da uyarlanabilir.
 
-### Adım 1 — politikayı koddan önce yazın
+### Adım 1: politikayı koddan önce yazın
 
 Sisteminizin hatırlamak zorunda olduğu üç bilgi türünü, asla saklamaması
-gereken üç bilgi türünü ve saklayacağı her tür için şunları yazın: amaç, kaynak,
-buna kimin karar verdiği, kimlerin erişebileceği ve saklama süresi.
+gereken üç bilgi türünü ve saklayacağı her tür için şunları yazın: amaç,
+kaynak, buna kimin karar verdiği, kimlerin erişebileceği, saklama süresi ve
+gerekiyorsa onay sorusu. Kapsamı belirleyen ifadeler (“bugün”, “bu hafta”,
+“cuma günleri”, “genelde”, “artık”) için geçerlilik kuralını ve kapsam
+belirsizken ne yapılacağını da yazın.
 
-### Adım 2 — bir indeks değil bir tablo
+### Adım 2: bir indeks değil bir tablo
 
-`user_id, key, value, source, valid_from, written_at, expires_at` — `valid_from`
-olgunun ne zaman doğru hâle geldiğini, `written_at` onu ne zaman öğrendiğinizi
-tutar. Tek değerli alanlar için `(user_id, key)` üzerinde upsert yapın, böylece
-bir anahtar için iki etkin değer var olamasın; üzerine yazmadan önce eski
-değeri bir geçmiş tablosuna kopyalayın. Geçmiş tablosu da aynı kullanıcı silme,
-saklama süresi ve erişim denetimine bağlı olmalıdır; yoksa silinen değer orada
+Her kayıt bir satırdır: `user_id, key, scope, value, source, confidence,
+valid_from, valid_to, written_at, expires_at`. `valid_from` ve `valid_to`
+olgunun ne zaman doğru olduğunu, `written_at` onu ne zaman öğrendiğinizi,
+`expires_at` ise ne zaman yeniden doğrulanacağını ya da saklama süresinin ne
+zaman dolacağını tutar. Bir varsayılanı değiştirmek, eskisini silmek değil
+kapatmaktır; kapanmış satırlar geçmiş sürümlerdir. Geçmiş sürümler de aynı
+silme, saklama ve erişim denetimine bağlıdır; yoksa silinen değer orada
 yaşamaya devam eder.
 
-PostgreSQL'de öğretici bir iskelet aşağıdaki gibi görünebilir. Öncelik denetimi
-(yeni değer saklanandan daha zayıf bir kaynaktan geliyorsa üzerine yazmamak) ve
-TTL değerinin seçimi uygulamanıza kalıyor. Kopyalama ile upsert aynı işlemde
-olsa da varsayılan yalıtım düzeyinde iki eşzamanlı yazma aynı eski sürümü
-kopyalayabilir; aşağıdaki kilit aynı anahtara yazmaları sıraya sokar (alternatif
-olarak `SERIALIZABLE` işlemleri yeniden deneyebilirsiniz). Üretimde eşzamanlı
+PostgreSQL'de öğretici bir iskelet aşağıdaki gibi görünebilir. Öncelik
+denetimi (yeni değer saklanandan daha zayıf bir kaynaktan geliyorsa açık
+varsayılanı kapatmamak) ve süre değerlerinin seçimi uygulamanıza kalıyor.
+Aralıklar yarı açıktır: `valid_to` anı artık geçerli değildir; “yalnız 2
+Mart” kaydı `valid_from = 2 Mart`, `valid_to = 3 Mart` olarak yazılır.
+Kısmi tekillik indeksi aynı anahtarda iki açık varsayılanı imkânsız kılar;
+kilit de aynı anahtara yazmaları sıraya sokar. Üretimde eşzamanlı
 güncelleme için bir test de ekleyin:
 
 ```sql
 CREATE TABLE facts (
   user_id     text        NOT NULL,
-  key         text        NOT NULL,
+  key         text        NOT NULL,  -- 'sube', 'erisim', ...
+  scope       text        NOT NULL,  -- 'varsayilan' ya da 'istisna'
   value       text        NOT NULL,
   source      text        NOT NULL,  -- 'kullanici_ifadesi', 'cikarsama', ...
-  valid_from  timestamptz NOT NULL,  -- olgu ne zaman doğru hâle geldi
+  confidence  real        NOT NULL,  -- çıkarıcının güveni, 0-1
+  valid_from  timestamptz NOT NULL,  -- olgu ne zaman doğru hâle geliyor
+  valid_to    timestamptz,           -- ne zaman doğru olmaktan çıkıyor; NULL: açık uçlu
   written_at  timestamptz NOT NULL DEFAULT now(),  -- biz ne zaman öğrendik
-  expires_at  timestamptz,           -- NULL: süresi dolmaz
-  PRIMARY KEY (user_id, key)         -- tek değerli alanda anahtar başına tek olgu
+  expires_at  timestamptz,           -- yeniden doğrulama ya da saklama sınırı
+  PRIMARY KEY (user_id, key, scope, valid_from)
 );
-CREATE TABLE facts_history (LIKE facts);  -- birincil anahtar yok: her sürüm bir satır
+-- Bir anahtarın en fazla bir açık uçlu varsayılanı olabilir
+CREATE UNIQUE INDEX facts_tek_acik_varsayilan ON facts (user_id, key)
+  WHERE scope = 'varsayilan' AND valid_to IS NULL;
 
--- Yazma (tek işlem içinde): aynı anahtara yazmaları sıraya sok,
--- eski değeri geçmişe kopyala, sonra upsert
+-- Varsayılanı değiştirme (açık düzeltme), tek işlem içinde:
+-- aynı anahtara yazmaları sıraya sok, eskisini kapat, yenisini aç
 BEGIN;
-SELECT pg_advisory_xact_lock(hashtext($1 || '/' || $2));  -- aynı (user_id, key) için tek yazar
-INSERT INTO facts_history (user_id, key, value, source, valid_from, written_at, expires_at)
-  SELECT user_id, key, value, source, valid_from, written_at, expires_at
-  FROM facts WHERE user_id = $1 AND key = $2;
-INSERT INTO facts (user_id, key, value, source, valid_from, expires_at)
-  VALUES ($1, $2, $3, $4, $5, $6)
-  ON CONFLICT (user_id, key) DO UPDATE
-  SET value = EXCLUDED.value, source = EXCLUDED.source,
-      valid_from = EXCLUDED.valid_from, written_at = now(),
-      expires_at = EXCLUDED.expires_at;
+SELECT pg_advisory_xact_lock(hashtext($1 || '/' || $2));
+UPDATE facts SET valid_to = $4
+ WHERE user_id = $1 AND key = $2 AND scope = 'varsayilan' AND valid_to IS NULL;
+INSERT INTO facts (user_id, key, scope, value, source, confidence, valid_from, expires_at)
+  VALUES ($1, $2, 'varsayilan', $3, $5, $6, $4, $7);
 COMMIT;
 
--- Okuma: bu kullanıcının güncel ve değerlendirme anında süresi dolmamış tek olgusu
--- ($3 normalde now(); 4. adımda ileri bir zaman verilir)
-SELECT value FROM facts
-WHERE user_id = $1 AND key = $2
-  AND (expires_at IS NULL OR expires_at > $3);
+-- İstisna: varsayılana dokunmaz, yalnız kendi aralığını taşır
+INSERT INTO facts (user_id, key, scope, value, source, confidence, valid_from, valid_to)
+  VALUES ($1, $2, 'istisna', $3, $4, $5, $6, $7);
 
--- Silme: bir kullanıcının etkin ve geçmiş kayıtları birlikte
+-- Okuma: hedef zamanda ($3) geçerli ve değerlendirme anında ($4, normalde
+-- now(); 4. adımda ileri bir zaman) süresi dolmamış tek olgu
+SELECT value, scope, source FROM facts
+ WHERE user_id = $1 AND key = $2
+   AND valid_from <= $3 AND (valid_to IS NULL OR $3 < valid_to)
+   AND (expires_at IS NULL OR expires_at > $4)
+ ORDER BY (scope = 'istisna') DESC,
+          (source = 'kullanici_ifadesi') DESC,
+          written_at DESC
+ LIMIT 1;
+
+-- Silme: bir kullanıcının bütün sürümleri birlikte
 -- (indeks, özet, kayıt, önbellek ve yedekler ayrıca ele alınır; 5. adım)
-BEGIN;
-DELETE FROM facts         WHERE user_id = $1;
-DELETE FROM facts_history WHERE user_id = $1;
-COMMIT;
+DELETE FROM facts WHERE user_id = $1;
 ```
 
-### Adım 3 — bir çelişki yerleştirin
+### Adım 3: istisna, düzeltme ve ikinci kullanıcı yerleştirin
 
-Bir tercih yazın, sonra aynı tek değerli anahtara farklı bir tercih yazın.
-Güncel tercih sorgusunun yalnızca etkin değeri, geçmiş sorgusunun ise iki
-sürümü doğru zamanlarıyla döndürdüğünü doğrulayın. Güncel tercih sorgusu ikisini
-de döndürüyorsa erişimi düzeltin — bu bölüm, çözüm modele bırakıldığında ne
-olduğunu küçük bir testle ölçtü.
+Üç vaka yazın ve her biri için beklenen sonucu önceden not edin:
 
-### Adım 4 — bayatlığı ölçün
+- **İstisna.** 1. gün `sube = MK` varsayılanı, 2. gün yalnız o güne ait
+  `sube = MF` istisnası. 1., 2. ve 3. gün için okuma sorgusu sırasıyla `MK`,
+  `MF`, `MK` döndürmeli. 2. gün akşamı yapılan bir “yarın” isteğinde hedef
+  zamanı 3. gün verin; sorgu `MK` döndürmeli.
+- **Düzeltme.** 5. gün yeni varsayılan `MF`. Eski satırın `valid_to`'su 5.
+  gün olmalı. 4. gün için `MK`, 6. gün için `MF` dönmeli. Geçmiş sorgusu iki
+  sürümü doğru zamanlarıyla listelemeli.
+- **İkinci kullanıcı.** Başka bir öğrenci (ör. `öğrenci-23`) için
+  `sube = MF` varsayılanı.
+  Birinci öğrencinin hiçbir sorgusunda bu kayıt görünmemeli; ikinci
+  öğrencinin sorgularında da birincinin istisnası ya da erişim bilgisi.
+
+Güncel tercih sorgusu iki satır döndürüyorsa erişimi düzeltin; bu bölüm,
+çözüm modele bırakıldığında ne olduğunu küçük bir testle ölçtü.
+
+### Adım 4: bayatlığı ölçün
 
 Altı ay geçmiş gibi yapın: verideki zaman damgalarına dokunmadan, okuma
-sorgusundaki değerlendirme zamanını altı ay ileri alın
-(`$3 = now() + interval '6 months'`), sonra on soru sorun. Süresi dolan kayıtlar
-artık dönmez; dönenleri ise kendiniz değerlendirin — bu olgu altı ay sonra
-büyük olasılıkla hâlâ doğru mu (bir adres evet; mevcut bir proje çoğu zaman
-hayır)? İki sayıyı ayrı tutun: hâlâ dönen ama büyük olasılıkla yanlış olan
-cevaplar ve süresi dolduğu için kaybolan ama hâlâ doğru olanlar. İlki TTL ya da
-yeniden doğrulama gerektiren anahtarları, ikincisi fazla kısa TTL'leri gösterir.
+sorgusundaki değerlendirme anını altı ay ileri alın
+(`$4 = now() + interval '6 months'`), sonra on soru sorun. Süresi dolan
+kayıtlar artık dönmez. Dönenleri ise kendiniz değerlendirin: bu olgu altı ay
+sonra büyük olasılıkla hâlâ doğru mu? Bir teslimat adresi çoğu zaman evet;
+geçen dönemin şube tercihi çoğu zaman hayır. İki sayıyı ayrı tutun: hâlâ
+dönen ama büyük olasılıkla yanlış olan cevaplar ve süresi dolduğu için
+kaybolan ama hâlâ doğru olanlar. İlki TTL ya da yeniden doğrulama gerektiren
+anahtarları, ikincisi fazla kısa TTL'leri gösterir.
 
-### Adım 5 — bir kullanıcıyı silin, sonra bakın
+### Adım 5: bir kaydı ve bir kullanıcıyı silin, sonra bakın
 
-Silme yolunuzu çalıştırın, sonra etkin ve geçmiş tablolarını, indeksleri,
+Önce tek bir olguyu (erişim kaydını), sonra bir kullanıcının bütün
+kayıtlarını silin. Her seferinde etkin ve geçmiş sürümleri, indeksleri,
 özetleri, kayıtları (log) ve her önbelleği o kişinin verisi için arayın;
-yedeklerin imha takvimini de denetleyin. Verinin nerede sağ kaldığını ve
+sonraki oturumda aynı isteğin silinen bilgiyi kullanmadığını doğrulayın.
+Yedeklerin imha takvimini de denetleyin. Verinin nerede sağ kaldığını ve
 gerekçesini raporlayın.
 
-### Adım 6 — "bunu neden düşünüyorsun?" sorusunu cevaplayın
+### Adım 6: “bunu neden düşünüyorsun?” sorusunu cevaplayın
 
-Üç bellek için, her birinin yazılmasına yol açan olayı ve yazma kararını bulup
-gösterin. Gösteremiyorsanız kaynak kimliğini, zamanı ve yazma gerekçesini
-birlikte tutan bir provenance kaydı tasarlayın; kaynak olay silinse ya da
-bağlantı kopsa bile açıklama mümkün kalsın.
+Üç bellek için, her birinin yazılmasına yol açan olayı ve yazma kararını
+bulup gösterin. Gösteremiyorsanız kaynak kimliğini, zamanı ve yazma
+gerekçesini birlikte tutan bir kaynak kaydı tasarlayın; kaynak olay silinse
+ya da bağlantı kopsa bile açıklama mümkün kalsın.
 
 ### Neyi teslim edeceksiniz
 
-1\. adımdaki politika belgesini; 3. adımdaki etkin ve geçmiş kayıt sorgularını;
-4\. adımdaki iki bayatlık sayımını; 5. adımdaki silme izini (verinin nerede ve
-neden sağ kaldığı); 6. adımdaki üç belleğin kaynak açıklamasını — her test için
-beklenen ve gözlenen sonuçla — ve sisteminizin yazmayı bırakması gereken
-belleği adlandıran bir cümleyi.
+1\. adımdaki politika belgesi; 3. adımdaki üç vakanın sorguları ve beklenen
+ile gözlenen sonuçları; 4. adımdaki iki bayatlık sayımı; 5. adımdaki silme
+izi (verinin nerede ve neden sağ kaldığı); 6. adımdaki üç belleğin kaynak
+açıklaması ve sisteminizin yazmayı bırakması gereken belleği adlandıran bir
+cümle.
 
 ## Alıştırmalar {#sec-bellek-alistirmalar}
 
-1. **Yazma politikası.** Bir destek ajanı için: hatırlamak zorunda olduğu üç şey,
-   asla saklamaması gereken üç şey ve saklanan her madde için kimin karar
-   verdiği ve ne zaman süresinin dolduğu. Bir sayfa, koddan önce.
-2. **Bir çelişki yerleştirin.** Deponuza çelişen iki olgu koyun, sonra çözüm
-   kuralına karar verin ve kuralınızı güncelliğin yanlış cevap olduğu duruma
-   karşı savunun.
-3. **Deponuzu yaşlandırın.** Zaman damgalarına dokunmadan sistemin
-   değerlendirme zamanını altı ay ileri alın ve on soruyu yeniden sorun. Her
-   soru için etkin kaydı, süre dolumunu ve cevabı karşılaştırın; hangi alanların
-   TTL, hangilerinin yeniden doğrulama gerektirdiğini ayrı listeleyin.
-4. **Silin ve iz sürün.** Bir kullanıcı için silme yolunuzu çalıştırın, sonra her
-   depoyu, geçmiş tablosunu, indeksi, özeti, kaydı ve önbelleği arayın ve
-   yedeklerin imha takvimine bakın. Verinin nerede ve neden sağ kaldığını yazın.
-5. **Provenance denetimi.** Beş bellek seçin ve her birinin yazılmasına yol açan
-   olayı bulup gösterin. Herhangi biri için gösteremiyorsanız bulgunuz budur.
-6. **Olgulara karşı epizotlar.** Mevcut bellek deponuzu alın ve her girdiyi olgu
-   ya da epizot olarak sınıflandırın. Olgular vektör indeksindeyse onları taşımanın şimdi
-   neye, bir yıl sonra neye mal olacağını tahmin edin.
-7. **Araç mı altyapı mı.** Hatırlamayı aynı görevde iki şekilde de uygulayın ve
-   karşılaştırın: ajan aracı çağırmayı ne sıklıkla unutuyor ve otomatik enjeksiyon
-   size token olarak neye mal oluyor?
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor.
+
+1. **Yazma politikası.** Oda ayırma asistanı ya da kendi seçtiğiniz bir
+   destek asistanı için hatırlamak zorunda olduğu üç şeyi, asla saklamaması
+   gereken üç şeyi ve saklanan her madde için kimin karar verdiğini, hangi
+   kanıtın gerektiğini ve ne zaman süresinin dolduğunu yazın. Bir sayfa,
+   koddan önce. **Teslim:** politika sayfası. **Başarı ölçütü:** her madde
+   için amaç, kaynak, karar veren ve süre yazılı; hassas en az bir madde için
+   onay sorusunun metni var.
+
+2. **Kapsam sözcükleri.** “Bugün sadece”, “bu hafta”, “cuma günleri”,
+   “genelde”, “artık”, “şimdilik” gibi ifadeler içeren on cümle yazın ve her
+   birini kayıt alanlarına (anahtar, değer, kapsam, geçerlilik, kaynak)
+   çevirin. **Teslim:** on satırlık bir tablo. **Başarı ölçütü:** her satırda
+   kapsam ve geçerlilik dolu; belirsiz en az iki cümle “sor” olarak
+   işaretlenmiş ve neden belirsiz olduğu yazılmış.
+
+3. **Bir çelişki yerleştirin.** Deponuza çelişen iki olgu koyun, sonra çözüm
+   kuralına karar verin ve kuralınızı güncelliğin yanlış cevap olduğu bir
+   duruma karşı savunun. **Teslim:** iki olgu, kural ve bir paragraf
+   savunma. **Başarı ölçütü:** savunma, güncelliğin yanlış olduğu en az bir
+   vakayı (dar kapsamlı istisna ya da daha zayıf kaynak) somut olarak
+   çözüyor.
+
+4. **İki kişi, iki kapsam.** Aynı kişinin geçici istisnası ile başka bir
+   kişinin tercihini aynı anda sınayın: birinci öğrenci 2. gün için `MF`
+   istisnası verirken ikinci öğrencinin varsayılanı `MF` olsun. Çalışma
+   belleğini (@sec-baglam-muhendisligi'teki bağlam penceresi) uzun ömürlü
+   depodan ayırın ve yalıtım testini @sec-korkuluklar'deki kişisel veri
+   denetimiyle birlikte düşünün. **Teslim:** iki kullanıcı ve üç gün için
+   beklenen ve gözlenen öneriler tablosu. **Başarı ölçütü:** oturum,
+   kullanıcı ve geçerlilik ayrılıyor; ikinci kişiye ilk kişinin bilgisi
+   hiçbir sorguda gelmiyor; birinci kişinin istisnası 3. gün dönmüyor.
+
+5. **Deponuzu yaşlandırın.** Zaman damgalarına dokunmadan sistemin
+   değerlendirme anını altı ay ileri alın ve on soruyu yeniden sorun. Her
+   soru için etkin kaydı, süre dolumunu ve cevabı karşılaştırın. **Teslim:**
+   on satırlık karşılaştırma ve iki liste (TTL gerektiren alanlar, yeniden
+   doğrulama gerektiren alanlar). **Başarı ölçütü:** “dönen ama büyük
+   olasılıkla yanlış” ve “kaybolan ama doğru” sayıları ayrı verilmiş.
+
+6. **Silin ve iz sürün.** Önce tek bir olgu, sonra bir kullanıcı için silme
+   yolunuzu çalıştırın. Her depoyu, geçmiş sürümleri, indeksi, özeti, kaydı
+   ve önbelleği arayın; yedeklerin imha takvimine bakın. **Teslim:** silme
+   izi tablosu. **Başarı ölçütü:** her yüzey için “temiz”, “sağ kaldı
+   (gerekçe)” ya da “denetlenemedi” yazılı; sonraki oturum testi sonucu var.
+
+7. **Kaynak denetimi.** Beş bellek seçin ve her birinin yazılmasına yol açan
+   olayı bulup gösterin. **Teslim:** beş satırlık kaynak tablosu. **Başarı
+   ölçütü:** her satırda olay kimliği, zaman ve yazma gerekçesi var;
+   gösteremediğiniz satır bulgunuz olarak işaretlenmiş.
+
+8. **Olgulara karşı epizotlar.** Mevcut bellek deponuzu alın ve her girdiyi
+   olgu ya da epizot olarak sınıflandırın. Olgular vektör indeksindeyse
+   onları taşımanın şimdi neye, bir yıl sonra neye mal olacağını tahmin
+   edin. **Teslim:** sınıflandırma ve bir paragraf maliyet tahmini.
+   **Başarı ölçütü:** en az on girdi sınıflandırılmış; tahmin, kimliksiz
+   olguların silme ve düzeltme maliyetini ayrıca anıyor.
+
+9. **Araç mı altyapı mı.** Hatırlamayı aynı görevde iki şekilde de uygulayın
+   ve karşılaştırın: ajan aracı çağırmayı ne sıklıkla unutuyor ve otomatik
+   enjeksiyon size token olarak neye mal oluyor? **Teslim:** iki satırlık
+   sonuç tablosu ve kısa yorum. **Başarı ölçütü:** çağrılmama oranı, doğru
+   hatırlama oranı ve istek başına ek token aynı görev kümesinde ölçülmüş.
 
 ## Daha derine {#sec-bellek-derinlesme}
 
-Okumadan önce: bellek deponuzu alın ve on girdiyi olgu ya da epizot olarak
-sınıflandırın. Güncel olgular kimliksiz biçimde bir vektör indeksinde duruyorsa
-ilk görevinizi buldunuz. Sonra aşağıdakileri karşılaştırın: Letta'da bellek
-sayfalamasını, mem0'da yazma ve güncelleme politikasını, Graphiti'de zamansal
-olgu modelini.
+Okumadan önce kendi bellek deponuzdan on girdiyi olgu ya da epizot olarak
+sınıflandırın ve her olgu için kapsamın ve geçerliliğin nerede tutulduğunu
+yazın. Güncel olgular kimliksiz biçimde bir vektör indeksinde duruyorsa ilk
+işinizi buldunuz.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [`letta`](https://github.com/letta-ai/letta) | çalışan bir sistem olarak MemGPT tasarımı — bağlamla depolama arasındaki kendi yönettiği sayfalamayı kod üzerinde görmenin bir yolu |
-| [`mem0`](https://github.com/mem0ai/mem0) | açık bilgi çıkarma ve güncelleme politikaları olan bir bellek katmanı; kendinizinkini kursanız bile politika sözcük dağarcığı için yararlı bir okuma |
-| [`graphiti`](https://github.com/getzep/graphiti) | Zep'in açık kaynaklı zamansal bilgi çizgesi: geçerlilik aralıkları olan olgular; çelişki problemine zamansal bir olgu modeliyle yaklaşım |
-| [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents) — Anthropic | gerekmeyen düzeneği eklememe üzerine genel çerçeve |
-| [Lil'Log — ajanlar üzerine](https://lilianweng.github.io/posts/2023-06-23-agent/) | insan belleği sözcük dağarcığını (kısa süreli, uzun süreli; epizodik, anlamsal, prosedürel) ajan bileşenlerine eşleyen, çok okunan derleme yazısı — tüm uzun süreli belleği bir vektör deposuna eşlediğine dikkat edin; bu bölümün karşı çıktığı varsayılan tam da bu |
-| [CoALA](https://arxiv.org/abs/2309.02427) — Sumers vd. | dil ajanları için çalışma / epizodik / anlamsal / prosedürel bellek sınıflandırmasının kaynağı olan makale |
+**İlk önce bunlar**
 
-: Makalelerin ötesi {tbl-colwidths="[42,58]"}
+- **[letta-ai/letta](https://github.com/letta-ai/letta)** · Letta · kod
+  deposu · orta [@packer2023memgpt]. MemGPT tasarımının çalışan hâli. Belleğin
+  ajanın okuyup düzenlediği bloklar olarak nasıl temsil edildiğine ve bağlam
+  ile depolama arasındaki sayfalamaya bakın.
+- **[getzep/graphiti](https://github.com/getzep/graphiti)** · Zep · kod
+  deposu · orta [@rasmussen2025zep]. Zamana bağlı bilgi modeli: olgular
+  geçerlilik aralıklarıyla tutuluyor ve çelişen yeni bir olgu eskisini
+  geçersiz kılıyor. Bu bölümdeki istisna ile düzeltme ayrımını bu modelde
+  nasıl kuracağınızı düşünün.
+- **[LLM Powered Autonomous Agents](https://lilianweng.github.io/posts/2023-06-23-agent/)**
+  · Lilian Weng · blog · başlangıç. İnsan belleği sözcük dağarcığını (kısa ve
+  uzun süreli; epizodik, anlamsal, prosedürel) ajan bileşenlerine eşleyen,
+  çok okunan bir derleme. Uzun süreli belleğin tamamını bir vektör deposuna
+  eşlediğine dikkat edin; bu bölümün karşı çıktığı varsayılan tam da bu.
+
+**Uygulama yapmak isteyenler için**
+
+- **[mem0ai/mem0](https://github.com/mem0ai/mem0)** · Mem0 · kod deposu ·
+  orta [@chhikara2025mem0]. Ekleme, güncelleme, silme ya da hiçbir şey
+  yapmama kararlarının yazma anında verildiği bir bellek katmanı. Kendinizinkini
+  kursanız bile politika sözcük dağarcığı için yararlı.
+- **[PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)**
+  · PostgreSQL · resmî belge · orta. Her okumayı kullanıcıya göre süzmeyi
+  veritabanı düzeyinde dayatmanın yolu; lab'daki tabloya uygulayın.
+- **[Building effective agents](https://www.anthropic.com/research/building-effective-agents)**
+  · Anthropic · blog · başlangıç. Gerekmeyen düzeneği eklememe üzerine genel
+  çerçeve; “altyapı olarak oku” kararının arka planı.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Cognitive Architectures for Language Agents](https://arxiv.org/abs/2309.02427)**
+  · Sumers, Yao, Narasimhan ve Griffiths · makale · orta [@sumers2024coala].
+  Çalışma, epizodik, anlamsal ve prosedürel bellek sınıflandırmasının
+  kaynağı.
+- **[Generative Agents](https://arxiv.org/abs/2304.03442)** · Park ve ark. ·
+  makale · orta [@park2023generative]. Epizotları güncellik, önem ve alakayla
+  puanlayan erişim; unutmayı sönümle modellemenin bilinen örneği.
+- **[LongMemEval](https://arxiv.org/abs/2410.10813)** · Wu ve ark. ·
+  benchmark makalesi · ileri [@wu2025longmemeval]. Bilgi güncellemeleri ve
+  çekimserlik dâhil uzun vadeli bellek soru türleri; kendi testlerinizi
+  tasarlarken soru türü listesine bakın.
+- **[LoCoMo](https://arxiv.org/abs/2402.17753)** · Maharana ve ark. ·
+  benchmark makalesi · ileri [@maharana2024locomo]. Çok oturumlu, uzun
+  konuşmalar üzerinde bellek değerlendirmesi; Mem0'ın sonuçlarını raporladığı
+  küme.
+
+**Bu bölümdeki iddiaların diğer kaynakları.** Aşağıdaki tablo, bölümdeki
+diğer iddiaların dayandığı birincil kaynakları konuya göre listeliyor.
 
 | konu | kaynak |
 |:--|:--|
@@ -990,50 +2074,71 @@ olgu modelini.
 | ikisini birden saklamak yerine yerini yenisine bırakan olguyu geçersiz kılmak | @rasmussen2025zep |
 | uzun bir bağlamın neyi tutup tutmadığı | @hsieh2024ruler; @modarressi2025nolima |
 | bir retriever'ın skorlarının neden bir derlemden diğerine taşınmadığı | @thakur2021beir |
-| epizotları güncellik, önem ve alakayla puanlamak | [Generative Agents](https://arxiv.org/abs/2304.03442) |
-| belleği çok oturum boyunca sınamak | [LoCoMo](https://arxiv.org/abs/2402.17753); [LongMemEval](https://arxiv.org/abs/2410.10813) |
 | bütün bunların asıldığı döngü | @yao2023react |
+| hassas veri, açık rıza ve silme | KVKK 3., 4., 6., 7. ve 11. maddeler; GDPR 5., 7., 9. ve 17. maddeler ile 35. gerekçe (resmî metin bağlantıları için @sec-bellek-gizlilik) |
 
 : Birincil kaynaklar {tbl-colwidths="[46,54]"}
 
 ## Akılda kalması gerekenler {#sec-bellek-ozet}
 
-- **Üç bellek, üç kusur biçimi; farklı saklama ve doğrulama politikaları.**
-  Çalışma belleği pencere dolduğunda hata verebilir ya da uzun bir bağlamda
-  sessizce bilgi kaçırabilir; epizodik bellek hacim erişimi bozdukça yavaşça
-  bozulur; **anlamsal bellek sessizce bozulur** ve mart olgusunu temmuzda
-  kendinden emin döndürür.
-- **Güncel olgular kimlik ve sürüm politikasıyla, epizotlar uygun bir indeksle.**
-  Bir olgu güncelleme ve silme ister; bir vektör indeksi ikisini de olguya göre
-  değil, yalnızca vektör kimliğine göre sunar. Olguları kararlı bir anahtar
-  olmadan bir indekse koymak sık görülen bir üretim hatasıdır; bedelini, bir
-  kullanıcı belirli tek bir olguyu düzeltmenizi ya da unutmanızı ilk
-  istediğinde ödersiniz.
+- **Kayıt tarihi geçerlilik aralığı değildir.** Zaman damgası bilginin ne
+  zaman söylendiğini, geçerlilik ne zamana kadar doğru olduğunu söyler.
+  “Bugün sadece” gibi kapsam bildiren ifadeler yazma anında geçerlilik
+  aralığına çevrilmezse sonraki hiçbir okuma kuralı onu geri getiremez ve
+  “en yeni kazanır” kuralı tek günlük istisnayı kalıcı tercihe çevirir.
+- **Tercih kaydı dört alan ister: kapsam, geçerlilik, kaynak, güven.** Aynı
+  kapsamda yeni kayıt eskisini kapatır; farklı kapsamda dar olan kendi
+  aralığında öne geçer. Öneri, isteğin yapıldığı güne değil hedef güne göre
+  verilir.
+- **Üç bellek, üç bozulma biçimi.** Çalışma belleği pencere dolduğunda hata
+  verebilir ya da uzun bir bağlamda sessizce bilgi kaçırabilir; epizodik
+  bellek hacim erişimi bozdukça yavaşça bozulur; **anlamsal bellek sessizce
+  bozulur** ve mart olgusunu temmuzda kendinden emin döndürür.
+- **Güncel olgular kimlik ve sürüm politikasıyla, epizotlar uygun bir
+  indeksle.** Bir vektör indeksi güncellemeyi ve silmeyi olguya göre değil,
+  vektör kimliğine göre sunar. Olguları kararlı bir anahtar olmadan bir
+  indekse koymanın bedeli, bir kullanıcı belirli tek bir olguyu düzeltmenizi
+  ya da unutmanızı ilk istediğinde ödenir.
 - **Bu testte model çelişkileri güvenilir biçimde çözmedi.** Tarihsiz kontrol
-  koşulunda cevapların %83,3'ü tek değer seçmedi — kronoloji görünmediği için
-  beklenen bir cevap —; tek başına zaman damgaları daha yeni değeri seçme
-  oranını %33,3'e, açık bir güncellik kuralı %83,3'e taşıdı ve cevapların
+  koşulunda cevapların %83,3'ü tek değer seçmedi (kronoloji görünmediği için
+  beklenen bir cevap). Tek başına zaman damgaları daha yeni değeri seçme
+  oranını %33,3'e, açık bir güncellik kuralı %83,3'e taşıdı; cevapların
   altıda biri yine kaçamak kaldı. Tek model ve 30 madde: başka modellere
-  taşımadan önce sınayın. Güncel değer sorularında erişimde çözün ve tek olgu
-  enjekte edin.
+  taşımadan önce sınayın. Bu yoklama uzun vadeli hatırlamanın ölçümü değil.
+  Güncel değer sorularında erişimde çözün ve tek olgu enjekte edin.
 - **Bu modelin varsayılan kusuru kaçamaktı.** Kendinden emin yanlış bir cevap
-  değil, "e-posta ya da belki telefon" — tarih ve kural varken yine başarısız
+  değil, “e-posta ya da belki telefon”: tarih ve kural varken yine başarısız
   bir cevap. Yalnızca toplam doğruluğa bakarsanız onu yanlış seçimden
   ayıramazsınız.
-- **Açık bir beyanı ilk seferde yazabilirsiniz; bir çıkarsamayı riskle orantılı
-  bir kanıt ya da teyit olmadan yazmayın** ve her seferinde provenance'ı
-  kaydedin. Provenance olmadan çözemez, süre dolduramaz ya da açıklayamazsınız.
+- **Açık bir beyanı ilk seferde yazabilirsiniz; bir çıkarsamayı riskle
+  orantılı bir kanıt ya da teyit olmadan yazmayın** ve her seferinde kaynağı
+  kaydedin. Kaynak kaydı olmadan çözemez, süre dolduramaz ya da
+  açıklayamazsınız. Erişilmiş içerikten gelen “olgular” kullanıcı tercihi
+  olarak yazılmaz.
+- **Hassas bilgiyi onayla, en az veriyle ve silinebilir tutun.** Erişim
+  ihtiyacı sağlık verisi sayılabilir: ayrı ve açık bir onay sorusu, gerekçe
+  yerine gereken (`erişilebilir oda`), özetlere ve embedding'lere kopyalamamak
+  ve sohbetten silinebilmek. Silmeyi sonraki oturumda, indekste, özette,
+  önbellekte ve log'larda ayrı ayrı sınayın.
 - **Yazmayı, okumayı, silmeyi ve bütün döngüyü ayrı sınayın.** Yazma için
-  precision ve recall; okuma için güncel değer, geçmiş sürümler, kullanıcı
-  ayrımı ve çekimserlik; silme için her katmanda iz; ve olgular değiştikten
-  sonra sorulan sorular.
-- **Unutmak bir özelliktir.** Yazma anında süre dolumu ya da yeniden doğrulama
-  tarihi, epizotlar için sönüm ve retriever'ın unutabileceği bir bayrak yerine
-  gerçekten silen silme — ana depoda olduğu kadar indeks, geçmiş, önbellek ve
-  yedeklerde de.
-- **Altyapı olarak oku, araç olarak yaz.** Hatırlama her seferinde gerçekleşmeli;
-  anahtarlı erişim model kararı gerektirmeyebilir. Yazma, transkriptte görünür
-  olmasını istediğiniz ve yazma politikasından geçen eylemdir.
-- **Gizlilik gereksinimlerini tasarımın başında planlayın.** Provenance, kaynak,
-  süre dolumu ve silinebilirlik birinci günde ucuz şema kararlarıdır; iki
-  yüzüncü günde eski kayıtlara ikna edici biçimde eklenmeleri çok zordur.
+  kesinlik, duyarlılık ve kapsam doğruluğu; okuma için hedef zamandaki değer,
+  geçmiş sürümler, kullanıcı ayrımı ve çekimserlik; silme için her katmanda
+  iz; yanlış hatırlamayı eksik hatırlamadan ayrı sayın.
+- **Altyapı olarak oku, araç olarak yaz.** Hatırlama her seferinde
+  gerçekleşmeli; anahtarlı erişim model kararı gerektirmeyebilir. Yazma,
+  transkriptte görünür olmasını istediğiniz ve yazma politikasından geçen
+  eylemdir. Checkpoint bir çalıştırmanın durumudur, kullanıcı tercihi değil.
+
+Bölümün başındaki öğrenciye dönün. “Genelde Merkez Kütüphane'ye giderim.
+Bugün sadece Mühendislik'teki uygun.” cümlesi iki kayda dönüştü: biri açık
+uçlu bir varsayılan, öbürü tek günlük bir istisna. Erişim koşulu ise yalnız
+öğrencinin onayıyla ve silinebilir biçimde üçüncü bir kayıt oldu. 18 Aralık
+Cuma için öneri bu yüzden `MK-204`: doğru şube, doğru oda. Bu bölümde
+bellek, ajanın kendi kodunun okuduğu bir depoydu. Aynı kayıtları başka bir
+asistan da kullanmak isterse ne olur? @sec-mcp, `oda_ara` ve `oda_ayir` gibi
+araçları ve bir bellek deposunu tek bir protokolle birden çok uygulamaya
+sunmayı ele alıyor. Orada da bu bölümün kuralı geçerli: kayıt kapsamı,
+geçerliliği ve kaynağıyla birlikte taşınmalı. Bu alanlar bir uygulamadan
+öbürüne geçerken düşerse “bugün sadece” yeniden “her zaman”a dönüşür.
+
+*Bu bölümün İngilizce sürümü: [Chapter 26 — Memory Architectures](../../en/chapters/26-memory.html).*

@@ -604,6 +604,29 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **SVG'lerin mobil boyutu.** 375 px'te SVG'ler 760 genişlikten yaklaşık 281 px'e ölçekleniyor ve `t-xs` etiketler çok küçük kalıyor. Bu kitap genelinde ortak bir durum (öteki bölümlerin 760 genişlikli şekilleri de aynı). Tema düzeyinde bir çözüm (dar ekranda yatay kaydırma ya da büyütme) koordinatöre bırakıldı.
 - **Kopyala düğmesi.** `echo: false` OJS hücrelerinde Quarto'nun “Panoya Kopyala” düğmesi dar ekranda görünür kalıyor. Bu da kitap genelinde ortak (14 ve 17 aynı hücre seçeneklerini kullanıyor); tema işi.
 
+### 26 · Bellek Mimarileri
+
+- `make -k check`: 26'ya ait satır **yok**. Kalan hatalar başka dosyalarda:
+  - ch20: 7 eksik bib anahtarı ve 1 liste işareti;
+  - ch35: elle bakılacak bir ek.
+  Koordinatörün bildirdiği 26 sorunları giderildi: 4 bib anahtarı eklendi, 94. satırdaki liste işareti yeniden akıtıldı, 818. satırdaki `@sec-bellek-degerlendirme'deki` ayraç içine alındı.
+- `qa_chapter.py 26`:
+  - status_box=False, method_note/short_path/goals/sezgi/exercises/takeaways/en_link=True;
+  - mulakat_q=10, deeper_links=10, deeper_groups=3, svg=1 (hatasız);
+  - dash_per_1k=0,4, not_but_per_1k=1,4.
+- Sandbox render (scratchpad/sandboxes, quarto 1.11.9): rc=0.
+  - 29 uyarının hepsi tek bölüm render'ında çözülemeyen bölümler arası çapralar. 12 çapanın her biri ilgili bölüm dosyasında mevcut.
+  - Bölüm içi çapralar ve 12 atıf anahtarının tamamı çözüldü.
+  - Sandbox silindi.
+- SVG XML ayrıştırma: 1 statik SVG, ElementTree ile hatasız. OJS çizimi d3 ile kuruluyor.
+- Tarayıcı notu: Tarayıcı paneli başka editörlerle ortak. Bir `location.reload()` çağrım, o an önde olan başka bir sekmeye (tab-29, 21. bölüm önizlemesi) denk geldi; sayfa yalnız yeniden yüklendi. Sonraki adımlarda kendi sekmemi açtım. Görünüm ayarlarımı geri aldım, sekmelerimi kapattım.
+
+**Bekleyen / doğrulanamayan.**
+
+- Lab SQL'inin gerçek PostgreSQL'de çalıştırılması (eşzamanlı güncelleme testi dâhil).
+- Yoklamanın prompt şablonları ve sınıflandırma kuralı yayımlanmamış; bağımsız yeniden üretim mümkün değil. Bu durum metinde yazıyor.
+- Tam kitap render'ında bölümler arası çapraların çözüldüğünün kontrolü.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
