@@ -104,6 +104,45 @@ Kullanıcının ilk mesajındaki "tekerlekli sandalye erişimi gerekli" kısıt�
 - 29: kütüphane kurallarını erişimle bulup karar vermek.
 - 30: görev başarısını kayıt üzerinden ölçmek. "Ayrıldı" demek değil, kaydın varlığı ölçülür.
 
+### Bölüm 31–38 ortak üretim akışı (koordinatör tanımı, temsilî; Bölüm 39 ile uyumlu)
+
+Bölüm 1'in kanonik mesajı üretimde işletiliyor: **"Siparişim teslim edilmiş
+görünüyor ama paket bende yok."**, sipariş kodu `TR-42`. Akış, Bölüm 39'daki
+e-ticaret destek ajanının küçültülmüş hâlidir. Gerçek bir şirket ya da API
+değildir. Metinde "temsilî" diye işaretlenir. Bölümler aşağıdaki adları
+aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
+
+| Adım | Araç / bileşen | Tür | Not |
+|---|---|---|---|
+| 1 | yönlendirme (sınıflandırıcı ya da küçük model) | okuma | etiket `teslimat_itirazi` |
+| 2 | `siparis_bul(kod)` | okuma | `TR-42` bulunur |
+| 3 | `gonderi_kontrol(kod)` | okuma | kargo kaydı "teslim edildi" gösterir: kayıt ile müşteri beyanı çelişiyor |
+| 4 | yanıt taslağı (LLM) | üretim | — |
+| 5 | `iade_talebi_ac(kod, neden, istek_kimligi)` | yazma, iptal edilebilir | `talep_no` döner (ör. `IT-3107`); onay ve idempotency gerekir |
+| 6 | `para_iadesi_oner(kod, tutar)` | öneri | Ajan aracı değildir. Kararı para iadesi servisi verir (tavan, insan onayı). |
+| 7 | `insana_aktar(ozet)` | devir | — |
+
+**Kabul vakası (Bölüm 39 ile aynı).** Teslimat itirazında sipariş bulunur, kargo kaydı teslim gösterir. Beklenen sonuç, çelişkinin kayda alınması ve gerektiğinde insana devirdir. İade ya da ödeme kendiliğinden başlatılmaz.
+
+**Hacim varsayımı.** Ayda kabaca 40.000 konuşma. Bu bir **varsayımdır**, ölçüm değildir.
+
+**Birimler karıştırılmaz** (karar dosyası §2):
+- süre: TTFT ms, toplam s
+- kullanım: giriş/çıkış token
+- kullanıcı etkisi: çözüldü mü, yeniden yazdı mı
+- izin: hangi rol hangi aracı çağırabilir
+- nihai durum: talep kaydı var mı
+
+**Bölümlere düşen tipik işler:**
+- **31:** Bu konuşmanın ilk token süresi, üretim hızı ve KV belleği.
+- **32:** Geçitte yönlendirme, oran sınırı ve model seçimi.
+- **33:** Zaman aşımı ve yeniden deneme. `iade_talebi_ac`'ın idempotent yeniden denemesi şart: Bölüm 24'ün 6. mülakat sorusu `@sec-dagitim`'e bu konu için gönderme yapıyor.
+- **34:** Tek konuşmanın izi (trace). Span alanlarında süre, token ve nihai durum ayrı tutulur.
+- **35:** Üretimde örneklemeyle değerlendirme.
+- **36:** Kargo notuna ya da teslim açıklamasına gömülü talimat (prompt injection). Yetki sınırı.
+- **37:** Geri alınabilirlik sınıfları, para iadesi tavanı, insan onayı.
+- **38:** Aylık maliyet (varsayımla), kişisel veri ve hukuki çerçeve. Tarihler resmî kaynaktan doğrulanır.
+
 <!-- AUTO:BEGIN raporlar -->
 ### 01 · NLP: Neden ve Neden Şimdi
 
