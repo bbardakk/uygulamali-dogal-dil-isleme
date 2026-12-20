@@ -507,6 +507,37 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - data minimisation → veri en aza indirme
 - right to erasure → silme hakkı (unutulma hakkı)
 
+### 27 · MCP ve Ajan Birlikte Çalışabilirliği
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `sec-mcp` | ortak arayüzün paylaştığı listeyi adlandırmak | iki asistan, tek oda takvimi; onay kuralını unutan ekip | shared interface ≠ shared trust; per-pair glue code is what disappears | yok | — |
+| `sec-mcp-neden` | N×M'i varsayım olarak okumak; dört rol | (1,2) (2,2) (4,5) kodu; "Asıl veri kaynağı" satırı | 2×2'de iki yol eşit; data source need not know MCP | yok (temsilî) | yeni sıralı akış SVG'si: keşif ve çağrı ayrı, iki yetki noktası |
+| `sec-mcp-ilkel` | araç listesi, tek çağrının izi, çok turlu istek | dört oda aracı + notlar; `oda_ara` id 7; `oda_ayir` `InputRequiredResult` → id 13 | elicitation ≠ security guarantee; retry carries new id + requestState | yok | `jsonschema` bloğu (çıktı birebir) |
+| `sec-mcp-tasima` | durumsuzluğun üç işi; `requestState` bütünlüğü | `RZ-1042` handle; `istek_kimligi`; HMAC'li durum | handle is a name, not a credential; JSON-RPC id ≠ idempotency key | yok | dört saldırılı imza bloğu; tarihli değişiklik kutusu |
+| `sec-mcp-kurma` | araç hatası ile protokol hatasını ayırmak | sahte sunucu; `kisi: 0`, `GECERSIZ_SAAT`, `-32602`, `-32022` | isError → model can fix; JSON-RPC error → client/host problem | yok | çalıştırılabilir sunucu (7 satır çıktı) |
+| `sec-mcp-guvenlik` | listeleme / onay / sunucu denetimi / iş kuralı | dört katman tablosu; takvim yardımcısı gölgelemesi | discovery grants no authority; annotations untrusted unless server trusted | yok | tablo |
+| `sec-mcp-maliyet` | önce tahmin, sonra hesap | 3 × 14 × 89 × 20 | ölçüm bloğu aynen; 89 is this server only | yok (ölçüm aynı) | OJS hesap aracı (3.738 / 74.760 / 18.690; 6 sunucu 149.520) |
+| `sec-mcp-mulakat` | S1 gündelik örnek; S10 karşı örnek | restoran fişi; tek asistan + tek API | no company attribution | yok | — |
+| `sec-mcp-lab` / `-alistirmalar` | yerel izin ve hatalı girdi testleri | `oda:yaz`; SHA-256 tanım özeti; keşif ve çağrı çizimi | poisoning only in isolated test env | yok | — |
+
+**Sözlük önerileri.** - Bölümdeki dört terim kutusu sözlükte zaten var olan terimleri kullanıyor: araç şeması (tool schema), idempotency, prompt enjeksiyonu (prompt injection), kademeli açılım (progressive disclosure).
+- Sözlükte olmayan, bu bölümde geçen terimler. Ertelenmiş karar uyarınca yalnız not olarak:
+  - "MCP / Model Context Protocol" → aynen (kısaltma);
+  - "host" → "host (ana uygulama)";
+  - "client" → **"istemci"**;
+  - "server" (MCP) → "sunucu";
+  - "primitive" → aynen (şartname terimi; tools/resources/prompts/elicitation);
+  - "elicitation" → aynen (şartname terimi; "kullanıcıdan bilgi isteme");
+  - "handle" → aynen;
+  - "confused deputy" → "şaşkın vekil (confused deputy)";
+  - "tool poisoning" → "araç zehirleme";
+  - "tool shadowing" → "araç gölgeleme";
+  - "rug pull" → aynen;
+  - "stateless" → "durumsuz";
+  - "multi round-trip request (MRTR)" → "çok turlu istek";
+  - "A2A / Agent2Agent" → aynen.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

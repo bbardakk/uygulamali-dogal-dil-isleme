@@ -434,6 +434,22 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
   - ikinci kullanıcı `öğrenci-23`;
   - erişim kaydı değeri `erişilebilir oda`.
 
+### 27 · MCP ve Ajan Birlikte Çalışabilirliği
+
+- **24.**
+  - Araç tablosunda (L1398) `mcp` hâlâ **2.3.0**. 20 Aralık 2026'da PyPI'deki güncel sürüm **2.4.0** (18 Aralık 2026). 24'ün editörü güncellemeli.
+  - Oda araçlarının şemaları, hata adları (`GECERSIZ_SAAT` vb.), `istek_kimligi` biçimi ve `RZ-1042`'nin `oda_ayir`'ın döndürdüğü numara olması 24 ile aynı.
+  - 27'de "72.000 token'lık katalog" @sec-arac-tasarimi'e atıfla geçiyor. 24'teki araç arama eşikleri (30–50 araç; 10 araç / 10.000 token) 27'de kullanılmadı, çelişki yok.
+- **Ortak oda vakası (koordinatör / CROSS_CHAPTER_NOTES için).**
+  - 27 `RZ-1041`'i, 24'ün örnek dolu kaydının (MK-201, 18 Aralık 13:00–15:00) rezervasyon numarası olarak ekledi. 24'te ilk yeni kayıt `RZ-1042`, sıra tutarlı.
+  - Yeni kapsam adı `oda:yaz` (temsilî OAuth kapsamı).
+- **26.** 26'nın son paragrafındaki geçiş ("kayıt kapsamı, geçerliliği ve kaynağıyla taşınmalı") `sec-mcp-ilkel`'de bir paragrafla karşılandı. 26 bu cümleyi değiştirirse 27'deki paragraf da güncellenmeli.
+- **28.**
+  - "@sec-mcp'de incelenen sunucuda araç başına 89 token" (L7, L158) ve "araç tanımları en önbelleklenebilir şey" (L390) korundu.
+  - A2A kısmının sonundaki soru (arayan ve ayıran iki ajan) 28'in açılışına köprü.
+- **34 ve 36.** @sec-mcp'ye yapılan bütün atıflar (iz bağlamının süreç sınırında taşınması; araç açıklamalarının bağlam olması; tanım sabitleme ve özet; açıklama enjeksiyonu alıştırması) içerikçe hâlâ karşılanıyor.
+- Bölüm başlığı ve `#sec-mcp` değişmediği için Ek E'deki atıf etkilenmez.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

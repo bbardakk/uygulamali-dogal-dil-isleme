@@ -51,7 +51,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 24 | API Tasarımı Olarak Araç Tasarımı | `24-arac-tasarimi.qmd` | 1156 | REVISED | [rapor](progress/24.md) | 2038 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 25 | Bağlam Mühendisliği | `25-baglam-muhendisligi.qmd` | 1106 | VALIDATED | [rapor](progress/25.md) | 2064 satır · mülakat 10 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 26 | Bellek Mimarileri | `26-bellek.qmd` | 1039 | REVISED | [rapor](progress/26.md) | 2145 satır · mülakat 10 · kaynak 10 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | NOT_STARTED | | | | | | | |
+| 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | REVISED | [rapor](progress/27.md) | 2099 satır · mülakat 10 · kaynak 15 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 28 | Çok Ajanlı Örüntüler | `28-cok-ajanli.qmd` | 983 | NOT_STARTED | | | | | | | |
 | 29 | Ajan Tabanlı RAG | `29-ajan-rag.qmd` | 883 | NOT_STARTED | | | | | | | |
 | 30 | Ajanları Değerlendirmek | `30-ajan-degerlendirme.qmd` | 944 | NOT_STARTED | | | | | | | |

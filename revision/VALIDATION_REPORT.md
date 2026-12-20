@@ -627,6 +627,32 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Yoklamanın prompt şablonları ve sınıflandırma kuralı yayımlanmamış; bağımsız yeniden üretim mümkün değil. Bu durum metinde yazıyor.
 - Tam kitap render'ında bölümler arası çapraların çözüldüğünün kontrolü.
 
+### 27 · MCP ve Ajan Birlikte Çalışabilirliği
+
+- **make check:** çıkış 0, kendi dosyama ait satır yok.
+  - Kalan tek uyarı 35. bölümde `@sec-llm-degerlendirme'deydi` (elle kontrol). Bir de 3 atıfsız bib girdisi notu var.
+  - Daha önceki çalıştırmada görülen 20. bölüm hataları artık yok.
+- **revision/tools/qa_chapter.py 27:** status_box=False, method_note, short_path, goals, sezgi, mulakat_q=10, exercises, deeper_links=15, deeper_groups=3, takeaways, en_link, svg=1, domain_hits=0, todo=0, dash_per_1k=0.1 (yalnız son satırdaki İngilizce bölüm adı), not_but_per_1k=0.0.
+- **check-suffixes:** bölüm 27'de sorun yok.
+  - Düzeltilenler: `@sec-mcp-maliyet'daki`, `@sec-mcp-tasima'te`, `@sec-mcp-kurma'teki` × 2, `@sec-bellek'daki`.
+- **Sandbox render:** çıkış 0, yalnız dış bölüm crossref uyarıları. Sandbox: oturumun geçici klasöründe depo kopyası, `quarto render tr`.
+  - Tarayıcıda bütün bölüm içi göndermeler çözülüyor. 4 terim kutusu ve bağlantıları, atıflar ve tablolar düzgün görünüyor.
+  - Render'dan **sonra** iki küçük metin düzeltmesi yapıldı: bir "değil," kalıbı ve @sec-bellek geçiş paragrafı. Bunlar yalnız `make check`, check-suffixes ve QA betiğiyle denetlendi.
+  - Sandbox ve yerel sunucu iş bitince silindi.
+- **SVG XML ayrıştırma:** geçti.
+- **Mobil ve koyu tema:** 375 px'te SVG ve OJS taşmıyor. İkisi de koyu temada okunuyor.
+
+**Bekleyen / doğrulanamayan.**
+
+- **TypeScript SDK.** `@modelcontextprotocol/sdk` 1.32.3'ün 2026-07-28'i destekleyip desteklemediği doğrulanamadı; tabloda böyle işaretli.
+- **`fastmcp` örneği.** Özgün metne göre 4.0.9 içindi. Güncel sürüm 4.2.10 ve örnek yeniden çalıştırılmadı. Paketin 2026-07-28 uyumu doğrulanamadı; kutuda "özgün metne göre" diye işaretli.
+- **Özgün metindeki 401/403 ayrımı** (eski istemciye geri dönüş koşulu) 2026-07-28 sayfalarında bulunamadı. Şartname iddiası olmaktan çıkarıldı, kitabın önerisi olarak yazıldı.
+- **Handle'ın kimlik doğrulaması sayılmaması** ("must not") çekirdek şartnamede değil, Security Best Practices belgesinde. Metinde bu belgeye atfedildi.
+- **Tasks satırı** ("çekirdekten eklentiye") değişiklik günlüğüne dayanıyor; eklenti sayfası ayrıca incelenmedi.
+- **Ham ölçüm kayıtları.** Dosya sistemi ölçümünün serileştirilmiş araç listesi ve sayım kodu yayımlanmamış (özgün durum, Yöntem notunda yazıyor). Ölçüm yeniden yapılmadı.
+- **Yeni temsilî öğeler.** `RZ-1041` (MK-201, 18 Aralık 13:00–15:00 mevcut kaydı), JSON id'leri (7, 12, 13), `oda:yaz` kapsamı ve "takvim yardımcısı / `etkinlik_ozetle`" gölgeleme örneği. Hiçbiri ölçüm değil.
+- **Uzunluk.** Bölüm uzadı (8162 → 13920 sözcük). Ek uzunluğun çoğu kapalı kutularda, mülakatta ve kodda. Ana okuma yolu "İlk okuma için kısa yol"da tarif edildi.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
