@@ -10,16 +10,16 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 |---|---|---|---|
 | 0 · Proje denetimi | Depo, araçlar, başlangıç build | COMPLETED | Klon `tr-revizyon` dalı; Quarto 1.11.9; baseline `make check` ve `quarto render tr` geçti |
 | 1 · Editoryal temel | Ana sayfa, önsöz, künye, kararlar | REVISED | EDITORIAL_DECISIONS.md, CHAPTER_WORKFLOW.md; giriş sayfaları `6bc476f` |
-| 2 · Temeller | 01–05 | IN_PROGRESS | Bölüm editörleri çalışıyor |
-| 3 · Dil modelleri | 06–10 | IN_PROGRESS | 06–08 çalışıyor |
-| 4 · Temel NLP | 11–16 | NOT_STARTED | |
-| 5 · LLM uygulamaları | 17–22 | NOT_STARTED | |
-| 6 · Ajanlar | 23–30 | NOT_STARTED | |
-| 7 · Üretim | 31–38 | NOT_STARTED | |
-| 8 · Bitirme | 39 | NOT_STARTED | |
-| 9 · Ekler | A–F | NOT_STARTED | |
-| 10 · Global tutarlılık | Tüm kitap | NOT_STARTED | |
-| 11 · Final doğrulama | Build, bağlantı, tarayıcı | NOT_STARTED | |
+| 2 · Temeller | 01–05 | REVISED | Beşi de kaydedildi; ortak vaka TR-42 |
+| 3 · Dil modelleri | 06–10 | REVISED | Beşi de kaydedildi |
+| 4 · Temel NLP | 11–16 | REVISED | Altısı da kaydedildi |
+| 5 · LLM uygulamaları | 17–22 | REVISED | Altısı da kaydedildi; 19–22 kütüphane derlemi K1–K10 |
+| 6 · Ajanlar | 23–30 | REVISED | Sekizi de kaydedildi; oda ayırma vakası, RZ numaraları CROSS notlarında |
+| 7 · Üretim | 31–38 | IN_PROGRESS | 31–34, 36, 37 kaydedildi; 35 ve 38 çalışıyor |
+| 8 · Bitirme | 39 | IN_PROGRESS | Bölüm editörü çalışıyor |
+| 9 · Ekler | A–F | VALIDATED | Altısı da kaydedildi |
+| 10 · Global tutarlılık | Tüm kitap | IN_PROGRESS | Bib denetimi, 22 rubrik bağlantısı, 18 onay göndermesi, 28 K5 uyumu, 33 anahtarları; ⚡ ve sözlük listesi 35/38/39'u bekliyor |
+| 11 · Final doğrulama | Build, bağlantı, tarayıcı | IN_PROGRESS | İki ara tam render ve tarama yapıldı (VALIDATION_REPORT); son render bütün bölümler bitince |
 
 ## Bölümler
 
