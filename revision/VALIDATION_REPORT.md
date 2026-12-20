@@ -475,6 +475,37 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Python çıktı blokları 375 px'te yatay kaydırılıyor (kitap genelindeki kod bloğu davranışı).
 - Ölçüm sayıları yeniden üretilmedi (ücretli API ya da model indirme yok). Ölçümler özgün metindeki gibi.
 
+### 19 · Erişim: Üretimden Önce Arama
+
+- **make check:** temiz; kendi dosyama ait satır yok. Başka dosyalara ait iki not: `check-suffixes` → `tr/chapters/35-uretim-degerlendirme.qmd: @sec-llm-degerlendirme'deydi` (elle bakılacak); `check-links` → `mikolov2018advances` atıfsız bib girdisi (uyarı).
+- **qa_chapter.py 19:** status_box=False, method_note=True, short_path=True, goals=True, sezgi=True, mulakat_q=11, exercises=True, deeper_links=9, deeper_groups=3, takeaways=True, en_link=True, svg=3, domain_hits=0, todo=0, dash_per_1k=0,4 (yalnız 8 sözlük kutusu + EN bağlantı başlığı), not_but_per_1k=0,0.
+- **Sandbox render:** başarılı. Yalnız tek bölüm render'ında beklenen "Unable to resolve crossref" uyarıları (başka bölümlere `@sec-` bağları; hepsi `check-links` ile çözülüyor). Citeproc uyarısı yok. Sandbox silindi.
+- **SVG XML ayrıştırma:** 3/3 iyi biçimli; viewBox genişliği ≤ 760, içerik sınır içinde, SVG metninde "—" yok.
+- **Tarayıcı (375 px, koyu tema):** yatay taşma yok, OJS hatası yok; iki araç tahmin → sonuç akışıyla çalışıyor. Görünüm masaüstüne döndürüldü.
+- **Ek kontroller:** eski dosyadaki bütün çapalar mevcut; bütün `@sec-` hedefleri var; ek uyumu elle kontrol edildi (ör. @sec-cozumleme'in, @sec-erisim-sonuclar'teki, @sec-makine-cevirisi'te).
+
+**Bekleyen / doğrulanamayan.**
+
+- Deney tablolarının E5 ön eki, normalleştirme, RRF k'sı, aday derinliği ve tam model kimlikleri hâlâ kayıtsız; metinde açıkça söyleniyor. Yeniden koşu (ve B′ koşulu) gerekirse ağırlık indirme izni olan bir ortamda yapılmalı.
+- IIR kitabının bağlantısı (nlp.stanford.edu) doğrulanamadı; erişilebilir olduğunda "İlk önce" maddesine bağlantı geri eklenebilir.
+- Oyuncak anlam uzayı bilerek basit; gerçek bir modelle aynı dört sorgunun sıralaması ölçülürse araç verisi güncellenebilir.
+
+### 21 · Çok Modlu Modeller
+
+- **make check:** ilk koşuda zincir `check-links`'te başka bölümün (26, eş zamanlı düzenleme) atıfları yüzünden durdu; hedefler `make -k` ile tek tek çalıştırıldı. Son koşu: check-links “all cross-references, citations and chapter links resolve”; glossary-check, check-numbering, check-glossary-use (354 gloss), check-ojs (675 hücre, yineleme yok), check-themes, check-tables, check-markdown temiz; check-suffixes 0 sorun (elle bakılacak 1 satır `35-uretim-degerlendirme.qmd`). “1 uncited bib entry” notu bu bölümün değil.
+- **qa_chapter.py 21:** `lines=2418 status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=10 deeper_groups=3 takeaways=True en_link=True svg=3 domain_hits=0 todo=0 dash_per_1k=0.3 not_but_per_1k=0.5` (özgün: 1206 satır, mulakat_q 0, deeper_groups 0, en_link False, dash 7,7).
+- **Sandbox render:** son düzenlemelerden sonra `quarto render chapters/21-cok-modlu.qmd` çıkış 0. 19 uyarının hepsi tek bölüm render'ında beklenen başka bölüm çapaları (`@sec-turkce-nlp`, `@sec-erisim` …); bölüm içi `@sec-cok-modlu-*` hepsi çözüldü; atıf uyarısı yok. Sandbox'lar silindi, yerel sunucu durduruldu.
+- **SVG XML ayrıştırma:** 3/3 geçti.
+- **Terim kutuları:** 8 (patch-embedding, contrastive-pretraining, zero-shot-classification, benchmark-contamination, abstention, vision-language-model-vlm, optical-character-recognition-ocr, prompt-injection); her biri bir kez işaretli; OJS ve kod hücrelerinde `@sec-` yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Bib alanları içerikten doğrulanamadı.** Altı girdinin varlığı HEAD ile doğrulandı (arXiv 200, DOI 302), ama başlık, yazar ve sayfa alanları sayfa indirilmeden okunamadı. Özellikle POPE sayfaları (292–305), LLaVA-1.5 CVPR sayfaları (26296–26306) ve OCRBench cilt/sayı (67(12), 220102) bir kez gözle kontrol edilmeli. `bai2025qwen25vl` yazar listesi “and others” ile kısaltıldı.
+- **Eksik ölçümler (model çağrısı yasak):** yokluk deneyinin 11 px'te tekrarı, görüntüsüz (E) koşu ve rakam değişimi (C) koşusu, OCR motoru karşılaştırması. Metin bunları açıkça yapılmamış diye işaretliyor.
+- Dar ekranda SVG şekillerindeki `t-xs` metinler küçük kalıyor (SVG 1 375 px'te ~281 px genişlikte). Bu, kitabın bütün SVG şekillerindeki ortak durum; viewBox 520 seçilerek 760'a göre biraz iyileştirildi.
+- Tarayıcı paneli başka editörlerle paylaşılıyordu; OJS arka plandaki sekmede çalışmadığı için kendi sekmem sınama sırasında kısa süre öne alındı, sonra önceki etkin sekme (tab-30) geri getirildi ve kendi sekmem kapatıldı.
+- Dosya iki katına çıktı (+1212 satır). Artışın çoğu: 11 §9 mülakat sorusu (~290 satır), iki OJS aracı (~280 satır), yeni SVG (~110 satır), 4 çalıştırılmış kod bloğu ve çıktıları (~150 satır), kapalı İleri ayrıntı kutuları. Ana anlatı kısa yol kutusuyla izlenebilir.
+
 ### 22 · LLM Sistemlerini Değerlendirmek
 
 - `make check`: ilk tam koşu (yazım anında) temiz geçti; kendi dosyama ait satır yok. Sonraki koşuda `check-links` Bölüm 19 ve 26'daki eksik bib anahtarları yüzünden kırmızı, `check-markdown` Bölüm 26'da, `check-suffixes` Bölüm 19/26/35'te satır gösteriyor; hiçbiri bu dosyaya ait değil. Hedefleri ayrı ayrı çalıştırdım: glossary-use, ojs (benzersiz adlar), tables, themes, numbering temiz; 22 için suffix/markdown/link satırı 0.

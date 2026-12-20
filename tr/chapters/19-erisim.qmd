@@ -1,44 +1,129 @@
 # Erişim: Üretimden Önce Arama {#sec-erisim}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 19. bölüm](../../en/chapters/19-retrieval.html). Ölçümler
-@sec-turkce-nlp'nın erişim deneyini genişletiyor — aynı 7.165 Türkçe belge
-(WMT16/17/18 Türkçe–İngilizce test kümelerinden en az sekiz kelimelik haber
-cümleleri; B koşulunun İngilizce sorguları bu cümlelerin aynı kümelerdeki
-profesyonel çevirileri), benzer bir sorgu üretim yordamı ve aynı seed (tohum).
-Ancak burada koşul başına 800, orada 1.481 sorgu var; iki bölümün seyrek
-(sparse) sayıları aynı düzeneğin yönünü karşılaştırmaya yarar, eşleştirilmiş
-bir fark için sorgu kimlikleri ve örnekleme yordamı yayımlanmalı. İki sorgu koşulu ve iki yoğun (dense)
-model bilerek kullanıldı; her birinden yalnızca birini çalıştırmanın neden
-yanlış şeyi ölçeceğini @sec-erisim-kosullar anlatıyor. Yazılım:
-`sentence-transformers` 6.0.0, `snowballstemmer` 3.1.1, NumPy 2.5.2, Python
-3.14.5.
-:::
+"TR-42 paketim nerede?" ile "Kargom gelmedi" aynı arama kutusuna yazılıyor.
+İlkinde tek bir kod aranıyor. İkincisinde aynı dert başka kelimelerle
+anlatılıyor ve doğru belgede "kargo" kelimesi hiç geçmeyebilir. İkisine de
+aynı sıralama yeter mi? (@sec-neden-nlp'deki `TR-42` vakası burada bir arama
+sorusuna dönüşüyor.)
+
+Makul bir ilk tahmin şöyle: en iyi arama yöntemini bulup her sorguya onu
+uygulamak. Ya kelimeleri eşleştiren klasik arama ya da anlamı yakalamaya
+çalışan embedding tabanlı arama. Bu bölümün ölçümleri iki tahmini de
+sarsıyor. Aynı 7.165 belgede sorgunun biçimi değişince en iyi yöntem altmış
+puandan fazla farkla yer değiştiriyor. Sezgisi basit: bir kod ya geçer ya
+geçmez, bir dert ise birçok biçimde anlatılır. Kod arayan sorgu kelime
+eşleşmesi ister; derdini anlatan sorgu anlam yakınlığı ister.
+
+@sec-cozumleme'in sonunda gördüğümüz gibi, bağlamda bulunmayan bir olguyu ne
+örnekleme ayarları ne de şema ekleyebilir. Bu bölüm o olguyu üretimden önce
+bulup getiren adımı, erişimi (retrieval) ele alıyor. Örnek alanımız bir
+üniversite kütüphanesi: çalışma saatleri, tarihe bağlı istisnalar ve aynı
+kelimeleri paylaşan ama ilgisiz duyurular. Aynı belgeler @sec-rag'de kaynak
+gösterme, @sec-cok-modlu'de fotoğraf ve PDF, @sec-llm-degerlendirme'de puanlama
+için yeniden karşınıza çıkacak.
 
 **Öğrenme hedefleri.** Bu bölümün sonunda:
 
-- bir BM25 baseline'ı (karşılaştırma modeli) kurabilir ve hangi sorgularda
-  kazandığını söyleyebilirsiniz;
-- yoğun bir retriever'ın (ilgili belgeleri bulup getiren arama bileşeni) ne
-  kattığını ve BM25 ile yoğun erişimin hedef belgeden türetilmiş iki farklı
-  sorgu koşulunda nasıl farklı sonuç verdiğini açıklayabilir, sonucu gerçek
-  kullanıcı sorgularında ayrıca sınayabilirsiniz;
-- iki retriever'ı birleştirip birleştirmeyeceğinize alışkanlıkla değil bir
-  kuralla karar verebilirsiniz;
-- yaklaşık bir indekste recall (geri çağırma) ile gecikme arasındaki dengeyi
-  belirleyen ayarı bilerek seçebilirsiniz;
-- erişim kalitesini recall@k ve nDCG ile raporlayabilir ve bunlardan hangisinin
-  aşağı akıştaki (erişimin çıktısını kullanan) sisteminizin yapabileceklerine
-  sınır çizdiğini bilebilirsiniz.
+- bir sorguya bakıp sözcüksel erişimden (BM25) mi yoğun, embedding tabanlı
+  erişimden mi yana olduğunu gerekçesiyle söyleyebilir, tahmininizi kendi
+  sorgularınızda ölçerek sınayabilirsiniz;
+- küçük bir derlemde ilk üç sonucu elle puanlayıp hedef-isabeti, recall@k,
+  MRR ve nDCG hesaplayabilir; tek ilgili belge varsayımının bu sayıları nasıl
+  değiştirdiğini açıklayabilirsiniz;
+- 7.165 belgelik deneyin iki sorgu koşulunu okuyup kazananın neden yer
+  değiştirdiğini ve birleştirmenin neden iki koşulda da güçlü sistemi
+  geçemediğini açıklayabilirsiniz;
+- iki retriever'ı (ilgili belgeleri bulup getiren arama bileşeni) birleştirip
+  birleştirmeyeceğinize, daha iyi tek sisteme karşı ölçerek karar
+  verebilirsiniz;
+- iki aşamalı bir hatta kısa liste boyutunu ve yaklaşık indeks ayarını tam
+  aramaya karşı ölçerek seçebilirsiniz;
+- vektörleri nerede tutacağınızı gecikme, güncelleme ve süzgeç (yetki, tarih)
+  gereksinimlerine bağlayabilirsiniz.
 
-## İki aile ve aralarında karar veren soru {#sec-erisim-aileler}
+::: {.callout-tip appearance="simple"}
+**İlk okuma için kısa yol.** Bölümün çekirdeği ilk dört kısım:
+
+1. [Kodla aramak ve anlamla aramak ne zaman ayrışır?](#sec-erisim-aileler):
+   kütüphane derlemi, iki oyuncak sıralama ve dört sorguluk karşılaştırma
+   aracı.
+2. [İlk üç sonuç ne kadar iyi?](#sec-erisim-metrikler): elle puanlama ve
+   metrik tablosu.
+3. [Deney](#sec-erisim-kosullar) ve [ölçümler](#sec-erisim-sonuclar): iki
+   koşulun tabloları ve bölümün en öğretici bulgusu, birleştirmenin güçlü
+   sisteme kaybetmesi.
+
+Uygulamaya geçmeden önce [yeniden sıralama](#sec-erisim-yeniden-siralama) ve
+[depo seçimi](#sec-erisim-depolama) kısımlarını da okuyun. "İleri ayrıntı"
+kutuları ile eğitim ve yaklaşık indeks kısımlarının derinliği ilk okumada
+atlanabilir; atladığınızda öğrenme hedeflerine yine ulaşırsınız.
+:::
+
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
+
+- **Deney (ölçüm).** @sec-erisim-kosullar ve @sec-erisim-sonuclar'teki
+  tablolar bu kitap için yapılmış bir deneyin çıktısı: 7.165 Türkçe belge
+  (WMT16/17/18 Türkçe–İngilizce test kümelerinden en az sekiz kelimelik haber
+  cümleleri; B koşulunun İngilizce sorguları bu cümlelerin aynı kümelerdeki
+  profesyonel çevirileri), koşul başına 800 sorgu, @sec-turkce-nlp'daki
+  deneye benzer bir sorgu üretim yordamı ve aynı seed (tohum). O bölüm aynı
+  belgelerde 1.481 sorgu kullanmıştı. İki bölümün seyrek (sparse) sayıları
+  aynı düzeneğin yönünü karşılaştırmaya yarar; eşleştirilmiş bir fark için
+  sorgu kimlikleri ve örnekleme yordamı yayımlanmalı.
+- **Deneyin yazılımı.** `sentence-transformers` 6.0.0, `snowballstemmer`
+  3.1.1, NumPy 2.5.2, Python 3.14.5. Kaydedilmeyenler: tam model kimlikleri ve
+  revizyonları, E5 ön ek kuralı, normalleştirme ayarı, BM25 $k_1$ ve $b$, RRF
+  $k$'sı, aday derinliği ve küçük harf kuralı. Deney GPU ve model ağırlığı
+  gerektirdiği için bu revizyonda yeniden çalıştırılmadı; tablolardaki
+  sayılar değiştirilmedi.
+- **Kütüphane derlemi (temsilî).** K1–K7, Bölüm 19–22'nin ortak ve kurgusal
+  derlemi; K8 ve K9 kod aramasını göstermek için bu bölümde eklendi. Derlemle
+  ilgili bütün sayılar (BM25 puanları, anlam uzayı kosinüsleri, RRF puanları,
+  metrikler) bu derlemde kod çalıştırılarak üretildi. Deneyin sonuçlarıyla
+  karıştırılmamalı.
+- **Bu revizyonda çalıştırılan kod.** Python 3.13.13, NumPy 2.5.5,
+  `snowballstemmer` 3.2.1 (deneyde 3.1.1), scikit-learn 1.10.0. Anlam uzayı
+  elle kurulmuş yedi boyutlu bir oyuncak; hiçbir model ağırlığı indirilmedi,
+  ücretli API çağrılmadı. Yaklaşık indeks örneği sentetik vektörlerle ve sabit
+  tohumla çalışıyor.
+- **Güncellik.** Kütüphane sürümleri, `pgvector` bilgisi ve bağlantılar 20
+  Aralık 2026'da kontrol edildi.
+:::
+
+## Kodla aramak ve anlamla aramak ne zaman ayrışır? {#sec-erisim-aileler}
 
 Bu bölümde *erişim* (retrieval), bir sorgu için büyük bir belge derleminden
-ilgili belgeleri bulup getirmek demek; bilgi erişiminin (information retrieval)
-kısa adı. Erişimin iki ailesi var ve zıt yönlerde hata yapıyorlar.
+ilgili belgeleri bulup getirmek demek; bilgi erişiminin (information
+retrieval) kısa adı. İki büyük aile var ve zıt yönlerde hata yapıyorlar.
+Aileleri tanımadan önce üzerinde çalışacağımız derleme bakalım.
 
-**Sözcüksel erişim** kelimeleri eşleştirir. Standart puanlama işlevi olan BM25
+| kimlik | tür | metin |
+|:--|:--|:--|
+| `K1` | eski saatler (2025–26) | Merkez Kütüphane hafta içi 08.00–22.00, cumartesi 10.00–18.00 açıktır. Pazar günü kapalıdır. |
+| `K2` | güncel saatler (2026–27 güz) | 2026–2027 güz döneminden itibaren Merkez Kütüphane hafta içi 08.00–23.00, cumartesi 10.00–20.00, pazar 12.00–18.00 açıktır. |
+| `K3` | istisna: sınav haftası | Final sınav haftasında (4–17 Ocak 2027) Merkez Kütüphane 7 gün 24 saat açıktır. |
+| `K4` | istisna: bayram | Ramazan Bayramı'nın birinci ve ikinci günü Merkez Kütüphane kapalıdır; arife günü 13.00'te kapanır. |
+| `K5` | çeldirici: başka kütüphane | Mühendislik Fakültesi Kütüphanesi cumartesi ve pazar kapalıdır. |
+| `K6` | çeldirici: sözcük örtüşmesi | Yemekhane cumartesi 11.30–14.00 saatleri arasında açıktır. |
+| `K7` | çeldirici: konu yakın | Ödünç alınan kitaplar 15 gün içinde iade edilmelidir; süre bir kez uzatılabilir. |
+| `K8` | oda bilgisi (bu bölümün eki) | MK-204 grup çalışma odası 4 kişiliktir; rezervasyonla kullanılır. |
+| `K9` | oda bilgisi (bu bölümün eki) | MK-201 grup çalışma odası 2 kişiliktir; rezervasyonla kullanılır. |
+
+: Kurgusal bir üniversitenin kütüphane derlemi (temsilî). K1–K7, Bölüm 19–22'nin ortak derlemi; K8 ve K9 kod aramasını göstermek için bu bölümde eklendi. {tbl-colwidths="[10,24,66]"}
+
+Ana soru: **"Kütüphane cumartesi kaçta kapanıyor?"** Doğru cevap K2'de:
+20.00. K1 aynı soruya geçen yılın cevabını veriyor (18.00). K3 ve K4 tarihe
+bağlı istisnalar; K5 başka bir kütüphaneyi, K6 yemekhaneyi, K7 ödünç
+kurallarını anlatıyor.
+
+**Okumaya devam etmeden önce tahmin edin.** Kelime eşleştiren bir arama bu
+soruya hangi belgeyi birinci getirir? Anlama bakan bir arama hangisini?
+
+### Sözcüksel erişim: ortak terimleri saymak
+
+**Sözcüksel erişim** sorgu ile belgede ortak geçen terimleri sayar. Standart
+puanlama işlevi olan [BM25](#gloss-bm25){#term-bm25 .term-ref}
 [@robertson2009probabilistic], sezgi düzeyinde @sec-metin-veri'nin TF-IDF'inin
 önemli iki düzeltmeyle donatılmış hâlidir (kuramsal olarak ise olasılıksal
 ilgililik çerçevesinden türetilir). Birincisi, terim frekansı **doyuma
@@ -46,79 +131,595 @@ ulaşır**: bir kelimenin onuncu geçişi ikincisinden çok daha az katkı verir
 $k_1$ bu doyumun ne kadar çabuk geldiğini ayarlar. İkincisi, belge uzunluğu
 normalleştirilir: uzun bir belge, her şeyi daha bol içerdiği için kazanmaz ve
 $b$ bu düzeltmenin gücünü ayarlar ($b = 0$ kapatır, $b = 1$ tam uygular).
-(Formülü ve sayısal bir örneği @sec-erisim-mulakat veriyor.)
+Nadir terimler de IDF (ters belge frekansı) sayesinde daha çok ağırlık alır.
 
-Hızlıdır, tam sözcüksel eşleşme anlamında kesindir (ilgililik anlamında değil),
-yorumlanabilirdir ve ayrı bir model eğitimi gerektirmez; ama indekslenen
-belgelerde karşılığı olmayan bir sorgu terimi tek başına bir eşleşme
-sağlayamaz.
+::: {#gloss-bm25 .column-margin .term-gloss}
+**BM25** — sözcüksel aramanın standart puanlama işlevi. Sorgu terimlerinin
+belgedeki sıklığını doyuma ulaşan bir eğriyle, nadirliğini IDF ile, belge
+uzunluğunu da bir düzeltmeyle hesaba katar. Melez arama sistemlerinin
+sözcüksel yarısı çoğunlukla budur. [↩](#term-bm25){.term-back}
+:::
 
-**Yoğun erişim** anlama yakınlığı eşleştirmeye çalışır. Bir
+Türkçede bir sorun daha var: "kapanıyor", "kapanır" ve "kapalıdır" aynı
+fiilin farklı biçimleri. Eşleşmeyi artırmak için sözcükler
+[gövdeleme](#gloss-stemming){#term-stemming .term-ref} (stemming) ile
+kurallara göre kırpılır; @sec-turkce-nlp-erisim bunun Türkçe aramada ne kadar
+fark yarattığını ölçmüştü.
+
+::: {#gloss-stemming .column-margin .term-gloss}
+**stemming** (gövdeleme) — sözcüğün sonundaki ekleri kurallarla kırpmak.
+Çıkan gövde gerçek bir kök ya da sözlük biçimi olmak zorunda değildir:
+Snowball, "kütüphane" sözcüğünü `kütüpha` biçimine kırpar. Amaç, aynı sözcüğün çekimlerini
+aynı terime düşürmektir. [↩](#term-stemming){.term-back}
+:::
+
+BM25 hızlıdır, tam sözcüksel eşleşme anlamında kesindir, yorumlanabilirdir ve
+ayrı bir model eğitimi gerektirmez. Buna karşılık indekslenen belgelerde
+karşılığı olmayan bir sorgu terimi tek başına eşleşme sağlayamaz. Aşağıdaki
+kod BM25'i dokuz belgelik derlemde sıfırdan kuruyor ve üç sorguyu puanlıyor:
+
+```python
+import math, re
+import snowballstemmer
+
+kok = snowballstemmer.stemmer("turkish")
+
+def tr_lower(s):
+    return s.replace("I", "ı").replace("İ", "i").lower()
+
+DURAK = {"ve", "ile", "de", "da", "mi", "mı", "bir", "en", "ne", "kaç", "kadar", "arasında"}
+
+def terimler(metin):
+    metin = re.sub(r"['’][a-zçğıöşü]+", "", tr_lower(metin))   # kesme işaretinden sonrasını at
+    sozcukler = re.findall(r"[a-zçğıöşü0-9]+(?:-[a-zçğıöşü0-9]+)*", metin)
+    govdeler = [kok.stemWord(s) for s in sozcukler if s not in DURAK and not s.isdigit()]
+    return [g for g in govdeler if g not in DURAK]
+
+derlem = {   # temsilî kütüphane derlemi; K8 ve K9 bu bölümün eki
+    "K1": "Merkez Kütüphane hafta içi 08.00–22.00, cumartesi 10.00–18.00 açıktır. Pazar günü kapalıdır.",
+    "K2": "2026–2027 güz döneminden itibaren Merkez Kütüphane hafta içi 08.00–23.00, cumartesi 10.00–20.00, pazar 12.00–18.00 açıktır.",
+    "K3": "Final sınav haftasında (4–17 Ocak 2027) Merkez Kütüphane 7 gün 24 saat açıktır.",
+    "K4": "Ramazan Bayramı'nın birinci ve ikinci günü Merkez Kütüphane kapalıdır; arife günü 13.00'te kapanır.",
+    "K5": "Mühendislik Fakültesi Kütüphanesi cumartesi ve pazar kapalıdır.",
+    "K6": "Yemekhane cumartesi 11.30–14.00 saatleri arasında açıktır.",
+    "K7": "Ödünç alınan kitaplar 15 gün içinde iade edilmelidir; süre bir kez uzatılabilir.",
+    "K8": "MK-204 grup çalışma odası 4 kişiliktir; rezervasyonla kullanılır.",
+    "K9": "MK-201 grup çalışma odası 2 kişiliktir; rezervasyonla kullanılır.",
+}
+belge = {k: terimler(v) for k, v in derlem.items()}
+N = len(belge)
+ort_uzunluk = sum(len(t) for t in belge.values()) / N
+
+def bm25(sorgu, k1=1.2, b=0.75):
+    puan = {}
+    for kimlik, t in belge.items():
+        s = 0.0
+        for w in dict.fromkeys(terimler(sorgu)):          # her sorgu terimi bir kez
+            if w not in t:
+                continue
+            n = sum(w in tt for tt in belge.values())     # w kaç belgede geçiyor
+            idf = math.log(1 + (N - n + 0.5) / (n + 0.5))
+            f = t.count(w)
+            s += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(t) / ort_uzunluk))
+        puan[kimlik] = s
+    return sorted(puan.items(), key=lambda x: -x[1])
+
+for sorgu in ["Kütüphane cumartesi kaçta kapanıyor?",
+              "Cumartesi akşam ders çalışabileceğim bir yer açık mı?",
+              "MK-204 kaç kişilik?"]:
+    print(sorgu, terimler(sorgu))
+    print("   ", " | ".join(f"{k} {p:.2f}" for k, p in bm25(sorgu) if p > 0))
+```
+
+```text
+Kütüphane cumartesi kaçta kapanıyor? ['kütüpha', 'cumartes', 'kapanıyor']
+    K1 1.53 | K2 1.46 | K6 1.01 | K5 0.89 | K3 0.76 | K4 0.70
+Cumartesi akşam ders çalışabileceğim bir yer açık mı? ['cumartes', 'akşa', 'ders', 'çalışabilecek', 'yer', 'açık']
+    K6 2.01 | K1 1.53 | K2 1.46 | K5 0.89 | K3 0.76
+MK-204 kaç kişilik? ['mk-204', 'kişilik']
+    K8 3.48 | K9 1.47
+```
+
+Çıktıdan üç şey okunuyor. Birincisi, ana soruda eski K1 güncel K2'nin önünde.
+İkisi de "kütüphane" ve "cumartesi" terimlerini içeriyor; K1 bir terim daha
+kısa olduğu için uzunluk düzeltmesi onu biraz öne alıyor. BM25 bir belgenin
+hangi döneme ait olduğunu bilmez. İkincisi, yemekhane duyurusu K6 ana soruda
+üçüncü, ikinci sorguda birinci. "Cumartesi" ve "açık" terimlerini paylaşıyor
+ve derlemin en kısa belgesi. "Ders çalışmak" hiçbir belgede aynı biçimde
+geçmediği için puana bir şey katmıyor. Üçüncüsü, kod sorgusunda BM25 kararlı:
+`mk-204` terimi yalnız K8'de geçiyor ve IDF'i yüksek.
+
+::: {.column-margin}
+Gövdeleyici kusursuz değil. Sorgudaki "kapanıyor" `kapanıyor` olarak kalıyor,
+K4'teki "kapanır" ise `kapanır`; ikisi eşleşmiyor. K5'teki "Kütüphanesi"
+`kütüphanes` biçimine iniyor ve sorgudaki `kütüpha` ile buluşmuyor; K5 yalnız
+"cumartesi" terimiyle puan alıyor. Sonuç raporlarken gövdeleyicinin sürümünü
+de yazın.
+:::
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: BM25 formülü ve doyum
+
+Puanlama işlevi, uzunluk düzeltmeli ve doyuma ulaşan bir terim frekansıyla
+çarpılmış IDF'tir:
+
+$$
+\text{BM25}(q,d) = \sum_{t \in q} \text{IDF}(t) \cdot
+\frac{f_{t,d}\,(k_1+1)}{f_{t,d} + k_1\left(1 - b + b\,\frac{|d|}{\text{avgdl}}\right)}
+$$
+
+Burada $f_{t,d}$, $t$ teriminin $d$ belgesinde kaç kez geçtiği; $|d|$ belgenin
+terim sayısı, avgdl ise derlemdeki ortalama belge uzunluğudur (yukarıdaki
+derlemde 8,1 terim). IDF genellikle, $N$ belgenin $n_t$ tanesinde $t$
+geçiyorsa $\log\frac{N - n_t + 0{,}5}{n_t + 0{,}5}$ olarak alınır. Lucene ve
+yukarıdaki kod, negatife düşmesin diye logaritmanın içine 1 ekler:
+$\log(1 + \frac{N - n_t + 0{,}5}{n_t + 0{,}5})$. Bu, BM25'in yaygın bir
+biçimi; varyantlar farklı IDF'ler kullanır. Bir sonucu raporlarken
+uygulamanızın tam IDF tanımını, tokenization'ını ve $k_1$, $b$ değerlerini
+verin. Yaygın varsayılanlar $k_1 \approx 1{,}2$–$2{,}0$ ve $b = 0{,}75$'tir.
+
+**Doyum neden var?** @sec-metin-veri'nin ham sayımlı TF-IDF'inde bir terimin
+onuncu geçişi birincisi kadar sayılır. Burada ise terim frekansı çarpanı
+hiçbir zaman $k_1+1$'i aşamaz ve $k_1$ bu üst sınıra ne kadar hızlı
+yaklaşılacağını belirler. $|d|/\text{avgdl} = 1$ ve $k_1 = 1{,}2$ alırsak üç
+kez geçen bir kelime $1{,}57 \times$ IDF, yirmi kez geçen bir kelime
+$2{,}08 \times$ IDF katkı verir. Sıklık yaklaşık yedi katına çıkarken katkı
+yalnızca üçte bir artar. Doyum aşırı tekrarın katkısını sınırlar; yine de
+toplam sıralama IDF'ye ve diğer sorgu terimlerine bağlıdır.
+
+**Uzunluk düzeltmesi.** $b$, uzunluk normalleştirmesini iki uç arasında
+ayarlar: $b = 0$ düzeltmeyi kapatır, $b = 1$ formüldeki normalleştirmeyi tam
+uygular. Bu, uzunluğun etkisinin sıfırlanması demek değildir. Yukarıdaki
+derlemde K6 dört terimle en kısa belge; $b = 0{,}75$ ile aynı iki terimi
+paylaşan daha uzun belgelerin önüne geçiyor. `scikit-learn`'deki
+`sublinear_tf`, aynı doyum fikrinin kaba bir hâlidir.
+:::
+
+### Yoğun erişim: anlama yakınlık
+
+**Yoğun erişim** anlam yakınlığını eşleştirmeye çalışır. Bir
 [bi-encoder](#gloss-bi-encoder){#term-bi-encoder .term-ref} (çift kodlayıcı)
 [@karpukhin2020dense] sorguları ve belgeleri ayrı ayrı aynı uzaya gömer;
 böylece belgeler bir kez kodlanıp vektör benzerliğiyle (genellikle
-@sec-gommeler'teki kosinüs benzerliğiyle) aranabilir. Uygun biçimde eğitilmiş bir
-model, aynı şeyin başka sözcüklerle söylenişini, eş anlamlıları ve — bu bölümün
-bir koşulunda görüleceği gibi — farklı dillerdeki ilgili metinleri
-yakınlaştırabilir. Buna karşılık eğitilmiş bir model ister, bir parça
-numarasında tam eşleşmeyi garanti edemez ve kusurlarını açıklamak zordur.
-
-Adlar temsillerin biçiminden gelir. Sözcüksel indeksler, sözlük boyutunda (on
-binlerce terim) bir uzayda yalnızca az sayıda eşleşen terime dayanır; bu yüzden
-sözcüksel erişime *seyrek* erişim denir (BM25 çoğu uygulamada açık bir belge
-vektörü olarak tutulmaz, ters indeksle hesaplanır). Embedding tabanlı erişim ise
-genellikle sabit ve görece düşük boyutlu (yüzlerce ile birkaç bin arası)
-vektörler kullanır; bu yüzden *yoğun* erişim.
+@sec-gommeler'teki kosinüs benzerliğiyle) aranabilir. Uygun biçimde
+eğitilmiş bir model, aynı şeyin başka sözcüklerle söylenişini, eş
+anlamlıları ve bu bölümün bir koşulunda görüleceği gibi farklı dillerdeki
+ilgili metinleri yakınlaştırabilir. Buna karşılık eğitilmiş bir model ister,
+bir oda ya da sipariş kodunda tam eşleşmeyi garanti edemez ve kusurlarını
+açıklamak zordur.
 
 ::: {#gloss-bi-encoder .column-margin .term-gloss}
-**bi-encoder** (çift kodlayıcı) — sorgu ve belge bağımsız kodlanır, böylece her
-belge önceden gömülebilir ve arama bir vektör aramasıdır. Ölçeklenmesini
+**bi-encoder** (çift kodlayıcı) — sorgu ve belge bağımsız kodlanır, böylece
+her belge önceden gömülebilir ve arama bir vektör aramasıdır. Ölçeklenmesini
 sağlayan da, çapraz kodlayıcıya kıyasla doğruluğunu sınırlayan da bu
 bağımsızlıktır. [↩](#term-bi-encoder){.term-back}
 :::
 
-Sözcüksel ve yoğun erişimin göreli başarısı sorgu türüne bağlı. Aşağıdaki iki
-yapay sorgu koşulu, aynı derlemde bu farkın ne kadar büyüyebileceğini
-gösteriyor.
+Gerçek bir embedding modeli yüzlerce boyutu veriden öğrenir. Mekanizmayı
+görmek için elle kurulmuş yedi boyutlu bir oyuncak uzay yeter. Her sözcük
+başı birkaç kavram boyutuna ağırlık veriyor, bir metnin vektörü bu
+ağırlıkların toplamı, benzerlik de kosinüs. Ağırlıkları biz seçtik; hiçbir
+model kullanılmadı.
 
-**Neye bakacağız.** Önce deney; bir değil iki sorgu koşuluna ihtiyaç duyuyor,
-çünkü tek bir koşul sorgu formatını ölçüp faturayı modele keserdi. Sonra
-sonuçlar: hedef belgeden türetilmiş bu iki koşulda aynı iki sistem altmış puan
-farkla yer değiştiriyor ve sık önerilen melez birleştirme (burada RRF),
-birleştirdiği iki sistemden daha iyi olanın 32,8 ile 46,8 puan gerisinde
-kalıyor (zayıf olanı ise iki koşulda da 26–27 puan geçiyor). Sonra yoğun bir
-retriever'ın nasıl eğitildiği; zor negatiflerin büyük rol oynadığı yer. Sonra
-yeniden sıralama, yaklaşık indeks ve dört metrik; bunlardan biri belirli
-koşullarda aşağı akışa bir sınır çiziyor. Ve son olarak
-vektörlerin nereye konacağı.
+```python
+# Önceki bloğun devamı: re, tr_lower ve derlem oradan geliyor.
+import numpy as np
+
+BOYUT = ["kurum", "zaman", "hafta sonu", "yemek", "ödünç", "özel gün", "oda"]
+# Sözcük başı → boyut ağırlıkları. Elle seçildi; gerçek bir model bunları veriden öğrenir.
+KAVRAM = {
+    "kütüphane": {"kurum": 1}, "merkez": {"kurum": .3}, "fakülte": {"kurum": .3},
+    "kitap": {"kurum": .6, "ödünç": .6}, "ödünç": {"kurum": .4, "ödünç": 1},
+    "iade": {"ödünç": 1}, "süre": {"zaman": .6, "ödünç": .4}, "uzat": {"zaman": .3, "ödünç": .5},
+    "cumartesi": {"hafta sonu": 1}, "pazar": {"hafta sonu": 1},
+    "hafta": {"hafta sonu": .3},
+    "açık": {"zaman": 1}, "kapal": {"zaman": 1}, "kapan": {"zaman": 1}, "kaçta": {"zaman": 1},
+    "saat": {"zaman": .8}, "gün": {"zaman": .3}, "akşam": {"zaman": .5}, "yemek": {"yemek": 1},
+    "sınav": {"özel gün": 1}, "final": {"özel gün": .8}, "bayram": {"özel gün": 1}, "arife": {"özel gün": .8},
+    "oda": {"oda": 1}, "kişilik": {"oda": .8}, "rezervasyon": {"oda": .6}, "grup": {"oda": .3},
+    "ders": {"kurum": .6}, "çalış": {"kurum": .3, "oda": .3},
+}
+
+def vektor(metin):
+    v = np.zeros(len(BOYUT))
+    for s in re.findall(r"[a-zçğıöşü0-9-]+", tr_lower(metin)):
+        eslesen = [k for k in KAVRAM if s.startswith(k)]
+        if eslesen:                                   # en uzun sözcük başını kullan
+            for boyut, w in KAVRAM[max(eslesen, key=len)].items():
+                v[BOYUT.index(boyut)] += w
+    return v
+
+def anlam(sorgu):
+    q = vektor(sorgu)
+    puan = {}
+    for kimlik, metin in derlem.items():
+        d = vektor(metin)
+        payda = np.linalg.norm(q) * np.linalg.norm(d)
+        puan[kimlik] = float(q @ d / payda) if payda else 0.0   # kosinüs benzerliği
+    return sorted(puan.items(), key=lambda x: -x[1])
+
+for sorgu in ["Kütüphane cumartesi kaçta kapanıyor?",
+              "Cumartesi akşam ders çalışabileceğim bir yer açık mı?",
+              "MK-204 kaç kişilik?"]:
+    print(sorgu)
+    print("   ", " | ".join(f"{k} {p:.3f}" for k, p in anlam(sorgu)))
+```
+
+```text
+Kütüphane cumartesi kaçta kapanıyor?
+    K1 0.956 | K5 0.837 | K6 0.820 | K2 0.809 | K4 0.776 | K3 0.771 | K7 0.362 | K8 0.041 | K9 0.041
+Cumartesi akşam ders çalışabileceğim bir yer açık mı?
+    K1 0.970 | K5 0.886 | K2 0.864 | K6 0.793 | K3 0.739 | K4 0.728 | K7 0.346 | K8 0.190 | K9 0.190
+MK-204 kaç kişilik?
+    K8 0.995 | K9 0.995 | K1 0.000 | K2 0.000 | K3 0.000 | K4 0.000 | K5 0.000 | K6 0.000 | K7 0.000
+```
+
+Anlam uzayı da ana soruda eski K1'i birinci koyuyor (0,956); K2 dördüncü.
+K1'de hem "açıktır" hem "kapalıdır" geçtiği için zaman boyutu daha güçlü. Bu
+uzay da belgenin dönemini bilmiyor. İkinci sorguda ise BM25'in düştüğü
+tuzaktan kaçıyor: "ders" ve "çalış" kurum boyutuna katkı veriyor, yemekhane bu
+boyutta sıfır olduğu için dördüncüye iniyor.
+
+K7 iki yöntemin farkını en açık gösteren belge. Sorguyla hiçbir terimi
+paylaşmıyor ve BM25 ona sıfır veriyor; anlam uzayı ise 0,36 veriyor, çünkü
+konu yakınlığı (kurum, zaman) bir puan getiriyor. Bu küçük uzayda K7 üst
+sıralara çıkmıyor. Zengin bir gerçek modelde ise konusu yakın ama soruyu
+cevaplamayan belgeler ilk beşe girebilir. Yoğun erişimin gücü de riski de aynı
+yerden geliyor. Kod sorgusunda ise anlam uzayı çaresiz: kod hiçbir boyuta
+karşılık gelmiyor ve K8 ile K9 aynı vektöre düşüyor (0,995 ve 0,995).
+
+Adlar temsillerin biçiminden gelir. Sözcüksel indeksler, sözlük boyutunda (on
+binlerce terim) bir uzayda yalnızca az sayıda eşleşen terime dayanır; bu
+yüzden sözcüksel erişime *seyrek* erişim denir (BM25 çoğu uygulamada açık bir
+belge vektörü olarak tutulmaz, ters indeksle hesaplanır). Embedding tabanlı
+erişim ise genellikle sabit ve görece düşük boyutlu (yüzlerce ile birkaç bin
+arası) vektörler kullanır; bu yüzden *yoğun* erişim.
+
+### Aynı sorgu, iki sıralama
+
+Aşağıdaki araçta dört sorgu var. Her birinde önce soruyu cevaplayın; iki
+sıralama ve açıklama tahmininizden sonra açılır. Araç kendi başına hesap
+yapmıyor: puanlar yukarıdaki iki kod bloğunun aynı derlemdeki çıktısı.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Kodla mı, anlamla mı? Aynı sorguda iki sıralama (temsilî derlem)</div>
+```
+
+```{ojs}
+//| echo: false
+erisimSorgular = [
+  {q: "Kütüphane cumartesi kaçta kapanıyor?", dogruBelge: "K2", terim: ["kütüpha", "cumartes", "kapanıyor"], qvek: [1.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+   bm25: {K1: 1.53, K2: 1.46, K3: 0.76, K4: 0.7, K5: 0.89, K6: 1.01, K7: 0.0, K8: 0.0, K9: 0.0},
+   es: {K1: ["kütüpha", "cumartes"], K2: ["kütüpha", "cumartes"], K3: ["kütüpha"], K4: ["kütüpha"], K5: ["cumartes"], K6: ["cumartes"]},
+   anlam: {K1: 0.956, K2: 0.809, K3: 0.771, K4: 0.776, K5: 0.837, K6: 0.82, K7: 0.362, K8: 0.041, K9: 0.041},
+   soru: "İki sıralamada da birinci gelen belge hangisi?",
+   secenekler: ["K1 · eski saatler", "K2 · güncel saatler", "K5 · başka kütüphane", "K6 · yemekhane"], dogru: 0,
+   aciklama: "İki yöntem de K1'i birinci koyuyor. BM25 için K1 ile K2 aynı iki terimi (kütüphane, cumartesi) içeriyor; K1 bir terim daha kısa olduğu için önde. Anlam uzayında K1'de hem “açıktır” hem “kapalıdır” geçtiği için zaman boyutu daha güçlü. İkisi de belgenin hangi döneme ait olduğunu bilmiyor; en üstte 18.00 diyen eski belge var. Bunu sıralama çözemez; yürürlük tarihi gibi bir üstveri ya da cevabı yazan aşama çözer."},
+  {q: "Cumartesi akşam ders çalışabileceğim bir yer açık mı?", dogruBelge: "K2", terim: ["cumartes", "akşa", "ders", "çalışabilecek", "yer", "açık"], qvek: [0.9, 1.5, 1.0, 0.0, 0.0, 0.0, 0.3],
+   bm25: {K1: 1.53, K2: 1.46, K3: 0.76, K4: 0.0, K5: 0.89, K6: 2.01, K7: 0.0, K8: 0.0, K9: 0.0},
+   es: {K1: ["cumartes", "açık"], K2: ["cumartes", "açık"], K3: ["açık"], K5: ["cumartes"], K6: ["cumartes", "açık"]},
+   anlam: {K1: 0.97, K2: 0.864, K3: 0.739, K4: 0.728, K5: 0.886, K6: 0.793, K7: 0.346, K8: 0.19, K9: 0.19},
+   soru: "Yemekhane duyurusunu (K6) hangi sıralama birinci koyar?",
+   secenekler: ["Yalnız BM25", "Yalnız anlam uzayı", "İkisi de", "Hiçbiri"], dogru: 0,
+   aciklama: "BM25'te K6 birinci: sorguyla “cumartesi” ve “açık” terimlerini paylaşıyor ve derlemin en kısa belgesi; uzunluk düzeltmesi kısa belgeyi ödüllendiriyor. “Ders çalışmak” hiçbir belgede aynı biçimde geçmediği için BM25'e bir şey katmıyor. Anlam uzayında “ders” ve “çalış” kurum boyutuna katkı veriyor; yemekhane bu boyutta sıfır olduğu için dördüncüye iniyor. Yine de birinci sırada eski K1 duruyor."},
+  {q: "Bayramda kütüphane açık mı?", dogruBelge: "K4", terim: ["bayra", "kütüpha", "açık"], qvek: [1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+   bm25: {K1: 1.53, K2: 1.46, K3: 1.53, K4: 2.35, K5: 0.0, K6: 1.01, K7: 0.0, K8: 0.0, K9: 0.0},
+   es: {K1: ["kütüpha", "açık"], K2: ["kütüpha", "açık"], K3: ["kütüpha", "açık"], K4: ["bayra", "kütüpha"], K6: ["açık"]},
+   anlam: {K1: 0.593, K2: 0.47, K3: 0.978, K4: 0.963, K5: 0.513, K6: 0.454, K7: 0.331, K8: 0.057, K9: 0.057},
+   soru: "Bayram istisnasını (K4) hangi sıralama birinci koyar?",
+   secenekler: ["Yalnız BM25", "Yalnız anlam uzayı", "İkisi de", "Hiçbiri"], dogru: 0,
+   aciklama: "“Bayram” yalnız K4'te geçiyor; nadir bir terim olduğu için IDF'i yüksek ve BM25 K4'ü açık farkla öne koyuyor. Anlam uzayımızda bayram ile sınav haftası aynı “özel gün” boyutunu paylaşıyor; K3'ün (sınav haftası) boyut oranları sorguya biraz daha yakın olduğu için K3, K4'ü az farkla geçiyor (0,978'e 0,963). Yoğun bir temsil, ilişkili ama farklı iki istisnayı birbirine yaklaştırabilir."},
+  {q: "MK-204 kaç kişilik?", dogruBelge: "K8", terim: ["mk-204", "kişilik"], qvek: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8],
+   bm25: {K1: 0.0, K2: 0.0, K3: 0.0, K4: 0.0, K5: 0.0, K6: 0.0, K7: 0.0, K8: 3.48, K9: 1.47},
+   es: {K8: ["mk-204", "kişilik"], K9: ["kişilik"]},
+   anlam: {K1: 0.0, K2: 0.0, K3: 0.0, K4: 0.0, K5: 0.0, K6: 0.0, K7: 0.0, K8: 0.995, K9: 0.995},
+   soru: "Anlam uzayı MK-204 odasını (K8) MK-201 odasından (K9) ne kadar ayırıyor?",
+   secenekler: ["Açık farkla (0,3'ten fazla)", "Çok az (0,05'ten az)", "Hiç ayıramıyor, puanlar eşit"], dogru: 2,
+   aciklama: "Kod, anlam uzayında hiçbir boyuta karşılık gelmiyor ve iki oda duyurusu kod ile kapasite dışında aynı sözcüklerden oluşuyor. İki belge aynı vektöre düşüyor, puanlar eşit (0,995); K8'in listede önde görünmesi yalnızca eşitlikte belge sırasının korunmasından. BM25 ise “mk-204” terimini tek bir belgede bulduğu için K8'i iki kattan fazla puanla öne koyuyor (3,48'e 1,47). Açılıştaki TR-42 aramasının kütüphanedeki karşılığı bu. Gerçek yoğun modeller kodu tümüyle yok saymaz, ama kod gibi nadir dizgileri ayırt edeceklerinin güvencesi yoktur."}
+]
+```
+
+```{ojs}
+//| echo: false
+erisimKart = (d, tahmin) => {
+  const etiket = {K1: "eski saatler", K2: "güncel saatler", K3: "sınav haftası", K4: "bayram",
+    K5: "başka kütüphane", K6: "yemekhane", K7: "ödünç süresi", K8: "MK-204 odası", K9: "MK-201 odası"};
+  const boyut = ["kurum", "zaman", "hafta sonu", "yemek", "ödünç", "özel gün", "oda"];
+  const sayi = (x, n) => x.toFixed(n).replace(".", ",");
+  const gorulen = d.qvek.map((v, i) => v > 0 ? `${boyut[i]} ${sayi(v, 1)}` : null)
+    .filter(Boolean).join(" · ");
+  const ust = `<div style="font-size:0.88rem;line-height:1.5;margin:0.3rem 0 0.5rem 0">` +
+    `<div><b>BM25'in gördüğü terimler:</b> <code>${d.terim.join(" · ")}</code></div>` +
+    `<div><b>Anlam uzayının gördüğü boyutlar:</b> ${gorulen || "hiçbiri"}</div></div>`;
+  if (tahmin === null) {
+    return ust + `<p style="font-size:0.88rem;color:var(--fig-muted);margin:0">` +
+      `İki sıralama ve açıklama, tahmininizi işaretledikten sonra açılır.</p>`;
+  }
+  const sutun = (baslik, puan, renk, basamak, ek) => {
+    const sirali = Object.entries(puan).filter(([, p]) => p > 0)
+      .sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const tepe = sirali.length ? sirali[0][1] : 1;
+    const satir = ([k, p], i) => {
+      const dogru = k === d.dogruBelge;
+      const cerceve = dogru ? "border:2px solid var(--fig-warm)" : "border:1px solid var(--fig-border)";
+      const not = ek && ek(k) ? `<div style="font-size:0.78rem;color:var(--fig-muted)">${ek(k)}</div>` : "";
+      return `<div style="padding:0.25rem 0.4rem;margin-bottom:0.25rem;border-radius:6px;font-size:0.85rem;${cerceve}">` +
+        `<div style="display:flex;justify-content:space-between;gap:0.4rem">` +
+        `<span>${i + 1}. <b>${k}</b> ${etiket[k]}${dogru ? " ★ doğru belge" : ""}</span>` +
+        `<span style="font-variant-numeric:tabular-nums">${sayi(p, basamak)}</span></div>` +
+        `<div style="height:6px;margin-top:3px;border-radius:2px;background:${renk};width:${(100 * p / tepe).toFixed(1)}%"></div>` +
+        not + `</div>`;
+    };
+    return `<div style="flex:1 1 220px;min-width:0">` +
+      `<div style="font-weight:600;font-size:0.88rem;margin-bottom:0.3rem">${baslik}</div>` +
+      sirali.map(satir).join("") + `</div>`;
+  };
+  const sonuc = tahmin === "Tahmin etmeden göster" ? "" :
+    d.secenekler.indexOf(tahmin) === d.dogru
+      ? `<p style="margin:0.3rem 0 0.5rem 0"><b>Tahmininiz doğru.</b></p>`
+      : `<p style="margin:0.3rem 0 0.5rem 0"><b>Tahmininiz:</b> ${tahmin}. <b>Doğru cevap:</b> ${d.secenekler[d.dogru]}.</p>`;
+  return ust + sonuc +
+    `<div style="display:flex;flex-wrap:wrap;gap:0.8rem">` +
+    sutun("BM25 sıralaması", d.bm25, "var(--fig-navy)", 2,
+          k => d.es[k] ? "eşleşen terimler: " + d.es[k].join(", ") : "") +
+    sutun("Anlam uzayı sıralaması", d.anlam, "var(--fig-accent)", 3, null) + `</div>` +
+    `<p style="font-size:0.88rem;line-height:1.55;margin:0.6rem 0 0.2rem 0">${d.aciklama}</p>`;
+}
+```
+
+```{ojs}
+//| echo: false
+viewof erisimSorgu = Inputs.radio(erisimSorgular.map(d => d.q),
+  {label: "Sorgu", value: erisimSorgular[0].q})
+```
+
+```{ojs}
+//| echo: false
+erisimSecili = erisimSorgular.find(d => d.q === erisimSorgu)
+```
+
+```{ojs}
+//| echo: false
+md`**Soru.** ${erisimSecili.soru}`
+```
+
+```{ojs}
+//| echo: false
+viewof erisimTahmin = Inputs.radio([...erisimSecili.secenekler, "Tahmin etmeden göster"],
+  {label: "Tahmininiz", value: null})
+```
+
+```{ojs}
+//| echo: false
+erisimGorunum = {
+  const kutu = document.createElement("div");
+  kutu.innerHTML = erisimKart(erisimSecili, erisimTahmin);
+  return kutu;
+}
+```
+:::
+
+Dört sorgudan çıkan desen şu:
+
+| sorgu türü | örnek | BM25 | anlam uzayı |
+|:--|:--|:--|:--|
+| kod | MK-204 kaç kişilik? | doğru odayı açık farkla buluyor | iki odayı ayıramıyor |
+| başka sözcüklerle anlatılan ihtiyaç | Cumartesi akşam ders çalışabileceğim bir yer açık mı? | yemekhaneye kanıyor | yemekhaneyi geri itiyor |
+| nadir terim | Bayramda kütüphane açık mı? | bayram istisnasını buluyor | sınav haftasıyla karıştırıyor |
+| ana soru | Kütüphane cumartesi kaçta kapanıyor? | eski belge birinci | eski belge birinci |
+
+: Temsilî derlemde iki oyuncak sıralamanın davranışı; dört sorgu, dokuz belge {tbl-colwidths="[18,32,25,25]"}
+
+İki yöntemin de çözemediği bir sorun kalıyor: K1 ile K2 çatışıyor ve ikisi de
+eski belgeyi öne koyuyor. Bu sorunu sıralama çözemez. Belgenin yürürlük
+tarihi gibi bir üstveriyle süzgeç (@sec-erisim-depolama) ya da cevabı yazan
+aşamanın çatışmayı fark etmesi (@sec-rag) gerekir.
+
+**Bölümün yolu.** Önce bu küçük derlemde ilk üç sonucu elle puanlayıp erişim
+metriklerini kuracağız. Sonra aynı soruyu büyük ölçekte soran deneye
+geçeceğiz: 7.165 belge, iki sorgu koşulu, iki yoğun model. Hedef belgeden
+türetilmiş bu iki koşulda aynı iki sistem altmış puandan fazla farkla yer
+değiştiriyor. Sık önerilen melez birleştirme (burada RRF) ise birleştirdiği
+iki sistemden daha iyi olanın 32,8 ve 46,8 puan gerisinde kalıyor; zayıf
+olanı iki koşulda da 26–27 puan geçiyor. Ardından yeniden sıralama, yoğun bir
+retriever'ın eğitimi, yaklaşık indeks ve vektörlerin nerede tutulacağı
+geliyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Yoğun erişimin başarısı modele ve sorgu dağılımına göre ölçülmeli.
-- Sonuçları gerçek kullanıcı sorgularına taşımadan önce model ön eklerini ve
-  ilgililik yargılarını doğrulamak gerekiyor.
+- Kütüphane derlemi dokuz belgelik ve temsilî. Puanlar bu belgelere özgü;
+  derlem değişirse IDF ve ortalama uzunluk da değişir.
+- Oyuncak anlam uzayı yalnızca mekanizmayı gösterir. Gerçek bir modelin bu
+  belgelerde ne yapacağını söylemez ve deneydeki yoğun modellerin yerine
+  geçmez.
+- Yoğun erişimin başarısı modele ve sorgu dağılımına göre ölçülmeli; sonuçları
+  gerçek kullanıcı sorgularına taşımadan önce model ön eklerini ve ilgililik
+  yargılarını doğrulamak gerekiyor.
 :::
 
-## Deney ve neden iki koşulu olduğu {#sec-erisim-kosullar}
+## İlk üç sonuç ne kadar iyi? Erişimi ölçmek {#sec-erisim-metrikler}
 
-@sec-turkce-nlp seyrek tarafı 7.165 Türkçe belgede ölçmüştü: hedef cümleden
+Ana soru için BM25'in ilk üçü K1, K2, K6. Bu liste iyi mi? Cevap, hangi
+belgeleri ilgili saydığınıza ve kullanıcının listenin ne kadarını okuduğuna
+bağlı. Erişim kalitesi tek bir sayıya sığmaz. Aşağıdaki metrikler ilgili
+belgenin bulunup bulunmadığını, sıralamadaki yerini ve ilk *k* sonucun
+saflığını farklı açılardan ölçer. Yanlış olanı seçmek, erişimdeki bir
+gerilemenin fark edilmeden kalmasına yol açabilir.
+
+| metrik | sorduğu | ne zaman kullanılır |
+|:--|:--|:--|
+| **hedef-isabeti@k** (success@k) | ilk *k* içinde en az bir ilgili belge var mı? | her sorguya tek bir hedef atandığında; bu bölümün deney tabloları bunu raporluyor |
+| **[recall@k](#gloss-recall-k){#term-recall-k .term-ref}** | bütün ilgili belgelerin ne kadarı ilk *k* içinde? | çıktıyı kullanan taraf *k* sonucun tamamını okuduğunda; bir RAG hattında *k*'yı, üreticiye gerçekten geçen ve kırpılmamış aday sayısıyla birlikte belirtin |
+| **MRR** | ilk doğru cevap ne kadar yukarıda? | kullanıcı tek bir sonuç okuyup durduğunda |
+| **nDCG@k** | ilgili belgeler, ilgililik derecelerine göre ağırlıklandırıldığında listenin tepesine yakın mı? | dereceli ilgililik, birden çok ilgili belge |
+| **precision@k** | *k*'nın ne kadarı ilgili? | yanlış bir sonucun bedeli sonuç başına olduğunda |
+
+: Beş metrik, beş soru {tbl-colwidths="[18,42,40]"}
+
+::: {#gloss-recall-k .column-margin .term-gloss}
+**recall@k** — bir sorgunun bütün ilgili belgelerinin ilk *k* içinde görünen
+payı. Tek bir hedef belge atandığında *hedef hiç göründü mü* sorusuna iner; bu
+niceliğe çoğunlukla isabet oranı ya da success@k denir. Belirli koşullarda
+sonraki aşamalara bir sınır çizer: bir üretici, retriever'ın hiç döndürmediği
+bir belgeye cevap dayandıramaz.
+[↩](#term-recall-k){.term-back}
+:::
+
+[Sorgunun tek bir ilgili belgesi varsa recall@k ile hedef-isabeti@k aynı
+sayıdır.]{.hl} İlk *k*'da o belge ya vardır (1) ya yoktur (0). Gerçek aramada
+ise bir sorunun çoğu zaman birden çok doğru belgesi olur ve iki sayı ayrışır.
+
+Sıraya duyarlı iki metrik, yazıya dökülecek kadar kısa. Bir sorgu kümesi $Q$
+için $\text{sıra}_q$, $q$ sorgusunun ilk ilgili belgesinin konumu olsun:
+
+$$
+\text{MRR@}k = \frac{1}{|Q|}\sum_{q \in Q} \frac{1}{\text{sıra}_q}
+\quad (\text{sıra}_q > k \text{ ise terim } 0 \text{ sayılır})
+$$
+
+$$
+\text{DCG@}k = \sum_{i=1}^{k} \frac{\text{rel}_i}{\log_2(i+1)}, \qquad
+\text{nDCG@}k = \frac{\text{DCG@}k}{\text{IDCG@}k}
+$$
+
+Burada $\text{rel}_i$, $i$. konumdaki belgenin ilgililik derecesidir;
+IDCG@$k$ ise mümkün olan en iyi sıralamanın DCG'sidir, dolayısıyla nDCG 0 ile
+1 arasında kalır. Bazı araçlar kazanç olarak $\text{rel}_i$ yerine
+$2^{\text{rel}_i}-1$ kullanır; 0/1 etiketlerde ikisi aynı sonucu verir.
+Etiketli hiçbir ilgili belgesi olmayan bir sorguda IDCG@$k$ = 0 olur; bazı
+araçlar bu sorguları dışlar, bazıları 0 sayar, hangisini yaptığınızı
+belirtin.
+
+Şimdi elle puanlayalım. İki ilgililik yargısı deneyeceğiz. İlkinde yalnız K2
+ilgili. İkincisinde K2 doğrudan cevap olduğu için derece 2, sınav haftası (K3)
+ve bayram (K4) istisnaları kısmen ilgili olduğu için derece 1 alıyor; iyi bir
+cevap cumartesi saatini verirken bu istisnaları da anabilir. Üçüncü satır,
+sorguya "güz döneminde" ekleyince BM25'in K2'yi birinciye taşıdığı listeyi
+puanlıyor.
+
+```python
+import math
+
+def isabet(liste, ilgili, k):          # ilk k içinde en az bir ilgili belge var mı?
+    return int(any(d in ilgili for d in liste[:k]))
+
+def recall(liste, ilgili, k):          # ilgili belgelerin ne kadarı ilk k içinde?
+    return sum(d in ilgili for d in liste[:k]) / len(ilgili)
+
+def rr(liste, ilgili):                 # ilk ilgili belgenin sıra tersi
+    return next((1 / i for i, d in enumerate(liste, 1) if d in ilgili), 0.0)
+
+def ndcg(liste, derece, k):            # derece: {belge: ilgililik derecesi}
+    dcg = sum(derece.get(d, 0) / math.log2(i + 1) for i, d in enumerate(liste[:k], 1))
+    ideal = sorted(derece.values(), reverse=True)[:k]
+    return dcg / sum(r / math.log2(i + 1) for i, r in enumerate(ideal, 1))
+
+tek = {"K2": 1}                        # yalnız güncel saatler ilgili
+uc = {"K2": 2, "K3": 1, "K4": 1}       # güncel saatler (2) + iki istisna (1)
+
+for ad, liste, derece in [("ana soru, tek ilgili", ["K1", "K2", "K6"], tek),
+                          ("ana soru, üç ilgili ", ["K1", "K2", "K6"], uc),
+                          ("güz sorgusu, üç ilgili", ["K2", "K1", "K6"], uc)]:
+    print(f"{ad:23} isabet@1={isabet(liste, derece, 1)} isabet@3={isabet(liste, derece, 3)} "
+          f"recall@1={recall(liste, derece, 1):.2f} recall@3={recall(liste, derece, 3):.2f} "
+          f"RR={rr(liste, derece):.2f} nDCG@3={ndcg(liste, derece, 3):.2f}")
+```
+
+```text
+ana soru, tek ilgili    isabet@1=0 isabet@3=1 recall@1=0.00 recall@3=1.00 RR=0.50 nDCG@3=0.63
+ana soru, üç ilgili     isabet@1=0 isabet@3=1 recall@1=0.00 recall@3=0.33 RR=0.50 nDCG@3=0.40
+güz sorgusu, üç ilgili  isabet@1=1 isabet@3=1 recall@1=0.33 recall@3=0.33 RR=1.00 nDCG@3=0.64
+```
+
+Tek ilgili belgede recall ile isabet aynı sayıları veriyor: \@1'de 0, \@3'te 1.
+Üç ilgili belge olduğunda aynı liste recall@3'te 0,33 alıyor, çünkü ilgili
+üç belgeden yalnız biri ilk üçte. İsabet@3 ise hâlâ 1; tek bir ilgili
+belgenin bulunması ona yetiyor. Dereceli yargı nDCG@3'ü 0,63'ten 0,40'a
+indiriyor: ideal liste artık üç ilgili belgeyi en üste koyabilirdi. Güz
+sorgusu K2'yi birinciye taşıyınca RR 1'e, nDCG@3 0,64'e çıkıyor; recall@3
+değişmiyor, çünkü istisnalar hâlâ ilk üçte yok.
+
+Bir uyarı: bunlar tek bir sorgunun sayıları. Bir sistemin metriği, sorgular
+üzerindeki ortalamadır. Deneyde koşul başına 800 sorgu var ve tek bir sorgu
+ortalamayı yaklaşık 0,125 yüzde puanı oynatıyor.
+
+Deney tablolarına hazırlık için bir örnek daha. Tek hedef belgenin 3. sırada
+geldiğini varsayın. O zaman recall@1 = 0, recall@10 = 1, sıra tersi
+(reciprocal rank, 1/sıra) $1/3 \approx 0{,}33$ ve nDCG@10
+$1/\log_2 4 = 0{,}5$ olur (ideal liste onu 1. sıraya koyar, dolayısıyla
+IDCG = 1). İki metrik de 3. sırayı cezalandırır, ama nDCG daha yumuşak
+cezalandırır. Tek bir hedef ilk 10 içindeyken
+$1/r \le 1/\log_2(r+1) \le 1$ olduğu için deney tablolarının her satırında
+nDCG@10, MRR@10 ile hedef-isabeti@10 arasında duruyor. Bu sıralama, birden
+çok ilgili belgenin olduğu yargılar için genel bir özellik sayılmamalı.
+
+[Bir RAG sisteminin erişim aşaması için tek bir sayı raporlayacaksanız, modele
+gerçekten verdiğiniz *k* parça için destekleyici kanıtı içerme oranını
+raporlayın.]{.hl} Üretici (@sec-rag) cevabı yalnızca kendisine ulaşan
+belgelere *dayandırabilir* (grounding: cevabı getirilen metne dayandırma).
+Her soru yalnızca tek ve eksiksiz etiketlenmiş bir pasajla
+cevaplanabiliyorsa, bu oran o kanıta dayalı cevap verilebilecek soruların üst
+sınırıdır: oran %80 ise soruların %20'si üretim başlamadan getirilen kanıta
+dayandırılamaz ve prompt (istem) üzerinde uğraşmak bunu düzeltmez. Daha genel
+durumda kanıt kapsamını ve uçtan uca cevap kalitesini ayrı ölçün; 5. sezgi
+kontrolü bu koşulları açıklıyor.
+
+Sonuç olarak **iki aşama farklı metrikler gerektirir.** Birinci aşama recall
+üzerinden değerlendirilir, çünkü işi hiçbir şeyi kaçırmamaktır. İkinci aşama,
+yani bir yeniden sıralayıcı ya da üreticinin kendisi, precision ve sıralama
+üzerinden değerlendirilir, çünkü işi seçmektir. Bir yeniden sıralayıcıya aday
+sağlayan birinci aşamayı precision@1 için optimize etmek pahalı bir hata
+olabilir; ama birinci aşamanın sonuçları doğrudan kullanıcıya da
+gösteriliyorsa üst sıra kalitesi ayrıca izlenmeli.
+
+Ölçümün kendisi hakkında iki pratik not:
+
+- **İlgililik yargılarına ihtiyacınız var ve onları kurmak asıl iştir.**
+  Etiket yoksa hedef belgelerden sentetik sorgular üretmek, bu bölümün
+  deneyinin yaptığı gibi, bileşenleri tanılamak için bir başlangıçtır; ama
+  yönlü yanlılık taşırlar ve kullanıcı kalitesinin yerine geçmezler. İlk
+  gerçek sorgular geldiğinde birden çok sistemin sonuçlarını havuzlayıp
+  ilgililik yargılarını oluşturun. Kendi derleminizi ölçmek yerine yayımlanmış
+  sayılarla karşılaştırmak istiyorsanız BEIR [@thakur2021beir] başvurulacak
+  benchmark (kıyaslama) takımıdır.
+- **Sorgu karışımını raporlayın.** Sorgu dağılımı verilmeyen bir erişim sayısı
+  yorumlanamaz. Bunun en güçlü kanıtı bir sonraki deney: aynı iki sistem, aynı
+  derlemde iki koşul arasında altmış puandan fazla farkla yer değiştiriyor.
+
+## Deney: sorgu biçimi hangi sisteme avantaj sağlıyor? {#sec-erisim-kosullar}
+
+::: {.callout-note appearance="simple"}
+**Deney düzeneği (ölçüm).** 7.165 Türkçe haber cümlesi, koşul başına 800
+sorgu, her sorguya tasarım gereği tek bir hedef belge. Belgeler
+@sec-turkce-nlp'nın erişim deneyindekilerle aynı; o deney 1.481 sorgu
+kullanmıştı. İki bölümün sayıları aynı düzeneğin yönünü karşılaştırmaya
+yarar, aynı sorgularla yapılmış birebir bir yeniden üretim sayılmaz.
+Sistemler: yüzey biçimli ve gövdelenmiş BM25, iki yoğun model, iki
+ağırlıksız RRF melezi. Ayrıntılar yöntem notunda.
+:::
+
+Kütüphane derleminde sorgunun biçimi kazananı belirledi: kodda BM25, başka
+sözcüklerle anlatılan ihtiyaçta anlam uzayı öne çıktı. Deney aynı soruyu
+7.165 belgede ve gerçek modellerle soruyor.
+
+@sec-turkce-nlp seyrek tarafı bu belgelerde ölçmüştü: hedef cümleden
 türetilmiş, terimleri belgedekinden bilerek farklı çekimlenmiş üç terimli
 sorgularla yüzey biçimli BM25 %28,0 recall@1'e ulaşıyor ve gövdeleme onu
-%95,3'e taşıyor. Aşağıdaki A koşulu da aynı yordamla
-kuruluyor; bu tasarım özellikle sözcüksel eşleşmenin ve gövdelemenin etkisini
-sınar.
+%95,3'e taşıyor. Aşağıdaki A koşulu da aynı yordamla kuruluyor; bu tasarım
+özellikle sözcüksel eşleşmenin ve gövdelemenin etkisini sınar.
 
 Bu düzene yoğun bir retriever eklemek ilk bakışta yeterli görünebilir. **Ama
 sorgu biçimi sistemlerden birine avantaj sağlıyor**; bu yüzden karşılaştırmayı
 ikinci bir koşulla tamamlıyoruz. Aynı tuzak kuracağınız her erişim
 değerlendirmesinde var.
 
-O sorgular *birbirinden kopuk üç içerik kelimesi*. Bu, doğal dil sorularından
-farklıdır ve sözcüksel bir eşleştirici için elverişlidir; tam cümlelerle
-eğitilmiş bir çift kodlayıcı için dağılım dışı olabilir. Yalnızca o koşulu çalıştırıp "yoğun erişim
-Türkçede zayıf" diye raporlamak, sorgu formatının etkisini modele yüklemek
-olurdu.
+O sorgular *birbirinden kopuk üç içerik kelimesi*. Bu, doğal dil
+sorularından farklıdır ve sözcüksel bir eşleştirici için elverişlidir; tam
+cümlelerle eğitilmiş bir çift kodlayıcı için dağılım dışı olabilir. Yalnızca
+o koşulu çalıştırıp "yoğun erişim Türkçede zayıf" diye raporlamak, sorgu
+formatının etkisini modele yüklemek olurdu.
 
 Bu yüzden deney aynı belgeler üzerinde **iki sorgu koşulu** çalıştırıyor:
 
@@ -130,44 +731,46 @@ Bu yüzden deney aynı belgeler üzerinde **iki sorgu koşulu** çalıştırıyo
 : İki koşul: hedef belgeden üretilmiş, farklı yönlerde yanlı iki sentetik sınama
 {tbl-colwidths="[24,44,32]"}
 
-B koşulunda sorgunun hem dili hem biçimi (üç kelime yerine tam cümle) değişiyor;
-bu yüzden iki koşul arasındaki farkı yalnızca dile bağlamayın.
+B koşulunda sorgunun hem dili hem biçimi (üç kelime yerine tam cümle)
+değişiyor; bu yüzden iki koşul arasındaki farkı yalnızca dile bağlamayın.
 
-Ve aynı nedenle **iki yoğun model**:
-`paraphrase-multilingual-MiniLM` çok dilli cümle gösterimleri üretir ve model kartına göre
-kümelemede ve semantik aramada da kullanılabilir; `multilingual-e5-base`
-[@wang2024e5] ise asimetrik sorgu–pasaj erişimi için açık kullanım yönergesi
-veren, sorgu–belge çiftleri ve zor negatiflerle eğitilmiş bir *erişim* modeli.
-İkisi parametre sayısı, eğitim verisi ve ön ek kullanımı bakımından da farklı;
-bu yüzden aralarındaki fark yalnızca eğitim hedefinin etkisi olarak
-yorumlanamaz. Yalnızca birini çalıştırmak yoğun erişim hakkında eksik bir resim
-verirdi.
+Ve aynı nedenle **iki yoğun model**: `paraphrase-multilingual-MiniLM` çok
+dilli cümle gösterimleri üretir ve model kartına göre kümelemede ve semantik
+aramada da kullanılabilir. `multilingual-e5-base` [@wang2024e5] ise asimetrik
+sorgu–pasaj erişimi için açık kullanım yönergesi veren, sorgu–belge çiftleri
+ve zor negatiflerle eğitilmiş bir *erişim* modeli. İkisi parametre sayısı,
+eğitim verisi ve ön ek kullanımı bakımından da farklı; bu yüzden aralarındaki
+fark yalnızca eğitim hedefinin etkisi olarak yorumlanamaz. Yalnızca birini
+çalıştırmak yoğun erişim hakkında eksik bir resim verirdi.
 
-**E5'in model kartında atlanmaması gereken bir talimat var.** `multilingual-e5-base` *asimetrik* bir erişim modeli: sorgularda
-`query: `, belgelerde `passage: ` ön ekiyle eğitiliyor ve kart, onlarsız
-performans düşüşü göreceğinizi açıkça söylüyor. Ön eklerin en çok
-önem taşıdığı ayar da burası — asimetrik bir sorgu-belge görevi zaten
-onların var olma sebebi. Ön ekleri atlamak da bir embedding hattındaki sık
-sessiz hatalardan biridir. @sec-kumeleme-konu simetrik durum için aynı uyarıyı
-yapıyor; orada kart iki tarafa da `query: ` öngörüyor. Bizim koşularımızda
-hangi ön ek kuralının kullanıldığı kayıtlı değil; E5 satırlarını bu kontrolü
-bekleyen satırlar sayın.
+**E5'in model kartında atlanmaması gereken bir talimat var.**
+`multilingual-e5-base` *asimetrik* bir erişim modeli: sorgularda `query: `,
+belgelerde `passage: ` ön ekiyle eğitiliyor ve kart, onlarsız performans
+düşüşü göreceğinizi açıkça söylüyor. Ön eklerin en çok önem taşıdığı ayar da
+burası, çünkü asimetrik bir sorgu–belge görevi zaten onların var olma sebebi.
+Ön ekleri atlamak bir embedding hattındaki sık sessiz hatalardan biridir.
+@sec-kumeleme-konu simetrik durum için aynı uyarıyı yapıyor; orada kart iki
+tarafa da `query: ` öngörüyor. Bizim koşularımızda hangi ön ek kuralının
+kullanıldığı kaydedilmedi; E5 satırlarını bu kontrolü bekleyen satırlar
+sayın.
 
-Ön eke yakın ikinci
-sessiz hata normalleştirmedir: kosinüs benzerliği iç çarpıma ancak birim
-uzunluklu vektörlerde eşittir ve E5'in kartı da çıktıları L2 normalleştirmesinden
-geçirip öyle karşılaştırır. Normalleştirilmemiş vektörleri iç çarpımla aramak
-(örneğin iç çarpım kullanan bir ANN indeksinde) normu büyük belgeleri kayırır.
+Ön eke yakın ikinci sessiz hata normalleştirmedir: kosinüs benzerliği iç
+çarpıma ancak birim uzunluklu vektörlerde eşittir ve E5'in kartı da çıktıları
+L2 normalleştirmesinden geçirip öyle karşılaştırır. Normalleştirilmemiş
+vektörleri iç çarpımla aramak (örneğin iç çarpım kullanan bir ANN indeksinde)
+normu büyük belgeleri kayırır.
 
 Bu deneyin bilerek kenara bıraktığı, ama kendi sisteminizde atlamamanız
-gereken iki üst akış kararı var. Birincisi, neyin "belge" sayılacağı: burada her
-belge tek bir cümle; gerçek belgeler ise daha uzundur ve gömülmeden önce
+gereken iki üst akış kararı var. Birincisi, neyin "belge" sayılacağı: burada
+her belge tek bir cümle; gerçek belgeler ise daha uzundur ve gömülmeden önce
 parçalara bölünmeleri gerekir. En iyi parça boyutu sorunun türüne bağlıdır ve
 bunu @sec-rag-parcalama ölçüyor. İkincisi, Türkçe BM25 için küçük harfe
 çevirmek: sorgu ve belgeleri aynı yerel kuralla çevirin (`I → ı`, `İ → i`).
-Python'un varsayılan `lower()`'ı bu eşlemeyi sağlamaz — `I`'yı `ı` yerine `i`'ye,
-`İ`'yi de `i` artı birleşen bir noktaya çevirir — ve sorgu ile belgedeki
-biçimler gövdelemeden önce ayrışabilir (@sec-turkce-nlp-normalizasyon).
+Python'un varsayılan `lower()`'ı bu eşlemeyi sağlamaz. `I`'yı `ı` yerine
+`i`'ye, `İ`'yi de `i` artı birleşen bir noktaya çevirir ve sorgu ile
+belgedeki biçimler gövdelemeden önce ayrışabilir
+(@sec-turkce-nlp-normalizasyon). Kütüphane kodundaki `tr_lower` bu yüzden
+var.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -181,7 +784,7 @@ biçimler gövdelemeden önce ayrışabilir (@sec-turkce-nlp-normalizasyon).
 - E5 ön ekleri atlandıysa E5 sayıları, modelin kendi kartının önermediği bir
   ayarda ölçülmüş demektir. Bu, deneyi yeniden koşturmak için bir sebeptir;
   skorların mutlaka yükseleceğinin ya da bu bölümün öne çıkardığı iki farkın
-  da küçüleceğinin garantisi değildir. Modelin kartına uygun bir koşu
+  da küçüleceğinin garantisi yoktur. Modelin kartına uygun bir koşu
   raporlanana kadar farkları bir model üstünlüğünün kesin ölçümü saymayın.
 - Bu deneyi kendiniz çalıştırdığınızda ön ekleri ve normalleştirme ayarını
   model adının yanına yazın.
@@ -189,46 +792,48 @@ biçimler gövdelemeden önce ayrışabilir (@sec-turkce-nlp-normalizasyon).
   hattınızda normalizasyonu örneklerle doğrulayın.
 :::
 
-## Ölçümler ne diyor {#sec-erisim-sonuclar}
+## Ölçümler: kazanan neden yer değiştiriyor? {#sec-erisim-sonuclar}
 
 İki koşul aynı 7.165 belgelik derlemi kullanıyor, ama sorgu dili ve biçimi
-birlikte değişiyor; aşağıdaki iki tablo bu iki deney tasarımındaki başarıyı yan
-yana gösteriyor, tek başına dil etkisini ayırmıyor — ve dikkat çekici olan, ne
-kadar az ortak yanları olduğu.
-Koşul başına 800 sorgu, 7.165 belge ve **tasarım gereği sorgu başına tek bir
-ilgili belge** — her sorgu tek bir hedef belgeden kuruluyor ve tek doğru cevap o
-sayılıyor.
+birlikte değişiyor. Aşağıdaki iki tablo bu iki deney tasarımındaki başarıyı
+yan yana gösteriyor; tek başına dil etkisini ayırmıyor. Dikkat çekici olan,
+iki tablonun ne kadar az ortak yanı olduğu. Koşul başına 800 sorgu, 7.165
+belge ve **tasarım gereği sorgu başına tek bir ilgili belge** var: her sorgu
+tek bir hedef belgeden kuruluyor ve tek doğru cevap o sayılıyor.
 
-Bu son varsayım doğrulanmadı ve simetrik değil. 7.165 haber cümlesinde üç içerik
-kelimesi çoğu zaman birden fazla cümleyi tarif eder ve yakın bir başka anlatımı
-bulup getiren sistem tam da yoğun olandır. Bu yüzden tablolar, eksiksiz
-ilgililik yargılarıyla hesaplanmış standart recall olarak değil, **hedef-belge
-isabeti@k** olarak okunmalı.
+Bu son varsayım doğrulanmadı ve simetrik değil. 7.165 haber cümlesinde üç
+içerik kelimesi çoğu zaman birden fazla cümleyi tarif eder ve yakın bir başka
+anlatımı bulup getiren sistem tam da yoğun olandır. Bu yüzden tabloları
+**hedef-belge isabeti@k** olarak okuyun. Standart recall, bütün ilgili
+belgelerin etiketlendiği eksiksiz yargılar ister.
 
 Tabloları okumadan önce bilinmesi gereken iki şey var. Birincisi sütunlar.
 **R@1** ve **R@10**, atanmış hedef belgenin sırasıyla ilk 1 ve ilk 10 içinde
-olup olmadığının sorgular üzerindeki ortalaması — hedef-isabeti@k. Standart
-recall@k ile ancak gerçekten tek ilgili belge varsa örtüşür; burada bunlar "hedef
-belge birinci mi?" ve "ilk onun içinde bir yerde mi?" diye sorar. MRR@10 ve nDCG@10 de üst sıraları ödüllendirir; dördü
-de @sec-erisim-metrikler'de düzgünce tanımlanıyor. Satır adları programın
-çıktısı olduğu için İngilizce kaldı: *surface form* yüzey biçimli, *stemmed*
-gövdelenmiş BM25; *dense* yoğun retriever; *hybrid RRF (unweighted)* ise
-ağırlıksız melez birleştirme. İkincisi *melez* satırlar.
-Bunlar bir BM25 sıralamasını ve bir yoğun sıralamayı
-[sıra tersine dayalı birleştirme](#gloss-rrf){#term-rrf .term-ref} (reciprocal
-rank fusion, RRF) [@cormack2009reciprocal] ile birleştirir. Her belge, onu
-döndüren sistemler $s$ üzerinden toplanan $\sum_s 1/(k + \text{sıra}_s(d))$
-puanını alır ve birleşik liste bu puana göre sıralanır. Bir sistemin
-döndürmediği belge o sistemden hiç puan almaz. $k$ bir yumuşatma sabitidir;
-özgün makale $k = 60$ kullandı ve bu hâlâ yaygın varsayılan değer.
+olup olmadığının sorgular üzerindeki ortalaması, yani hedef-isabeti@k.
+Önceki kısımda gördüğümüz gibi standart recall@k ile ancak gerçekten tek
+ilgili belge varsa örtüşür; burada bunlar "hedef belge birinci mi?" ve "ilk
+onun içinde bir yerde mi?" diye sorar. MRR@10 ve nDCG@10 de üst sıraları
+ödüllendirir. Satır adları programın çıktısı olduğu için İngilizce kaldı:
+*surface form* yüzey biçimli, *stemmed* gövdelenmiş BM25; *dense* yoğun
+retriever; *hybrid RRF (unweighted)* ise ağırlıksız melez birleştirme.
+
+İkincisi *melez* satırlar. Bunlar bir BM25 sıralamasını ve bir yoğun
+sıralamayı [sıra tersine dayalı birleştirme](#gloss-rrf){#term-rrf .term-ref}
+(reciprocal rank fusion, RRF) [@cormack2009reciprocal] ile birleştirir. Her
+belge, onu döndüren sistemler $s$ üzerinden toplanan
+$\sum_s 1/(k + \text{sıra}_s(d))$ puanını alır ve birleşik liste bu puana
+göre sıralanır. Bir sistemin döndürmediği belge o sistemden hiç puan almaz.
+$k$ bir yumuşatma sabitidir; özgün makale $k = 60$ kullandı ve bu hâlâ yaygın
+varsayılan değer.
 
 ::: {#gloss-rrf .column-margin .term-gloss}
-**reciprocal rank fusion (RRF)** (sıra tersine dayalı birleştirme) — birkaç sıralı listeyi, her belgeye
-listeler boyunca $\sum 1/(k + \text{sıra})$ puanı verip yeniden sıralayarak
-birleştirmek. Skorları değil yalnızca sıraları kullanır; bu yüzden ham skorları
-aynı ölçeğe getirmeyi gerektirmez, ama sistemlerin göreli güvenilirliğine göre
-ağırlık ayarlama gereksinimini ortadan kaldırmaz — ağırlıksız hâli, güçlü bir
-sistemin birinciliğini zayıf bir sistemin birinciliğinden ayıramaz. [↩](#term-rrf){.term-back}
+**reciprocal rank fusion (RRF)** (sıra tersine dayalı birleştirme) — birkaç
+sıralı listeyi, her belgeye listeler boyunca $\sum 1/(k + \text{sıra})$ puanı
+verip yeniden sıralayarak birleştirmek. Skorları değil yalnızca sıraları
+kullanır; bu yüzden ham skorları aynı ölçeğe getirmeyi gerektirmez. Ama
+sistemlerin göreli güvenilirliğine göre ağırlık ayarlama gereksinimini ortadan
+kaldırmaz: ağırlıksız hâli, güçlü bir sistemin birinciliğini zayıf bir
+sistemin birinciliğinden ayıramaz. [↩](#term-rrf){.term-back}
 :::
 
 ::: {.callout-note collapse="true"}
@@ -245,7 +850,7 @@ sistemin birinciliğini zayıf bir sistemin birinciliğinden ayıramaz. [↩](#t
   aynı değerin kullanıldığını göstermez.
 :::
 
-### Koşul A — anahtar kelime sorguları, çekimli
+### Koşul A: anahtar kelime sorguları, çekimli
 
 Bu, sözcüksel eşleştirmenin kazanması gereken koşul; yeter ki Türkçenin çekim
 farklılıklarını ele alabilsin. Tablo koşul başına 800 sorguya dayanıyor; bir
@@ -281,9 +886,9 @@ işareti; aynı sorgularla yapılmış birebir bir yeniden üretim değil.
   ayrıca sınanmalı.
 :::
 
-### Koşul B — diller arası sorgular
+### Koşul B: diller arası sorgular
 
-Şimdi aynı belgeler, İngilizce sorgulanıyor. İngilizce sorgular Türkçe
+Şimdi aynı belgeler İngilizce sorgulanıyor. İngilizce sorgular Türkçe
 belgelerle çok daha az sözcük paylaşıyor:
 
 ```text
@@ -296,19 +901,20 @@ hybrid RRF (unweighted), surface + e5       49.4%   99.6%     71.6     78.7
 hybrid RRF (unweighted), stemmed + e5       48.1%   99.6%     70.9     78.2
 ```
 
-[Bu koşulda yoğun model yetmiş iki puan önde.]{.hl} İngilizce sorgu ile Türkçe
-belge az sözcük paylaşıyor; buna rağmen BM25 %23,2–23,8 alıyor. Özel adlar
-ve sayılar olası bir açıklama — ve yoğun erişimin zorlanabildiği durumlar.
+[Bu koşulda yoğun model yetmiş iki puan önde.]{.hl} İngilizce sorgu ile
+Türkçe belge az sözcük paylaşıyor; buna rağmen BM25 %23,2–23,8 alıyor. Özel
+adlar ve sayılar olası bir açıklama; bunlar yoğun erişimin de zorlanabildiği
+durumlar.
 
 **Ama koşul B'nin neye elverişli olduğunu da, koşul A için söylediğimiz gibi
-söyleyelim.** Buradaki sorgu *belgenin eksiksiz, profesyonel bir çevirisi*; bu
-da çok dilli bir çift kodlayıcının alabileceği, eğitim dağılımına en çok uyan
-girdi: bu tür çok dilli modellerin eğitimi çoğu zaman paralel ya da çeviri
-çiftlerine dayanır, yani görev aramadan çok bitext madenciliğine (verilen bir cümlenin çevirisi olan cümleyi
-bulmaya) yakın. Gerçek diller arası sorgular çoğu zaman kısadır,
-soru biçimlidir ve belgenin tamamını kapsamaz. Dolayısıyla %96,2'yi "yoğun
-erişim diller arası aramayı çözüyor" diye değil "yoğun erişim çeviri
-eşleştirmesinde çok başarılı" diye okuyun.
+söyleyelim.** Buradaki sorgu *belgenin eksiksiz, profesyonel bir çevirisi*.
+Bu, çok dilli bir çift kodlayıcının alabileceği, eğitim dağılımına en çok
+uyan girdi: bu tür çok dilli modellerin eğitimi çoğu zaman paralel ya da
+çeviri çiftlerine dayanır. Görev aramadan çok bitext madenciliğine (verilen
+bir cümlenin çevirisi olan cümleyi bulmaya) yakın. Gerçek diller arası
+sorgular çoğu zaman kısadır, soru biçimlidir ve belgenin tamamını kapsamaz.
+Dolayısıyla %96,2'yi "yoğun erişim diller arası aramayı çözüyor" diye
+okumayın; "yoğun erişim çeviri eşleştirmesinde çok başarılı" diye okuyun.
 **Her iki koşul da kazananına, doğrudan hedef belgenin kendisinden türetilmiş
 bir sorgu veriyor.**
 
@@ -327,15 +933,15 @@ gösterir.
   yazımlı terimlerden mi geldiği burada incelenmedi; terimler ayrıca
   incelenmeden başarıyı yalnızca onlara bağlamayın.
 - Yetmiş iki puanlık farkı gerçek, kısa diller arası sorgulara doğrudan
-  taşımayın — koşul A'daki altmış puanlık farkı gerçek anahtar kelime
-  sorgularına taşımamanız gerektiği gibi.
+  taşımayın; koşul A'daki altmış puanlık farkı da gerçek anahtar kelime
+  sorgularına taşımayın.
 - Eksik kol koşul B′: *İngilizce çeviriden* alınmış üç içerik kelimesi, yani
   koşul A'nın diller arası ikizi. Bu koşu biçim etkisini sınayan yararlı bir
   ek deney olurdu; sonucun yönü ölçülmeden bir sınır ilan edilemez. İlk
   ekleyeceğimiz koşu da bu.
 :::
 
-### Yaygın kanıyla çelişen bulgu
+### Bölümün en öğretici bulgusu: birleştirme güçlü sistemi geçemedi
 
 Her tablodaki iki melez satırdan daha iyi olanını (A koşulunda gövdelenmiş +
 e5, B koşulunda yüzey + e5) en iyi tek sistemle karşılaştırın:
@@ -348,52 +954,176 @@ condition B     dense e5 alone             96.2%  R@1
                 hybrid surface + e5        49.4%  R@1      -46.8
 ```
 
-**Raporlanan iki yapay koşulda, kullanılan ağırlıksız RRF ayarı en iyi tek
-sistemin 32,8 ve 46,8 puan gerisinde kaldı.** @cormack2009reciprocal, inceledikleri
-koşullarda RRF'in birleştirdiği tekil sistemlerden daha iyi sonuç verdiğini
-bildirmişti. Bu sonuç melez erişimin genel olarak zararlı olduğunu değil, bu
-birleştirme ayarının bu sorgu dağılımlarında zararlı olabildiğini gösteriyor.
-Birleştirme zayıf sistemi ise iki koşulda da 26–27 puan geçti; yani hangi
-koşulda olduğunuzu bilmediğinizde bir sigorta olabilir, bedava bir kazanç
-değil. Kaybın olası nedeni mekanizmada görülüyor.
+[Raporlanan iki yapay koşulda, kullanılan ağırlıksız RRF ayarı en iyi tek
+sistemin 32,8 ve 46,8 puan gerisinde kaldı.]{.hl} Bu, bölümün en öğretici
+bulgusu, çünkü yaygın beklentiyle çelişiyor: @cormack2009reciprocal,
+inceledikleri koşullarda RRF'in birleştirdiği tekil sistemlerden daha iyi
+sonuç verdiğini bildirmişti. Buradaki sonuç melez erişimin genel olarak
+zararlı olduğunu göstermiyor; bu birleştirme ayarının bu sorgu dağılımlarında
+zararlı olabildiğini gösteriyor. Birleştirme zayıf sistemi ise iki koşulda da
+26–27 puan geçti. Yani hangi koşulda olduğunuzu bilmediğinizde bir sigorta
+olabilir, ama bedava bir kazanç sayılmaz. Kaybın olası nedeni mekanizmada
+görülüyor.
 
 Neyin ölçüldüğünü açıkça belirtelim, çünkü iddia "melez erişim
 abartılıyor"dan daha dar. Bu satırlar *ağırlıksız*, *sıra tabanlı*
-birleştirmeye ait. İki standart onarım var.
-**Ağırlıklı RRF** bariz olanıdır: $\sum w_s/(k + \text{sıra}_s)$ formülündeki
-sistem başına ağırlık, ayrılmış (held-out) sorgularda kestirilir. **Skor tabanlı
-birleştirme** ikinci seçenek: @bruch2024fusion, inceledikleri veri kümelerinde
-normalleştirilmiş skorların dışbükey bir birleşiminin RRF'i hem alan içinde hem
-alan dışında geçtiğini ve tek parametresini ayarlamak için az örnek yettiğini
-bildiriyor. Yani
-akılda tutulacak bulgu şu: *güçleri eşit olmayan sistemlerin ağırlıksız sıra
-birleştirmesi zararlı olabilir — burada ölçülen iki durumda da öyleydi —;
-olası bir neden, sıra birleştirmesinin hangi sisteme güvenileceğini
-söyleyebilecek skor büyüklüğü bilgisini kullanmaması.*
+birleştirmeye ait. İki standart onarım var. **Ağırlıklı RRF** bariz olanıdır:
+$\sum w_s/(k + \text{sıra}_s)$ formülündeki sistem başına ağırlık, ayrılmış
+(held-out) sorgularda kestirilir. **Skor tabanlı birleştirme** ikinci seçenek:
+@bruch2024fusion, inceledikleri veri kümelerinde normalleştirilmiş skorların
+dışbükey bir birleşiminin RRF'i hem alan içinde hem alan dışında geçtiğini ve
+tek parametresini ayarlamak için az örnek yettiğini bildiriyor. Akılda
+tutulacak bulgu şu: *güçleri eşit olmayan sistemlerin ağırlıksız sıra
+birleştirmesi zararlı olabilir; burada ölçülen iki durumda da öyleydi. Olası
+bir neden, sıra birleştirmesinin hangi sisteme güvenileceğini söyleyebilecek
+skor büyüklüğü bilgisini kullanmaması.*
 
 [Ağırlıksız RRF iki listeye aynı katsayıyı verir.]{.hl} Her belgeyi listeler
-boyunca $\sum 1/(k + \text{sıra})$ ile puanlar; bu da zayıf bir sistemden gelen
-1. sıra isabetini güçlü bir sistemden gelen 1. sıra isabetiyle aynı sayar.
-
-Bir sistem %96'da, diğeri %36'dayken zayıf sistemin üst sıralardaki ilgisiz
-belgeleri de tam ağırlıkla sayılır ve güçlü sistemin doğru cevabını yerinden
-edebilir.
-Burada "güven" derken bir güven skorunu kastetmiyoruz: sıra birleştirme hiçbir
-skor görmez; oysa hangi sisteme güvenileceğini söyleyecek bilgi tam da odur.
+boyunca $\sum 1/(k + \text{sıra})$ ile puanlar; bu da zayıf bir sistemden
+gelen 1. sıra isabetini güçlü bir sistemden gelen 1. sıra isabetiyle aynı
+sayar. Bir sistem %96'da, diğeri %36'dayken zayıf sistemin üst sıralardaki
+ilgisiz belgeleri de tam ağırlıkla sayılır ve güçlü sistemin doğru cevabını
+yerinden edebilir. Burada "güven" derken bir güven skorunu kastetmiyoruz: sıra
+birleştirme hiçbir skor görmez; oysa hangi sisteme güvenileceğini söyleyecek
+bilgi tam da odur.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
 - Bu satırlar, bölümün raporlamadığı sabit bir $k$ değerinde ölçüldü.
-  Aşağıdaki widget $k$'nın cevabı değiştirdiğini gösterdiği için bu değeri
+  Aşağıdaki araç $k$'nın cevabı değiştirdiğini gösterdiği için bu değeri
   raporlamamak gerçek bir boşluk.
 - İki standart onarım bu bölümde denenmedi: ağırlıklı RRF bir alıştırmaya
   bırakıldı; skor tabanlı birleştirmenin bu iki sorgu koşulunda üstünlüğü
   ayrıca sınanmalı.
 - Zayıf sistemin güçlü sistemin doğru cevabını yerinden ettiği mekanizmayı
   doğrulamak için doğru belgenin ve çeldiricilerin bileşen listelerindeki
-  sıralarını incelemek gerekir; bu döküm burada raporlanmadı.
+  sıralarını incelemek gerekir; bu döküm burada raporlanmadı. Aşağıdaki
+  kütüphane örneği ve araç mekanizmayı temsilî verilerle gösteriyor.
 :::
+
+### Mekanizmayı elle görmek: kütüphane derleminde RRF
+
+Ana soru için BM25'in ilk üçü K1, K2, K6; oyuncak anlam uzayının ilk üçü K1,
+K5, K6. Tek ilgili belge K2. **Kodu çalıştırmadan önce tahmin edin:** RRF
+($k = 60$) iki listeyi birleştirince K2 kaçıncı olur?
+
+```python
+from collections import Counter
+
+sozcuksel = ["K1", "K2", "K6"]   # BM25'in ilk üçü
+anlamsal  = ["K1", "K5", "K6"]   # oyuncak anlam uzayının ilk üçü
+
+puan = Counter()
+for liste in (sozcuksel, anlamsal):
+    for sira, belge in enumerate(liste, start=1):
+        puan[belge] += 1 / (60 + sira)          # RRF, k = 60
+
+for belge, p in puan.most_common():
+    print(belge, f"{p:.5f}")
+```
+
+```text
+K1 0.03279
+K6 0.03175
+K2 0.01613
+K5 0.01613
+```
+
+K2 ikinciden üçüncüye iniyor. Yemekhane duyurusu K6 iki listede de
+üçüncüydü; iki küçük katkının toplamı ($2/63 \approx 0{,}0317$), K2'nin yalnız
+BM25 listesinden aldığı tek katkıyı ($1/62 \approx 0{,}0161$) geçiyor. K2 ile
+K5 aynı puanı alıyor; aralarındaki sırayı `Counter.most_common` ekleme
+sırasıyla belirliyor. Gerçek bir sistemde eşitliği nasıl çözdüğünüzü
+kaydedin.
+
+İlk sıranın ne zaman kötüleştiği de buradan okunuyor: doğru belge yalnız bir
+listede yüksekse ve öteki liste aynı tuzağı orta sıralarda tekrarlıyorsa,
+birleştirme tuzağı ödüllendirir. Birleştirme eski K1'i de birinci bırakıyor;
+iki listenin ortak hatasını düzeltemez.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">İki listede de üçüncü olan yemekhane duyurusu, doğru belgeyi nasıl geçiyor? (temsilî, elle hesap)</div>
+<svg viewBox="0 0 560 384" style="max-width:560px" role="img"
+     aria-label="Üstte yan yana iki liste var. Solda BM25'in ilk üçü: birinci K1 eski saatler, ikinci K2 güncel saatler ve yıldızla işaretli tek ilgili belge, üçüncü K6 yemekhane. Sağda oyuncak anlam uzayının ilk üçü: birinci K1, ikinci K5 başka kütüphane, üçüncü K6 yemekhane. Her satırın yanında RRF katkısı yazıyor: birinci sıra 1/61, ikinci 1/62, üçüncü 1/63. İki ok alttaki birleşik listeye iniyor. Birleşik listede K1 iki kez 1/61 alarak 0,03279 ile birinci. K6 iki kez 1/63 alarak 0,03175 ile ikinciye yükseliyor ve iki listede de üçüncü olduğu notunu taşıyor. Doğru belge K2 yalnız 1/62 alarak 0,01613 ile üçüncüye iniyor. K5 de 0,01613 alıyor ve dördüncü; eşitliği ekleme sırası çözüyor.">
+  <defs>
+    <marker id="ch19-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
+
+  <text x="16" y="18" class="t-xs t-b t-muted">BM25 · İLK ÜÇ</text>
+  <text x="292" y="18" class="t-xs t-b t-muted">ANLAM UZAYI · İLK ÜÇ</text>
+
+  <rect x="16" y="28" width="252" height="28" rx="6" class="box"/>
+  <text x="26" y="46" class="t-sm">1.  K1 eski saatler</text>
+  <text x="258" y="46" class="t-sm t-mono t-end">1/61</text>
+  <rect x="16" y="62" width="252" height="28" rx="6" class="box-accent"/>
+  <text x="26" y="80" class="t-sm t-b">2.  K2 ★ güncel saatler</text>
+  <text x="258" y="80" class="t-sm t-mono t-end">1/62</text>
+  <rect x="16" y="96" width="252" height="28" rx="6" class="box-rose"/>
+  <text x="26" y="114" class="t-sm">3.  K6 yemekhane</text>
+  <text x="258" y="114" class="t-sm t-mono t-end">1/63</text>
+
+  <rect x="292" y="28" width="252" height="28" rx="6" class="box"/>
+  <text x="302" y="46" class="t-sm">1.  K1 eski saatler</text>
+  <text x="534" y="46" class="t-sm t-mono t-end">1/61</text>
+  <rect x="292" y="62" width="252" height="28" rx="6" class="box"/>
+  <text x="302" y="80" class="t-sm">2.  K5 başka kütüphane</text>
+  <text x="534" y="80" class="t-sm t-mono t-end">1/62</text>
+  <rect x="292" y="96" width="252" height="28" rx="6" class="box-rose"/>
+  <text x="302" y="114" class="t-sm">3.  K6 yemekhane</text>
+  <text x="534" y="114" class="t-sm t-mono t-end">1/63</text>
+
+  <path d="M142 130 L 262 170" class="ln" marker-end="url(#ch19-ok-a)"/>
+  <path d="M418 130 L 298 170" class="ln" marker-end="url(#ch19-ok-a)"/>
+
+  <text x="16" y="192" class="t-xs t-b t-muted">BİRLEŞİK LİSTE · RRF, k = 60</text>
+  <text x="544" y="192" class="t-xs t-muted t-end">puan = göründüğü her listeden 1/(60 + sıra)</text>
+
+  <rect x="16" y="202" width="528" height="28" rx="6" class="box"/>
+  <text x="26" y="220" class="t-sm">1.  K1 eski saatler</text>
+  <text x="400" y="220" class="t-sm t-mono t-mid">1/61 + 1/61</text>
+  <text x="534" y="220" class="t-sm t-mono t-b t-end">0,03279</text>
+
+  <rect x="16" y="236" width="528" height="28" rx="6" class="box-rose"/>
+  <text x="26" y="254" class="t-sm t-b">2.  K6 yemekhane ▲ iki listede de 3.</text>
+  <text x="400" y="254" class="t-sm t-mono t-mid">1/63 + 1/63</text>
+  <text x="534" y="254" class="t-sm t-mono t-b t-end">0,03175</text>
+
+  <rect x="16" y="270" width="528" height="28" rx="6" class="box-accent"/>
+  <text x="26" y="288" class="t-sm t-b">3.  K2 ★ güncel saatler ▼ BM25'te 2. idi</text>
+  <text x="400" y="288" class="t-sm t-mono t-mid">1/62</text>
+  <text x="534" y="288" class="t-sm t-mono t-b t-end">0,01613</text>
+
+  <rect x="16" y="304" width="528" height="28" rx="6" class="box"/>
+  <text x="26" y="322" class="t-sm">4.  K5 başka kütüphane</text>
+  <text x="400" y="322" class="t-sm t-mono t-mid">1/62</text>
+  <text x="534" y="322" class="t-sm t-mono t-b t-end">0,01613</text>
+
+  <text x="16" y="354" class="t-xs t-muted">★ tek ilgili belge. K2 ile K5 eşit puan alıyor; eşitliği kodun ekleme sırası çözüyor.</text>
+  <text x="16" y="372" class="t-xs t-muted">İki listede de görünen belge, tek listede daha yukarıda olan belgeyi geçebilir.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Temsilî derlem, elle hesap; sıralar bu bölümdeki oyuncak kodun çıktısı.
+Üstteki listeler BM25'in ve oyuncak anlam uzayının ana soru için ilk üç
+sonucu. K1 iki listede de birinci olduğu için birinci kalıyor. K6 iki listede
+de üçüncü; iki küçük katkının toplamı, K2'nin tek listeden aldığı katkıyı
+geçiyor ve doğru belge ikinciden üçüncüye iniyor. Renk tek ipucu değil: ilgili
+belge yıldızla, yükselen ve inen belgeler ok işareti ve yazılı notla
+işaretli.
+:::
+::::
+
+Aynı mekanizmayı deneyin ölçeğinde oynatın. Aşağıdaki araçta güçlü sistem
+doğru belgeyi üst sıraya, zayıf sistem ise bir tuzağı birinci sıraya koyuyor.
+**Kaydırıcılara dokunmadan önce tahmin edin:** varsayılan ayarda (güçlü
+listede 1., zayıf listede 40., $k = 60$) doğru belge dört belge arasında
+kaçıncı olur? Tahmininizi araçta işaretleyin; birleşik sıra ondan sonra
+görünür.
 
 ::: {.anlp-widget}
 ```{=html}
@@ -419,6 +1149,12 @@ viewof rrfK = Inputs.range([1, 60], {step: 1, value: 60, label: "RRF sabiti k"})
 
 ```{ojs}
 //| echo: false
+viewof rrfTahmin = Inputs.radio(["1.", "2.", "3.", "4."],
+  {label: "Tahmininiz: doğru belge kaçıncı olur?", value: null})
+```
+
+```{ojs}
+//| echo: false
 // Zayıf sistem yanlış şeyden emindir: bir tuzağı ilk sıraya koyar.
 // Güçlü sistem o tuzağı kendi listesinde çok aşağıda tutar.
 rrfRows = {
@@ -438,39 +1174,79 @@ rrfRows = {
 
 ```{ojs}
 //| echo: false
-Inputs.table(rrfRows, {
-  columns: ["doc", "strong", "weak", "fused", "rank"],
-  header: {doc: "belge", strong: "güçlü sıra", weak: "zayıf sıra",
-           fused: "RRF puanı", rank: "4 belge içinde sıra"},
-  format: {fused: v => v.toFixed(5)},
-  width: {doc: 240, strong: 100, weak: 100, fused: 100, rank: 90},
-  rows: 5})
+rrfKartlar = (satirlar, k, tahminVar) => {
+  const sayi = (x, n) => x.toFixed(n).replace(".", ",");
+  const tavan = 2 / (k + 1);                  // iki listede de birinci olan belgenin puanı
+  const cizgili = "repeating-linear-gradient(45deg,var(--fig-rose) 0 3px,transparent 3px 6px)";
+  const kart = r => {
+    const g = 1 / (k + r.strong), z = 1 / (k + r.weak);
+    const sira = tahminVar ? `${r.rank}.` : "?";
+    const yildiz = r.doc === "doğru belge" ? " ★" : "";
+    return `<div style="padding:0.45rem 0;border-top:1px solid var(--fig-border)">` +
+      `<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.3rem 0.8rem;font-size:0.88rem">` +
+      `<span><b>${r.doc}${yildiz}</b></span>` +
+      `<span>güçlü ${r.strong}. · zayıf ${r.weak}. · birleşik sıra <b>${sira}</b></span></div>` +
+      `<div aria-hidden="true" style="display:flex;height:14px;margin-top:0.3rem;border:1px solid var(--fig-border);border-radius:3px;overflow:hidden">` +
+      `<div style="width:${(100 * g / tavan).toFixed(1)}%;background:var(--fig-accent)"></div>` +
+      `<div style="width:${(100 * z / tavan).toFixed(1)}%;background:${cizgili}"></div></div>` +
+      `<div style="font-size:0.8rem;color:var(--fig-muted);margin-top:0.15rem;font-variant-numeric:tabular-nums">` +
+      `1/(${k} + ${r.strong}) + 1/(${k} + ${r.weak}) = ${sayi(r.fused, 5)}</div></div>`;
+  };
+  const anahtar = `<div style="font-size:0.8rem;color:var(--fig-muted);margin:0.5rem 0 0.3rem 0">` +
+    `<span style="display:inline-block;width:12px;height:10px;background:var(--fig-accent)"></span> düz kısım: güçlü sistemin katkısı · ` +
+    `<span style="display:inline-block;width:12px;height:10px;border:1px solid var(--fig-border);background:${cizgili}"></span> çizgili kısım: zayıf sistemin katkısı. ` +
+    `Dolu bir çubuk, iki listede de birinci olan bir belgenin puanı.</div>`;
+  return anahtar + satirlar.map(kart).join("");
+}
 ```
 
 ```{ojs}
 //| echo: false
-md`**${rrfRows[0].rank === 1
-  ? "Doğru belge 1. sırayı koruyor."
-  : `Doğru belge ${rrfRows[0].rank}. sıraya düşüyor.`}** Güçlü sistem
-onu ${rrfGoldStrong === 1 ? "birinci" : `${rrfGoldStrong}.`} sıraya, üç
-tuzağın da üstüne koymuştu; yanılan bir sisteme eşit oy
-${rrfRows[0].rank === 1
-  ? "verilse de doğru belge hâlâ bu dört belgenin en üstünde."
-  : "verilince doğru belge artık bu dört belgenin en üstünde değil."}`
+rrfGorunum = {
+  const kutu = document.createElement("div");
+  kutu.innerHTML = rrfKartlar(rrfRows, rrfK, rrfTahmin !== null);
+  return kutu;
+}
+```
+
+```{ojs}
+//| echo: false
+rrfYorum = {
+  if (rrfTahmin === null) {
+    return md`*Tahmininizi işaretleyin; birleşik sıra ve yorum ondan sonra görünür.*`;
+  }
+  const r = rrfRows[0].rank;
+  const t = Number(rrfTahmin[0]);
+  const tutma = t === r ? "Tahmininiz tuttu." : `Tahmininiz ${t}. sıraydı.`;
+  const ust = r === 1 ? "Doğru belge 1. sırayı koruyor." : `Doğru belge ${r}. sıraya düşüyor.`;
+  const guclu = rrfGoldStrong === 1 ? "birinci" : `${rrfGoldStrong}.`;
+  const son = r === 1
+    ? "verilse de doğru belge hâlâ bu dört belgenin en üstünde."
+    : "verilince doğru belge artık bu dört belgenin en üstünde değil.";
+  return md`**${ust}** ${tutma} Güçlü sistem onu ${guclu} sıraya, üç tuzağın da üstüne koymuştu; yanılan bir sisteme eşit oy ${son}`;
+}
 ```
 :::
 
-Tablodaki sıralar yalnızca gösterilen dört belge için hesaplanıyor; bütün aday
-listesindeki gerçek sıra farklı olabilir. İkinci kaydırıcıyı hareket ettirin,
-mekanizma belirginleşir: zayıf sistemin
+Varsayılan ayarda doğru belge dördüncüye düşüyor. Zayıf listede 40. sırada
+olduğu için oradan aldığı ikinci katkı küçük; üç tuzağın her biri ise iki
+listeden de orta büyüklükte katkı topluyor. "İki sistemin de sevmediği tuzak"
+bile, iki listede 15. sırada durarak doğru belgeyi geçiyor. Sıralar yalnızca
+gösterilen dört belge için hesaplanıyor; bütün aday listesindeki gerçek sıra
+farklı olabilir.
+
+İkinci kaydırıcıyı hareket ettirin, mekanizma belirginleşir: zayıf sistemin
 sonucu değiştirmek için *haklı* olması gerekmiyor, yanlış belgeyi listesinin
-tepesine koyması yetiyor. Ve `k`'nın ne yaptığına dikkat edin. Küçük bir `k`
-birinci sırayı onuncudan çok daha değerli kılar; her sistemin en üstteki
-sonucu belirleyici olur. `k`'yı yükseltmek sıralar arasındaki farkları
-düzleştirir ve `k` çok büyüdüğünde birleşik sıra, sıraların *toplamına* göre
-sıralamaya dönüşür: iki listenin de ortalarında duran bir belge, bir listede birinci ama
-diğerinde çok aşağıda olan bir belgeyi geçebilir. İki ayar da hangi sisteme
-güvenileceğini bilmez.
+tepesine koyması yetiyor. Zayıf sıra 1'e inerse doğru belge iki listede de
+birinci olur ve birinciliği geri alır. `k`'nın ne yaptığına da bakın. Küçük
+bir `k` birinci sırayı onuncudan çok daha değerli kılar ve her sistemin en
+üstteki sonucu belirleyici olur. Varsayılan ayarda $k = 1$ seçerseniz doğru
+belge ikinciye çıkar, ama zayıf sistemin birinci koyduğu tuzağı geçemez.
+`k`'yı yükseltmek sıralar arasındaki farkları düzleştirir ve `k` çok
+büyüdüğünde birleşik sıra, sıraların *toplamına* göre sıralamaya dönüşür: iki
+listenin de ortalarında duran bir belge, bir listede birinci ama diğerinde çok
+aşağıda olan bir belgeyi geçebilir. İki ayar da hangi sisteme güvenileceğini
+bilmez.
 
 Hasarın biçimi, birleştirmenin size ne zaman zarar vermeyeceğini söylüyor:
 
@@ -479,24 +1255,24 @@ condition B     dense alone       R@1 96.2%    R@10  99.9%
                 hybrid            R@1 49.4%    R@10  99.6%
 ```
 
-**B koşulunda birleştirme @10'u %99,9'dan %99,6'ya, @1'i %96,2'den %49,4'e
-düşürdü.** Büyük kayıp üst sırada: birleştirme hedef belgeyi çoğunlukla listede
-aşağı itti, az sayıda hedef ise ilk ondan çıktı. Çıktıyı kullanan sistem ilk 10
-sonucu okuyorsa kayıp küçük görünüyor, ama sıra değişiminin sonuca etkisi (örneğin
-üreticinin bağlamı nasıl kullandığı) uçtan uca ayrıca ölçülmeli; yalnızca ilk
-sonucu okuyorsa doğruluğun yaklaşık yarısı gidiyor.
+**B koşulunda birleştirme \@10'u %99,9'dan %99,6'ya, \@1'i %96,2'den %49,4'e
+düşürdü.** Büyük kayıp üst sırada: birleştirme hedef belgeyi çoğunlukla
+listede aşağı itti, az sayıda hedef ise ilk ondan çıktı. Çıktıyı kullanan
+sistem ilk 10 sonucu okuyorsa kayıp küçük görünüyor, ama sıra değişiminin
+sonuca etkisi (örneğin üreticinin bağlamı nasıl kullandığı) uçtan uca ayrıca
+ölçülmeli. Yalnızca ilk sonucu okuyorsa doğruluğun yaklaşık yarısı gidiyor.
 
-Üç bulgu da tek bir resme sığıyor — yer değiştirme, birleştirme kaybı ve bunu
-gizleyen metrik:
+Üç bulgu da tek bir resme sığıyor: yer değiştirme, birleştirme kaybı ve bunu
+gizleyen metrik.
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Tek bir derlemde recall@1: kazanan yer değiştiriyor ve birleştirme her iki koşulda da daha iyi sisteme kaybediyor</div>
-<svg viewBox="0 0 764 322" style="max-width:744px" role="img"
-     aria-label="Aynı ölçekte çizilmiş iki panel recall@1 çubuğu. Belgeden farklı çekimlenmiş anahtar kelime sorgularının olduğu A koşulunda gövdelenmiş BM25 yüzde 96,0'a, yoğun multilingual-e5 retriever'ı yüzde 35,9'a ve RRF birleştirmesi yüzde 63,2'ye ulaşıyor; bu, daha iyi sistemin 32,8 puan altında. Diller arası sorguların olduğu B koşulunda sıralama tersine dönüyor: gövdelenmiş BM25 yüzde 23,8'e düşüyor, yoğun yüzde 96,2'ye ulaşıyor ve birleştirme yüzde 49,4'te kalıyor; daha iyi sistemin 46,8 puan altında. Alt bant aynı B koşulu birleştirmesini recall@10'da gösteriyor; yoğun tek başına yüzde 99,9, birleştirme yüzde 99,6 alıyor, yani hasar o derinlikte çok küçük görünüyor.">
+<div class="fig-title">Kazanan yer değiştiriyor, birleştirme iki koşulda da güçlü sisteme kaybediyor (ölçüm, hedef-isabeti@1)</div>
+<svg viewBox="0 0 760 322" style="max-width:744px" role="img"
+     aria-label="Aynı ölçekte çizilmiş iki panel hedef-isabeti@1 çubuğu; her sorgunun tek hedef belgesi olduğu için bu sayı recall@1 ile aynı. Belgeden farklı çekimlenmiş anahtar kelime sorgularının olduğu A koşulunda gövdelenmiş BM25 yüzde 96,0'a, yoğun multilingual-e5 retriever'ı yüzde 35,9'a ve RRF birleştirmesi yüzde 63,2'ye ulaşıyor; bu, daha iyi sistemin 32,8 puan altında. Diller arası sorguların olduğu B koşulunda sıralama tersine dönüyor: gövdelenmiş BM25 yüzde 23,8'e düşüyor, yoğun yüzde 96,2'ye ulaşıyor ve birleştirme yüzde 49,4'te kalıyor; daha iyi sistemin 46,8 puan altında. Alt bant aynı B koşulu birleştirmesini ilk on sonuç düzeyinde gösteriyor; yoğun tek başına yüzde 99,9, birleştirme yüzde 99,6 alıyor, yani hasar o derinlikte çok küçük görünüyor.">
 
-  <text x="16" y="16" class="t-xs t-b t-muted">KOŞUL A — ANAHTAR KELİME SORGULARI, ÇEKİMLİ</text>
-  <text x="392" y="16" class="t-xs t-b t-muted">KOŞUL B — DİLLER ARASI SORGULAR</text>
+  <text x="16" y="16" class="t-xs t-b t-muted">KOŞUL A · ANAHTAR KELİME SORGULARI, ÇEKİMLİ</text>
+  <text x="392" y="16" class="t-xs t-b t-muted">KOŞUL B · DİLLER ARASI SORGULAR</text>
 
   <text x="16" y="40" class="t-sm t-b t-navy">BM25, gövdelenmiş</text>
   <rect x="16" y="46" width="341.76" height="18" rx="4" class="box-navy"/>
@@ -542,7 +1318,7 @@ gizleyen metrik:
   <text x="748" y="216" class="t-xs t-muted t-end">%100</text>
 
   <line x1="16" y1="238" x2="748" y2="238" class="ln-thin ln-dash"/>
-  <text x="16" y="258" class="t-xs t-b t-muted">KOŞUL B YİNE, RECALL@10'DA ÖLÇÜLMÜŞ — AYNI HASARIN NEREDEYSE GÖRÜNMEDİĞİ YER</text>
+  <text x="16" y="258" class="t-xs t-b t-muted">KOŞUL B YİNE, İLK ON SONUÇTA: AYNI HASAR NEREDEYSE GÖRÜNMÜYOR</text>
 
   <rect x="16" y="268" width="355.64" height="20" rx="4" class="box-accent"/>
   <text x="26" y="282" class="t-sm">yoğun tek başına</text>
@@ -552,53 +1328,57 @@ gizleyen metrik:
   <text x="26" y="308" class="t-sm">melez RRF</text>
   <text x="362.58" y="308" class="t-sm t-b t-end">%99,6</text>
 
-  <text x="392" y="282" class="t-sm t-b">Recall@10 yalnızca %99,9'dan %99,6'ya düştü.</text>
-  <text x="392" y="306" class="t-sm t-muted">Recall@1'de ise %96,2'den %49,4'e indi.</text>
+  <text x="392" y="282" class="t-sm t-b">Hedef-isabeti@10 yalnızca %99,9'dan %99,6'ya düştü.</text>
+  <text x="392" y="306" class="t-sm t-muted">@1'de ise %96,2'den %49,4'e indi.</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-İki panel de aynı ölçekte çizildi, dolayısıyla aynı uzunluktaki bir çubuk aynı
-recall@1 demek. İki aile, tek bir derlemde ve tek bir belge kümesinde koşullar
-arasında tümüyle yer değiştiriyor. Her birleştirme çubuğu kendi tablosundaki
-iki melezden daha iyisidir; B koşulunda bu, üstte çizilen gövdelenmiş BM25 ile
-değil *yüzey biçimli* BM25 (tek başına %23,2) ile yapılan birleştirmedir. Her
-panelde kesikli çizgi iki sistemden daha
-iyisini işaretliyor; gül rengi ayraç da birleştirmenin bu sisteme göre ne kadar
-kaybettirdiğini gösteriyor. Alt bant aynı B koşulu birleştirmesini ilk on sonuç
-düzeyinde gösteriyor; burada iki çubuk neredeyse ayırt edilemiyor (%99,9 ve
-%99,6) — doğru belge çoğunlukla aşağı itildi, az sayıda hedef ilk ondan çıktı.
-İzlediğiniz sayı çok az oynarken bir sistemin fena hâlde gerileyebilmesinin
-nedeni budur.
+Ölçüm: 7.165 belge, koşul başına 800 sorgu; değerler yukarıdaki iki tablodan.
+Her sorgunun tek hedef belgesi olduğu için hedef-isabeti@1, recall@1 ile aynı
+sayı. İki panel de aynı ölçekte çizildi, dolayısıyla aynı uzunluktaki bir
+çubuk aynı değer demek. İki aile, tek bir derlemde ve tek bir belge kümesinde
+koşullar arasında tümüyle yer değiştiriyor. Her birleştirme çubuğu kendi
+tablosundaki iki melezden daha iyisidir; B koşulunda bu, üstte çizilen
+gövdelenmiş BM25 ile yapılan birleştirme sayılmamalı: *yüzey biçimli* BM25
+(tek başına %23,2) ile yapılan birleştirmedir. Her panelde kesikli çizgi iki
+sistemden daha iyisini işaretliyor; gül rengi ayraç da birleştirmenin bu
+sisteme göre ne kadar kaybettirdiğini gösteriyor. Alt bant aynı B koşulu
+birleştirmesini ilk on sonuç düzeyinde gösteriyor; burada iki çubuk neredeyse
+ayırt edilemiyor (%99,9 ve %99,6). Doğru belge çoğunlukla aşağı itildi, az
+sayıda hedef ilk ondan çıktı. İzlediğiniz sayı çok az oynarken bir sistemin
+fena hâlde gerileyebilmesinin nedeni budur.
 :::
 ::::
 
 ### Peki ne zaman birleştirmeli?
 
-Bu bölüm ağırlıklı birleştirmeyi de yönlendirmeyi de ölçmedi; aşağıdakiler bu iki
-uç koşuldan çıkan, kendi verinizde sınanması gereken öneriler. Bileşenlerin sorgu
-türlerine göre başarısını ve hatalarının örtüşmesini ölçün; tek modeli,
-ağırlıklı birleştirmeyi ve sorgu yönlendirmesini aynı ayrılmış değerlendirme
-kümesinde karşılaştırın ve hangisi daha iyi ve yeterince hızlıysa onu seçin.
+Bu bölüm ağırlıklı birleştirmeyi de yönlendirmeyi de ölçmedi; aşağıdakiler bu
+iki uç koşuldan çıkan, kendi verinizde sınanması gereken öneriler.
+Bileşenlerin sorgu türlerine göre başarısını ve hatalarının örtüşmesini
+ölçün; tek modeli, ağırlıklı birleştirmeyi ve sorgu yönlendirmesini aynı
+ayrılmış değerlendirme kümesinde karşılaştırın ve hangisi daha iyi ve
+yeterince hızlıysa onu seçin.
 
-- **Benzer düzeyde başarılı ve farklı yerlerde hata yapan sistemler birleştirme
-  için iyi adaylardır.** Cormack vd.'nin [-@cormack2009reciprocal] incelediği
-  durum buna yakın.
-- **Sistemlerden biri baskınsa birleştirmeden önce kendi sorgularınızda kontrol
-  edin.** Bu iki koşulda ağırlıksız RRF 33–47 puanlık bir gerileme getirdi; bunu
-  görmek tek bir değerlendirme çalıştırmasına mal olur.
-- **Sorgu karışımınız iki türü de içeriyorsa** — kullanıcılar hem parça numarası
-  yazıp hem soru sorabilir — *yönlendirme* bir seçenek: sorguyu sınıflandırın,
-  onu ele alabilen retriever'a gönderin ve birleştirmeyi belirsiz kalan ara
-  durumlara saklayın. Ama yönlendiricinin hataları da ölçülmeli.
+- **Benzer düzeyde başarılı ve farklı yerlerde hata yapan sistemler
+  birleştirme için iyi adaylardır.** Cormack vd.'nin [-@cormack2009reciprocal]
+  incelediği durum buna yakın.
+- **Sistemlerden biri baskınsa birleştirmeden önce kendi sorgularınızda
+  kontrol edin.** Bu iki koşulda ağırlıksız RRF 33–47 puanlık bir gerileme
+  getirdi; bunu görmek tek bir değerlendirme çalıştırmasına mal olur.
+- **Sorgu karışımınız iki türü de içeriyorsa** (kullanıcılar hem `MK-204`
+  gibi bir oda kodu yazıp hem soru sorabilir) *yönlendirme* bir seçenek:
+  sorguyu sınıflandırın, onu ele alabilen retriever'a gönderin ve
+  birleştirmeyi belirsiz kalan ara durumlara saklayın. Ama yönlendiricinin
+  hataları da ölçülmeli.
 
 ::: {.column-margin}
 Ağırlıklı birleştirme bariz onarımdır, ama bir bedeli var: ağırlık veriden
 kestirilen bir parametredir. Dolayısıyla ayrılmış sorgular ister ve sorgu
-karışımınız değiştikçe kayabilir. Yönlendirme de sorgu türü etiketleri, ayrı bir
-hata çözümlemesi ve sorgu karışımı değiştikçe yeniden doğrulama gerektirir;
-tek bir ağırlıktan daha basit değildir. İkisini aynı bütçe ve veriyle
-karşılaştırın.
+karışımınız değiştikçe kayabilir. Yönlendirme de sorgu türü etiketleri, ayrı
+bir hata çözümlemesi ve sorgu karışımı değiştikçe yeniden doğrulama
+gerektirir; tek bir ağırlıktan daha basit sayılmaz. İkisini aynı bütçe ve
+veriyle karşılaştırın.
 :::
 
 ### Yoğun model seçimi, görevin zor olduğu yerde önem kazanıyor
@@ -615,14 +1395,14 @@ multilingual-e5-base (retrieval)    35.9%         96.2%
 ```
 
 Kolay koşulda (yoğun bir model için B) ikisi arasındaki fark 2,4 puan;
-dolayısıyla üstünkörü bir benchmark (kıyaslama), model seçiminin önemli olmadığı sonucuna
-varırdı. Zor koşulda (A) E5 satırı MiniLM satırından **üç kattan fazla yüksek**
-(%10,6'ya karşı %35,9). Farkın nedenini yalnızca eğitim hedefiyle
-açıklayamayız: iki model boyut, eğitim verisi ve ön ek kullanımı bakımından da
-farklı.
+dolayısıyla üstünkörü bir benchmark, model seçiminin önemli olmadığı
+sonucuna varırdı. Zor koşulda (A) E5 satırı MiniLM satırından **üç kattan
+fazla yüksek** (%10,6'ya karşı %35,9). Farkın nedenini yalnızca eğitim
+hedefiyle açıklayamayız: iki model boyut, eğitim verisi ve ön ek kullanımı
+bakımından da farklı.
 
-[Model farkı bu deneyde, zor olan A koşulunda daha belirgin görünüyor]{.hl}; bu
-da değerlendirmede kolay ve zor sorgu dilimlerini ayrı raporlamak için bir
+[Model farkı bu deneyde, zor olan A koşulunda daha belirgin görünüyor]{.hl};
+bu da değerlendirmede kolay ve zor sorgu dilimlerini ayrı raporlamak için bir
 argüman.
 
 ::: {.callout-note collapse="true"}
@@ -633,109 +1413,51 @@ argüman.
 - Bir modelin başka görevlerdeki niteliğini bu tablodan çıkarmayın.
 :::
 
-## Yoğun bir retriever'ı eğitmek {#sec-erisim-egitim}
+## Yeniden sıralama neyi düzeltebilir, neyi düzeltemez? {#sec-erisim-yeniden-siralama}
 
-Yukarıdaki modeller hazır kullanıldı. Alanınıza uyarlamak için sorgu–belge
-çiftleriyle eğitim yapabilirsiniz. Negatif adayların seçimi önemli bir tasarım
-kararı; ama etiket kalitesi ve gerçek sorgu dağılımı da sonucu etkiler.
+Yukarıdaki her mimari, bir sorgu vektörünü sorguyu hiç görmeden hesaplanmış
+bir belge vektörüyle karşılaştırır. Çoğu zaman daha doğru sonuç veren bir yol
+var; derlem ölçeğinde genellikle kullanılmamasının da bir nedeni var.
 
-Çift kodlayıcılar sıklıkla **karşıtsal** olarak eğitilir: sorgunun embedding'i ilgili
-belgesine doğru çekilir, ilgisiz belgelerden uzaklaştırılır. Kayıp genellikle
-bir batch (yığın) üzerinde hesaplanan InfoNCE'dir. Bu, "sınıfların" aday
-belgeler olduğu sıradan bir softmax çapraz entropisidir: sorgu, ilgili belgeyle
-ve birkaç ilgisiz belgeyle puanlanır ve softmax'tan olasılığı ilgili belgeye
-vermesi istenir. Zorluğun önemli bir kısmı *ilgisiz* kelimesinde — yanlış cevap
-olarak hangi belgeleri kullandığınızda; kalite ayrıca pozitiflerin doğruluğuna,
-modelin başlangıç noktasına ve hedef sorgu dağılımına da bağlı.
-
-**Batch içi negatifler** (in-batch negatives) kendiliğinden elde edilir:
-sorgu-belge çiftlerinden oluşan bir batch'te, diğer çiftlerin belgeleri aday
-negatif olarak kullanılır. Ek belge toplama maliyetleri yoktur ve çoğunlukla
-*kolaydırlar* — futbolla ilgili rastgele bir belge, faturayla ilgili bir sorgunun
-makul bir cevabı olamaz; model daha çok konuları birbirinden ayırmayı öğrenir.
-Ama batch'teki başka bir belge de sorguyla ilgiliyse yanlış negatif oluşabilir;
-ilgili belge tekrarlarını ve yakın eşdeğerleri denetleyin.
-
-[**Zor negatifler**](#gloss-hard-negative){#term-hard-negative .term-ref}
-(hard negatives) sorguyla yakın görünen ama ilgisizliği doğrulanmış
-belgelerdir. Adayları mevcut modelinizin üst sıralarından seçebilirsiniz; ama
-yalnızca atanmış hedef olmadıkları için onları otomatik olarak negatif saymadan
-önce ilgililiklerini kontrol edin.
-
-::: {#gloss-hard-negative .column-margin .term-gloss}
-**hard negative** (zor negatif) — mevcut modele doğru görünen ama ilgisizliği
-doğrulanmış bir belge; adaylar modelin üst sıralarından seçilir. Rastgele
-belgeler yerine bunlara karşı eğitmek, yoğun bir retriever'ın ince ayrımları
-öğrenmesine çoğu zaman önemli katkı sağlar. [↩](#term-hard-negative){.term-back}
-:::
-
-[Negatiflerin seçimi sonucu çoğu zaman güçlü biçimde etkiler.]{.hl} Yalnızca
-kolay negatiflerle eğitilmiş bir retriever daha çok konu benzerliğini öğrenme
-eğilimindedir; zor negatifler ise kullanıcılarınızın ihtiyaç duyduğu ayrımı
-öğrenmesine yardım edebilir: ikisi de faturayla ilgili olan ama yalnızca biri
-soruyu cevaplayan iki belge arasındaki ayrımı.
-
-Önceden hesaba katmanız gereken iki kusur biçimi:
-
-1. **Yanlış negatifler.** "Zor negatifiniz" etiketlenmemiş ilgili bir belge
-   olabilir; eğitim ise modele bu belgenin yanlış olduğunu öğretir. İlgililik
-   etiketleri seyrek olan bir derlemde bu durum zarar verecek kadar sık olabilir.
-   Sık başvurulan bir hafifletme, erişilen listenin en tepesini atlayıp
-   negatifleri biraz aşağıdan seçmektir; ama bu yanlış negatifleri garantiyle
-   temizlemez ve en öğretici negatifleri de kaybettirebilir. Havuzlanmış insan
-   yargısı, pozitiflerle benzerlik denetimi ve örnekleme konumuna göre bir
-   duyarlılık çözümlemesi kullanın.
-2. **Bayatlama.** İlk modelle seçilen negatifler, model iyileştikçe zor olmayı
-   bırakır. Negatifleri belirli aralıklarla yeniden seçin. Bu tekrar yüzünden
-   iş, bir ön işleme adımı değil yinelemeli bir yordamdır.
-
-Hiç etiketli çiftiniz yoksa bir başlangıç olarak bir LLM'den her belgenin
-cevapladığı bir soru yazmasını isteyebilirsiniz. Sentetik sorgu girdi tarafında
-gürültülü, belge ise çıktı tarafında gerçek — @sec-makine-cevirisi'teki geri
-çeviriye benzeyen bir asimetri. Ama üretilen sorular hedef belgeye fazla
-benzeyebilir: belgeyle gerçekten cevaplanabilirliklerini, tekrarları ve gerçek
-kullanıcı sorgularına benzerliklerini denetleyin ve modeli bağımsız, gerçek bir
-sorgu kümesinde değerlendirin.
-
-## Yeniden sıralama {#sec-erisim-yeniden-siralama}
-
-Yukarıdaki her mimari, bir sorgu vektörünü sorguyu hiç görmeden hesaplanmış bir
-belge vektörüyle karşılaştırır. Çoğu zaman daha doğru sonuç veren bir yol var;
-derlem ölçeğinde genellikle kullanılmamasının da bir nedeni var.
-
-Bir [cross-encoder](#gloss-cross-encoder){#term-cross-encoder .term-ref} (çapraz kodlayıcı)
-[@nogueira2019passage] sorguyu ve belgeyi tek bir ileri geçişte **birlikte**
-okur; attention (dikkat mekanizması) ikisinin üzerinde birden çalışır ve
-token'lar arası etkileşim kurar. Benzer boyut ve eğitim koşullarında bu,
-yeniden sıralamada çift kodlayıcıya göre bir avantaj sağlayabilir; ama uzunluk
-sınırı, alan uyumu ve eğitim verisi yüzünden her karşılaştırmada üstünlük
-garanti değil: başka bir alanda
-eğitilmiş bir çapraz kodlayıcı, sizin alanınızda iyi eğitilmiş bir çift
-kodlayıcıya yine de yenilebilir.
+Bir [cross-encoder](#gloss-cross-encoder){#term-cross-encoder .term-ref}
+(çapraz kodlayıcı) [@nogueira2019passage] sorguyu ve belgeyi tek bir ileri
+geçişte **birlikte** okur; attention (dikkat mekanizması) ikisinin üzerinde
+birden çalışır ve token'lar arası etkileşim kurar. Benzer boyut ve eğitim
+koşullarında bu, yeniden sıralamada çift kodlayıcıya göre bir avantaj
+sağlayabilir. Uzunluk sınırı, alan uyumu ve eğitim verisi yüzünden her
+karşılaştırmada üstünlük garanti olmaz: başka bir alanda eğitilmiş bir çapraz
+kodlayıcı, sizin alanınızda iyi eğitilmiş bir çift kodlayıcıya yine de
+yenilebilir.
 
 ::: {#gloss-cross-encoder .column-margin .term-gloss}
 **cross-encoder** (çapraz kodlayıcı) — sorgu ve belge birleştirilip tek bir
-ileri geçişte okunur, böylece attention ikisini birden kapsar. Benzer koşullarda
-çift kodlayıcıdan çoğu zaman daha doğrudur, ama sorgu–belge puanı önceden
-hesaplanamaz; bu yüzden genellikle bir derlemi aramak yerine bir kısa listeyi
-yeniden sıralar.
+ileri geçişte okunur, böylece attention ikisini birden kapsar. Benzer
+koşullarda çift kodlayıcıdan çoğu zaman daha doğrudur, ama sorgu–belge puanı
+önceden hesaplanamaz; bu yüzden genellikle bir derlemi aramak yerine bir kısa
+listeyi yeniden sıralar.
 [↩](#term-cross-encoder){.term-back}
 :::
 
-Öte yandan belge gösterimlerini sorgudan bağımsız olarak önceden hesaplayamaz.
-Küçük bir derlemde bütün belgeleri puanlayabilir; ama milyonlarca adayda sorgu
-başına her adayı puanlamanın maliyeti yüzünden genellikle bir kısa listeyi
-yeniden sıralamak için kullanılır. Yaygın iki aşamalı örüntü bu yüzden ortaya
-çıkar:
+Kütüphane derleminde bunun anlamı somut. Ana soruda K2, BM25'in listesinde
+ikinci. Bir çapraz kodlayıcı sorguyu ve K2'yi birlikte okuyup "cumartesi
+10.00–20.00" ifadesini sorunun cevabı olarak tanıyabilir ve K2'yi öne
+alabilir (bu bir olasılık; burada ölçülmedi). K2 ilk aşamanın kısa
+listesinde hiç yoksa ise yapabileceği bir şey yoktur.
+
+Çapraz kodlayıcı belge gösterimlerini sorgudan bağımsız olarak önceden
+hesaplayamaz. Küçük bir derlemde bütün belgeleri puanlayabilir; ama
+milyonlarca adayda sorgu başına her adayı puanlamanın maliyeti yüzünden
+genellikle bir kısa listeyi yeniden sıralamak için kullanılır. Yaygın iki
+aşamalı örüntü bu yüzden ortaya çıkar:
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">İki aşamalı hattın neden yaygın olduğu</div>
-<svg viewBox="0 0 764 322" style="max-width:744px" role="img"
-     aria-label="Bir çift kodlayıcıyı bir çapraz kodlayıcıyla karşılaştıran ve sonra ikisini birleştiren iki aşamalı hattı gösteren şema. Solda çift kodlayıcı sorguyu ve her belgeyi ayrı ayrı, iç çarpımla karşılaştırılan vektörlere kodluyor; belge vektörleri çevrimdışı hesaplanmış olarak işaretli, dolayısıyla bir milyon belgede arama bir sorgu kodlaması artı tam ya da yaklaşık bir vektör aramasına mal oluyor; bu arama da hesaplama ve bellek erişimi gerektiriyor. Sağda çapraz kodlayıcı sorguyu ve tek bir belgeyi birleştirip tek bir ileri geçişte, ikisi boyunca attention ile okuyor; sorgu–belge puanı önceden hesaplanamıyor, dolayısıyla her aday çiftini sorgu başına ayrıca puanlamak gerekiyor. Altta bir hat, bir milyon belgelik derlemin ucuz ve recall odaklı birinci aşamaya girdiğini, elli ile yüz arası bir kısa liste döndürdüğünü, sonra pahalı ve precision odaklı çapraz kodlayıcının o kısa listeyi yeniden sıraladığını ve ilk beş ile on arası sonucun döndürüldüğünü gösteriyor. Bir etiket, birinci aşamanın getirmediği bir belgeyi ikinci aşamanın getiremeyeceğini belirtiyor.">
+<div class="fig-title">Neden önce geniş arayıp sonra yeniden sıralıyoruz? (şematik)</div>
+<svg viewBox="0 0 760 322" style="max-width:744px" role="img"
+     aria-label="Bir çift kodlayıcıyı bir çapraz kodlayıcıyla karşılaştıran ve sonra ikisini birleştiren iki aşamalı hattı gösteren şema. Solda çift kodlayıcı sorguyu ve her belgeyi ayrı ayrı, iç çarpımla karşılaştırılan vektörlere kodluyor; belge vektörleri çevrimdışı hesaplanmış olarak işaretli, dolayısıyla bir milyon belgede arama bir sorgu kodlaması artı tam ya da yaklaşık bir vektör aramasına mal oluyor; bu arama da hesaplama ve bellek erişimi gerektiriyor. Sağda çapraz kodlayıcı sorguyu ve tek bir belgeyi birleştirip tek bir ileri geçişte, ikisi boyunca attention ile okuyor; sorgu–belge puanı önceden hesaplanamıyor, dolayısıyla her aday çiftini sorgu başına ayrıca puanlamak gerekiyor. Altta bir hat, bir milyon belgelik derlemin ucuz ve recall odaklı birinci aşamaya girdiğini, elli ile yüz arası bir kısa liste döndürdüğünü, sonra pahalı ve precision odaklı çapraz kodlayıcının o kısa listeyi yeniden sıraladığını ve ilk beş ile on arası sonucun döndürüldüğünü gösteriyor. Bir etiket, birinci aşamanın getirmediği bir belgeyi ikinci aşamanın getiremeyeceğini belirtiyor. Sayılar temsilî.">
 
-  <text x="10" y="16" class="t-xs t-b t-muted">ÇİFT KODLAYICI — AYRI, BU YÜZDEN ÖNCEDEN HESAPLAR</text>
-  <text x="400" y="16" class="t-xs t-b t-muted">ÇAPRAZ KODLAYICI — BİRLİKTE, ÖN HESAP YOK</text>
+  <text x="10" y="16" class="t-xs t-b t-muted">ÇİFT KODLAYICI: AYRI OKUR, ÖNCEDEN HESAPLAR</text>
+  <text x="400" y="16" class="t-xs t-b t-muted">ÇAPRAZ KODLAYICI: BİRLİKTE OKUR, ÖN HESAP YOK</text>
 
   <rect x="10"  y="28" width="110" height="30" rx="6" class="chip"/>
   <text x="65"  y="48" class="t-xs t-mid t-b">sorgu</text>
@@ -769,7 +1491,7 @@ yeniden sıralamak için kullanılır. Yaygın iki aşamalı örüntü bu yüzde
   <text x="500" y="132" class="t-xs t-mid t-rose t-b">sorgu–belge puanı önceden hesaplanamaz</text>
   <text x="500" y="146" class="t-xs t-mid t-muted">sorgu başına her aday çifti puanlanır</text>
 
-  <path d="M10 166 L 754 166" class="ln-thin ln-dash"/>
+  <path d="M10 166 L 750 166" class="ln-thin ln-dash"/>
   <text x="10" y="186" class="t-xs t-b t-muted">BU YÜZDEN HAT İKİSİNİ DE KULLANIR</text>
 
   <rect x="10"  y="198" width="128" height="46" rx="6" class="chip"/>
@@ -778,20 +1500,20 @@ yeniden sıralamak için kullanılır. Yaygın iki aşamalı örüntü bu yüzde
   <path d="M142 221 L 172 221" class="ln"/><path d="M172 217 l 8 4 l -8 4 z" class="head"/>
 
   <rect x="184" y="198" width="180" height="46" rx="6" class="box-accent"/>
-  <text x="274" y="213" class="t-xs t-mid t-b t-accent">AŞAMA 1 — ERİŞ</text>
+  <text x="274" y="213" class="t-xs t-mid t-b t-accent">AŞAMA 1 · ERİŞ</text>
   <text x="274" y="227" class="t-xs t-mid t-muted">ucuz, recall odaklı</text>
   <text x="274" y="239" class="t-xs t-mid t-muted">BM25 / yoğun / ikisi</text>
   <path d="M368 221 L 398 221" class="ln"/><path d="M398 217 l 8 4 l -8 4 z" class="head"/>
   <text x="383" y="210" class="t-xs t-mid t-muted">50–100</text>
 
   <rect x="410" y="198" width="180" height="46" rx="6" class="box-rose"/>
-  <text x="500" y="213" class="t-xs t-mid t-b t-rose">AŞAMA 2 — YENİDEN SIRALA</text>
+  <text x="500" y="213" class="t-xs t-mid t-b t-rose">AŞAMA 2 · YENİDEN SIRALA</text>
   <text x="500" y="227" class="t-xs t-mid t-muted">pahalı, precision odaklı</text>
   <text x="500" y="239" class="t-xs t-mid t-muted">çapraz kodlayıcı</text>
-  <path d="M594 221 L 624 221" class="ln"/><path d="M624 217 l 8 4 l -8 4 z" class="head"/>
+  <path d="M594 221 L 620 221" class="ln"/><path d="M620 217 l 8 4 l -8 4 z" class="head"/>
 
-  <rect x="636" y="198" width="118" height="46" rx="6" class="chip"/>
-  <text x="695" y="226" class="t-sm t-mid t-b">ilk 5–10</text>
+  <rect x="632" y="198" width="118" height="46" rx="6" class="chip"/>
+  <text x="691" y="226" class="t-sm t-mid t-b">ilk 5–10</text>
 
   <path d="M184 254 L 184 268 L 590 268 L 590 254" class="ln-accent"/>
   <text x="387" y="286" class="t-xs t-mid t-b t-accent">aşama 1'in getirmediğini aşama 2 getiremez</text>
@@ -800,11 +1522,12 @@ yeniden sıralamak için kullanılır. Yaygın iki aşamalı örüntü bu yüzde
 ```
 
 ::: {.fig-cap}
-Çift kodlayıcı belge vektörlerini önceden hesaplayabildiği için geniş aday
-taramasına uygundur; çapraz kodlayıcı sorgu–belge çiftini birlikte
-değerlendirerek kısa listenin sırasını iyileştirebilir. Belge vektörleri önceden
-hazırlansa da vektör araması yine hesaplama ve bellek erişimi gerektirir. İki
-aşamanın başarısı aday kapsamıyla ve model kalitesiyle ölçülmelidir.
+Şematik çizim; belge ve aday sayıları temsilî. Çift kodlayıcı belge
+vektörlerini önceden hesaplayabildiği için geniş aday taramasına uygundur;
+çapraz kodlayıcı sorgu–belge çiftini birlikte değerlendirerek kısa listenin
+sırasını iyileştirebilir. Belge vektörleri önceden hazırlansa da vektör
+araması yine hesaplama ve bellek erişimi gerektirir. İki aşamanın başarısı
+aday kapsamıyla ve model kalitesiyle ölçülmelidir.
 :::
 ::::
 
@@ -812,272 +1535,470 @@ Buradan üç sonuç çıkıyor:
 
 - **Birinci aşama, ikincinin aşamayacağı bir aday kapsamı belirler.** Bir
   yeniden sıralayıcı yalnızca kendisine verileni yeniden sıralayabilir: hedef
-  belge kısa listelerin yalnızca %80'inde varsa, yeniden sıralanmış listelerin
-  de en fazla %80'inde olur. Bu kapsamı uçtan uca cevap doğruluğuyla
-  eşitlemeyin; çoklu kanıt ya da eksik ilgililik etiketleri bu ilişkiyi
-  değiştirir. @sec-erisim-metrikler, birinci aşamada izlenecek metriğin
-  recall@k olduğunu bu yüzden savunur.
+  belge kısa listelerin yalnızca %80'inde varsa, yeniden sıralanmış
+  listelerin de en fazla %80'inde olur. Bu kapsamı uçtan uca cevap
+  doğruluğuyla eşitlemeyin; çoklu kanıt ya da eksik ilgililik etiketleri bu
+  ilişkiyi değiştirir. Birinci aşamada izlenecek metriğin recall@k olmasının
+  nedeni bu (@sec-erisim-metrikler).
 - **Bedel, kısa listenin uzunluğuyla doğrusal olarak artar**; dolayısıyla
-  kalite ile gecikme arasındaki dengeyi kısa liste boyutuyla ayarlarsınız. Kısa
-  liste boyutu ANN parametresinden daha kolay bir ayardır: maliyeti
+  kalite ile gecikme arasındaki dengeyi kısa liste boyutuyla ayarlarsınız.
+  Kısa liste boyutu ANN parametresinden daha kolay bir ayardır: maliyeti
   öngörülebilir ve sabit bir ilk aşama sıralamasında kısa listeyi büyütmek
-  hedef kapsamını azaltmaz. Son doğruluk ise başka bir konu — genellikle bir platoya
-  ulaşır, hatta düşebilir; nedenini lab'ın 6. adımı açıklıyor
+  hedef kapsamını azaltmaz. Son doğruluk ise başka bir konu; genellikle bir
+  platoya ulaşır, hatta düşebilir. Nedenini lab'ın 6. adımı açıklıyor
   (@sec-erisim-lab).
 - **Geç etkileşim (late interaction) orta yoldur.** ColBERT
   [@khattab2020colbert] token başına bir vektör tutar ve en yüksek
   benzerliklerin toplamıyla puanlar (her sorgu token'ı kendisine en çok
   benzeyen belge token'ını bulur ve bu en iyi eşleşmeler toplanır). Böylece
-  belge tarafı önceden hesaplanabilir kalırken çapraz kodlayıcının doğruluğuna
-  yaklaşmayı hedefler. Bedeli, çift kodlayıcıdan daha büyük bir indekstir; oran
-  token sayısına, vektör boyutuna, sıkıştırmaya ve uygulamaya bağlıdır.
-  Depolama ve kalite farkını seçtiğiniz sürümde ve kendi derleminizde ölçün.
+  belge tarafı önceden hesaplanabilir kalırken çapraz kodlayıcının
+  doğruluğuna yaklaşmayı hedefler. Bedeli, çift kodlayıcıdan daha büyük bir
+  indekstir; oran token sayısına, vektör boyutuna, sıkıştırmaya ve uygulamaya
+  bağlıdır. Depolama ve kalite farkını seçtiğiniz sürümde ve kendi
+  derleminizde ölçün.
+
+## Yoğun bir retriever'ı eğitmek {#sec-erisim-egitim}
+
+Deneydeki modeller hazır kullanıldı. Alanınıza uyarlamak için sorgu–belge
+çiftleriyle eğitim yapabilirsiniz. Negatif adayların seçimi önemli bir
+tasarım kararı; ama etiket kalitesi ve gerçek sorgu dağılımı da sonucu
+etkiler.
+
+Çift kodlayıcılar sıklıkla **karşıtsal** olarak eğitilir: sorgunun
+embedding'i ilgili belgesine doğru çekilir, ilgisiz belgelerden
+uzaklaştırılır. Kayıp genellikle bir batch (yığın) üzerinde hesaplanan
+InfoNCE'dir. Bu, "sınıfların" aday belgeler olduğu sıradan bir softmax çapraz
+entropisidir: sorgu, ilgili belgeyle ve birkaç ilgisiz belgeyle puanlanır ve
+softmax'tan olasılığı ilgili belgeye vermesi istenir. Zorluğun önemli bir
+kısmı *ilgisiz* kelimesinde, yani yanlış cevap olarak hangi belgeleri
+kullandığınızda. Kalite ayrıca pozitiflerin doğruluğuna, modelin başlangıç
+noktasına ve hedef sorgu dağılımına da bağlı.
+
+**Batch içi negatifler** (in-batch negatives) kendiliğinden elde edilir:
+sorgu–belge çiftlerinden oluşan bir batch'te, diğer çiftlerin belgeleri aday
+negatif olarak kullanılır. Ek belge toplama maliyetleri yoktur ve çoğunlukla
+*kolaydırlar*: ödünç süresini soran bir sorgu için yemekhane duyurusu makul
+bir cevap olamaz; model daha çok konuları birbirinden ayırmayı öğrenir. Ama
+batch'teki başka bir belge de sorguyla ilgiliyse yanlış negatif oluşabilir;
+ilgili belge tekrarlarını ve yakın eşdeğerleri denetleyin.
+
+[**Zor negatifler**](#gloss-hard-negative){#term-hard-negative .term-ref}
+(hard negatives) sorguyla yakın görünen ama ilgisizliği doğrulanmış
+belgelerdir. Kütüphane derleminde ana soru için iki iyi aday var: K5 aynı
+soruyu başka bir kütüphane için cevaplıyor, K6 aynı günü ve "açık" kelimesini
+paylaşıyor. Adayları mevcut modelinizin üst sıralarından seçebilirsiniz; ama
+yalnızca atanmış hedef olmadıkları için onları otomatik olarak negatif
+saymadan önce ilgililiklerini kontrol edin. K1 bunun iyi bir örneği: ana soru
+için eskimiş, ama "geçen yıl kütüphane cumartesi kaçta kapanıyordu?" sorusunun
+doğru cevabı. Onu her sorguda negatif saymak modele yanlış bir şey öğretir.
+
+::: {#gloss-hard-negative .column-margin .term-gloss}
+**hard negative** (zor negatif) — mevcut modele doğru görünen ama
+ilgisizliği doğrulanmış bir belge; adaylar modelin üst sıralarından seçilir.
+Rastgele belgeler yerine bunlara karşı eğitmek, yoğun bir retriever'ın ince
+ayrımları öğrenmesine çoğu zaman önemli katkı sağlar.
+[↩](#term-hard-negative){.term-back}
+:::
+
+[Negatiflerin seçimi sonucu çoğu zaman güçlü biçimde etkiler.]{.hl} Yalnızca
+kolay negatiflerle eğitilmiş bir retriever daha çok konu benzerliğini öğrenme
+eğilimindedir. Zor negatifler ise kullanıcılarınızın ihtiyaç duyduğu ayrımı
+öğrenmesine yardım edebilir: ikisi de cumartesi saatinden söz eden, ama
+yalnızca biri Merkez Kütüphane'yi anlatan iki belge arasındaki ayrımı.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: zor negatiflerin iki kusuru ve sentetik sorgular
+
+Önceden hesaba katmanız gereken iki kusur biçimi var:
+
+1. **Yanlış negatifler.** "Zor negatifiniz" etiketlenmemiş ilgili bir belge
+   olabilir; eğitim ise modele bu belgenin yanlış olduğunu öğretir.
+   İlgililik etiketleri seyrek olan bir derlemde bu durum zarar verecek kadar
+   sık olabilir. Sık başvurulan bir hafifletme, erişilen listenin en
+   tepesini atlayıp negatifleri biraz aşağıdan seçmektir; ama bu yanlış
+   negatifleri garantiyle temizlemez ve en öğretici negatifleri de
+   kaybettirebilir. Havuzlanmış insan yargısı, pozitiflerle benzerlik
+   denetimi ve örnekleme konumuna göre bir duyarlılık çözümlemesi kullanın.
+2. **Bayatlama.** İlk modelle seçilen negatifler, model iyileştikçe zor
+   olmayı bırakır. Negatifleri belirli aralıklarla yeniden seçin. Bu tekrar
+   yüzünden iş, tek seferlik bir ön işleme adımı olmaktan çıkar ve
+   yinelemeli bir yordama dönüşür.
+
+Hiç etiketli çiftiniz yoksa bir başlangıç olarak bir LLM'den her belgenin
+cevapladığı bir soru yazmasını isteyebilirsiniz. Sentetik sorgu girdi
+tarafında gürültülü, belge ise çıktı tarafında gerçek; @sec-makine-cevirisi'te
+gördüğümüz geri çeviriye benzeyen bir asimetri. Ama üretilen sorular hedef
+belgeye fazla benzeyebilir: bu bölümün deneyindeki iki koşul da tam bu
+yüzden kazananına elverişliydi. Belgeyle gerçekten cevaplanabilirliklerini,
+tekrarları ve gerçek kullanıcı sorgularına benzerliklerini denetleyin ve
+modeli bağımsız, gerçek bir sorgu kümesinde değerlendirin.
+:::
 
 ## Yaklaşık en yakın komşu: hız ve kalite ayarını seçmek {#sec-erisim-ann}
 
 Birkaç bin vektör üzerinde tam arama bir matris çarpımıdır ve çoğu kurulumda
-yeterince hızlıdır — yukarıdaki yoğun erişim sayıları böyle hesaplandı. Daha
-büyük derlemlerde tam arama ile yaklaşık bir indeks arasında bellek, gecikme ve
-sorgu hacmini ölçerek karar verin; milyonlarca vektörde de GPU ya da toplu
+yeterince hızlıdır; deneydeki yoğun erişim sayıları böyle hesaplandı. Daha
+büyük derlemlerde tam arama ile yaklaşık bir indeks arasında bellek, gecikme
+ve sorgu hacmini ölçerek karar verin; milyonlarca vektörde de GPU ya da toplu
 aramayla tam arama bazen yeterli olabilir.
 
 "Yaklaşık", indeksin hız karşılığında gerçek en yakın komşuların bir kısmını
 kaçırabileceği anlamına gelir. Pratikte iki aile öne çıkıyor:
 
 **HNSW** [@malkov2018hnsw] gezilebilir bir çizge kurar ve bu çizgede kaba bir
-katmandan ince bir katmana doğru açgözlü biçimde ilerler. Hızlıdır ve yüksek komşu
-yakalama oranına ulaşabilir; bellek kullanımı uygulamaya bağlıdır: örneğin
-Faiss'in `HNSWFlat`'ı tam vektörleri ve çizge bağlantılarını RAM'de tutar,
-nicemlenmiş HNSW varyantlarında bellek ve doğruluk farklıdır.
+katmandan ince bir katmana doğru açgözlü biçimde ilerler. Hızlıdır ve yüksek
+komşu yakalama oranına ulaşabilir; bellek kullanımı uygulamaya bağlıdır:
+örneğin Faiss'in `HNSWFlat`'ı tam vektörleri ve çizge bağlantılarını RAM'de
+tutar, nicemlenmiş HNSW varyantlarında bellek ve doğruluk farklıdır.
 
 **IVF-PQ** [@johnson2019billion] uzayı hücrelere böler (ters dosya, IVF:
 k-means kümeleri ve her kümenin içindeki vektörlerin listesi), yalnızca en
 yakın birkaç hücrede arar ve vektörleri product quantization (PQ, çarpım
-nicemleme) ile
-*sıkıştırılmış* olarak saklar. PQ her vektörü kısa parçalara böler ve her
-parçanın yerine, küçük ve öğrenilmiş bir kod kitabındaki en yakın girdinin
-numarasını yazar. 768 boyutlu bir float32 vektör 3.072 bayt tutar; 256
-girdilik kod kitaplarıyla 96 parçaya bölündüğünde parça başına bir bayt, yani
-96 bayt tutar — yalnızca vektör kodunda 32 kat daha küçük. İndeksin toplam
-bellek ya da disk kullanımı belge kimliklerini, ters listeleri, kod kitaplarını
-ve varsa yeniden sıralama verisini de içerir. Sıkıştırma kayıplıdır ve bu kayıp
-doğruluktan götürür.
+nicemleme) ile *sıkıştırılmış* olarak saklar. PQ her vektörü kısa parçalara
+böler ve her parçanın yerine, küçük ve öğrenilmiş bir kod kitabındaki en
+yakın girdinin numarasını yazar. 768 boyutlu bir float32 vektör 3.072 bayt
+tutar; 256 girdilik kod kitaplarıyla 96 parçaya bölündüğünde parça başına bir
+bayt, yani 96 bayt tutar. Bu, yalnızca vektör kodunda 32 kat küçülme demek.
+İndeksin toplam bellek ya da disk kullanımı belge kimliklerini, ters
+listeleri, kod kitaplarını ve varsa yeniden sıralama verisini de içerir.
+Sıkıştırma kayıplıdır ve bu kayıp doğruluktan götürür.
 
-İkisi de recall ile gecikme arasındaki dengeyi ayarlayan bir düğme sunar: HNSW
-için `efSearch` (çizgede ilerlerken kaç adayın tutulduğu), IVF için `nprobe`
-(kaç hücrenin arandığı). [Aklınızda tutmanız gereken şu: varsayılan değer
-başka birinin çalışma noktasıdır]{.hl} ve sizin derleminiz olmayan bir
+İkisi de recall ile gecikme arasındaki dengeyi ayarlayan bir düğme sunar:
+HNSW için `efSearch` (çizgede ilerlerken kaç adayın tutulduğu), IVF için
+`nprobe` (kaç hücrenin arandığı). [Aklınızda tutmanız gereken şu: varsayılan
+değer başka birinin çalışma noktasıdır]{.hl} ve sizin derleminiz olmayan bir
 benchmark için seçilmiştir.
 
-Burada da @sec-siniflandirma'nin karar eşiğine uyguladığı disiplin geçerlidir:
-önce örneğin "arama sorgularının en az %95'i 200 ms içinde tamamlanacak"
-biçiminde nicel bir hizmet düzeyi hedefi (SLO) belirleyin; sonra düğmeyi
-temsilî bir yük altında tarayın, komşu yakalama oranını p95 gecikmeye
+### IVF'yi küçük ölçekte görmek
+
+`nprobe`'un ne yaptığını sentetik vektörlerde görebilirsiniz. Aşağıdaki kod
+200 konu kümesinden türetilmiş 50.000 birim vektörü k-means ile 256 hücreye
+böler (@sec-kumeleme-konu'deki k-means'in aynısı), sonra her sorgu için en
+yakın `nprobe` hücreyi tarar. Bulduğu ilk on komşuyu, tam aramanın ilk on
+komşusuyla karşılaştırır. **Önce tahmin edin:** tek hücre taramak gerçek on
+komşunun yaklaşık kaçını bulur?
+
+```python
+import numpy as np
+from sklearn.cluster import KMeans
+
+rng = np.random.default_rng(19)
+merkezler = rng.normal(size=(200, 64))                      # sentetik: 200 konu kümesi
+X = merkezler[rng.integers(0, 200, 50_000)] + 1.2 * rng.normal(size=(50_000, 64))
+X /= np.linalg.norm(X, axis=1, keepdims=True)              # birim uzunluk: iç çarpım = kosinüs
+Q = merkezler[rng.integers(0, 200, 300)] + 1.2 * rng.normal(size=(300, 64))   # yeni sorgular
+Q /= np.linalg.norm(Q, axis=1, keepdims=True)
+
+k = 10
+tam = np.argsort(-(Q @ X.T), axis=1)[:, :k]                 # tam arama: referans komşular
+
+km = KMeans(n_clusters=256, n_init=1, random_state=0).fit(X)    # IVF: 256 hücre
+hucre = km.labels_
+listeler = [np.flatnonzero(hucre == c) for c in range(256)]
+
+for nprobe in [1, 2, 4, 8, 32]:
+    yakalanan, taranan = 0, 0
+    for q, gercek in zip(Q, tam):
+        en_yakin = np.argsort(-(km.cluster_centers_ @ q))[:nprobe]  # en yakın nprobe hücre
+        aday = np.concatenate([listeler[c] for c in en_yakin])
+        bulunan = aday[np.argsort(-(X[aday] @ q))[:k]]
+        yakalanan += len(set(bulunan) & set(gercek))
+        taranan += len(aday)
+    print(f"nprobe={nprobe:2d}  komşu yakalama@10={yakalanan / (k * len(Q)):.3f}  "
+          f"taranan vektör payı={taranan / (len(Q) * len(X)):.3f}")
+```
+
+```text
+nprobe= 1  komşu yakalama@10=0.873  taranan vektör payı=0.004
+nprobe= 2  komşu yakalama@10=0.972  taranan vektör payı=0.008
+nprobe= 4  komşu yakalama@10=0.981  taranan vektör payı=0.016
+nprobe= 8  komşu yakalama@10=0.991  taranan vektör payı=0.031
+nprobe=32  komşu yakalama@10=0.997  taranan vektör payı=0.125
+```
+
+Tek hücre taramak vektörlerin %0,4'üne bakıyor ve gerçek on komşunun
+%87,3'ünü buluyor. Sekiz hücre %3,1'ine bakıp %99,1'ini buluyor. Son dilimin
+bedeli hızla büyüyor: 32 hücreye çıkmak taranan payı dört katına çıkarırken
+yakalamayı yalnızca 0,6 puan artırıyor. Bu sayılar sentetik veriye ait;
+kendi derleminizde aynı eğriyi çizin. Gecikme burada ölçülmedi, taranan pay
+yalnızca kaba bir maliyet göstergesi. Kod bir şeyi doğru yapıyor: kaliteyi
+**tam aramanın komşularına göre** ölçüyor; etiket kullanmıyor.
+
+Burada da @sec-siniflandirma'nin karar eşiğine uyguladığı disiplin
+geçerlidir: önce örneğin "arama sorgularının en az %95'i 200 ms içinde
+tamamlanacak" biçiminde nicel bir hizmet düzeyi hedefi (SLO) belirleyin; sonra
+düğmeyi temsilî bir yük altında tarayın, komşu yakalama oranını p95 gecikmeye
 (sorguların %95'inin altında kaldığı gecikme) göre çizin ve hedefi karşılayan
 noktayı seçin. Tek bir p95, kuyruğun en kötü ucunu ya da yük değişimini
 göstermez.
 
-Recall'u da kütüphanenin yayımladığı eğriye göre değil, **kendi verinizde tam
-aramaya göre** ölçün. Kayıp, vektörlerinizin nasıl dağıldığına bağlıdır; bu
+Recall'u da **kendi verinizde, tam aramaya göre** ölçün; kütüphanenin
+yayımladığı eğri başka bir derlemden gelir. Kayıp, vektörlerinizin nasıl dağıldığına bağlıdır; bu
 dağılım da derleminizin ve embedding modelinizin bir özelliğidir. Bu ölçüm,
 ANN'in tam aramanın ilk *k* komşusundan kaçını yakaladığını verir (komşu
-yakalama oranı); etiketli sorgulardaki uçtan uca ilgililik ölçütü ise ayrı bir
-sayıdır — ilki indeks kaybını, ikincisi arama hattının kullanıcıya etkisini
-gösterir.
+yakalama oranı). Etiketli sorgulardaki uçtan uca ilgililik ölçütü ise ayrı
+bir sayıdır: ilki indeks kaybını, ikincisi arama hattının kullanıcıya
+etkisini gösterir.
 
 ::: {.column-margin}
 Bir ANN indeksini tam aramayla değil de *etiketlerle* karşılaştırarak
-değerlendirmenin bir tuzağı var. İndeksi açtığınızda recall@10'unuz düşüyorsa,
-indeksin mi belge kaybettiğini yoksa embedding'in baştan mı yanlış olduğunu
-bilmek istersiniz. Tam arama bu ikisini ayıran kontroldür; onu bir örneklem
-üzerinde bir kez çalıştırmak da ucuzdur.
+değerlendirmenin bir tuzağı var. İndeksi açtığınızda recall@10'unuz
+düşüyorsa, indeksin mi belge kaybettiğini yoksa embedding'in baştan mı yanlış
+olduğunu bilmek istersiniz. Tam arama bu ikisini ayıran kontroldür; onu bir
+örneklem üzerinde bir kez çalıştırmak da ucuzdur.
 :::
-
-## Erişimi ölçmek {#sec-erisim-metrikler}
-
-Erişim kalitesi tek bir sayıya sığmaz. Aşağıdaki metrikler, ilgili belgenin
-bulunup bulunmadığını, sıralamadaki yerini ve ilk *k* sonucun saflığını farklı
-açılardan ölçer (yukarıdaki tabloların kullanmadığı precision@k da dahil);
-yanlış olanı seçmek, erişimdeki bir gerilemenin fark edilmeden kalmasına yol
-açabilir.
-
-| metrik | sorduğu | ne zaman kullanılır |
-|:--|:--|:--|
-| **[recall@k](#gloss-recall-k){#term-recall-k .term-ref}** | bütün ilgili belgelerin ne kadarı ilk *k* içinde? Bu bölümde her sorguya yalnızca bir hedef belge atandı; hesaplanan ikili oran *hedef listede var mı* sorusuna iner ve buna hedef-isabeti@k ya da success@k denir | çıktıyı kullanan taraf *k* sonucun tamamını okuduğunda; bir RAG hattında *k*'yı, üreticiye gerçekten geçen ve kırpılmamış aday sayısıyla birlikte belirtin |
-| **MRR** | ilk doğru cevap ne kadar yukarıda? | kullanıcı tek bir sonuç okuyup durduğunda |
-| **nDCG@k** | ilgili belgeler, ilgililik derecelerine göre ağırlıklandırıldığında listenin tepesine yakın mı? | dereceli ilgililik, birden çok ilgili belge |
-| **precision@k** | *k*'nın ne kadarı ilgili? | yanlış bir sonucun bedeli sonuç başına olduğunda |
-
-: Dört metrik, dört soru {tbl-colwidths="[16,42,42]"}
-
-::: {#gloss-recall-k .column-margin .term-gloss}
-**recall@k** — bir sorgunun bütün ilgili belgelerinin ilk *k* içinde görünen
-payı. Tek bir hedef belge atandığında *hedef hiç göründü mü* sorusuna iner; bu
-niceliğe çoğunlukla isabet oranı ya da success@k denir. Belirli koşullarda
-sonraki aşamalara bir sınır çizer: bir üretici, retriever'ın hiç döndürmediği
-bir belgeye cevap dayandıramaz.
-[↩](#term-recall-k){.term-back}
-:::
-
-Sıraya duyarlı iki metrik, yazıya dökülecek kadar kısa. Bir sorgu kümesi $Q$
-için $\text{sıra}_q$, $q$ sorgusunun ilk ilgili belgesinin konumu olsun:
-
-$$
-\text{MRR@}k = \frac{1}{|Q|}\sum_{q \in Q} \frac{1}{\text{sıra}_q}
-\quad (\text{sıra}_q > k \text{ ise terim } 0 \text{ sayılır})
-$$
-
-$$
-\text{DCG@}k = \sum_{i=1}^{k} \frac{\text{rel}_i}{\log_2(i+1)}, \qquad
-\text{nDCG@}k = \frac{\text{DCG@}k}{\text{IDCG@}k}
-$$
-
-Burada $\text{rel}_i$, $i$. konumdaki belgenin ilgililik derecesidir (bu
-bölümde 0 ya da 1); IDCG@$k$ ise mümkün olan en iyi sıralamanın DCG'sidir,
-dolayısıyla nDCG 0 ile 1 arasında kalır. Bazı araçlar kazanç olarak
-$\text{rel}_i$ yerine $2^{\text{rel}_i}-1$ kullanır; 0/1 etiketlerde ikisi
-aynı sonucu verir. Etiketli hiçbir ilgili belgesi olmayan bir sorguda IDCG@$k$ =
-0 olur; bazı araçlar bu sorguları dışlar, bazıları 0 sayar, hangisini
-yaptığınızı belirtin. Bu bölümdeki tek hedefli sorgularda IDCG@$k$ sıfır
-değildir.
-
-Bu bölümün tablolarındaki gibi tek ilgili belgeyle işlenmiş bir örnek.
-Belgenin 3. sırada geldiğini varsayın. O zaman recall@1 = 0, recall@10 = 1, sıra
-tersi (reciprocal rank, 1/sıra) $1/3 \approx 0{,}33$ ve nDCG@10 $1/\log_2 4 = 0{,}5$ olur
-(ideal liste onu 1. sıraya koyar, dolayısıyla IDCG = 1). İki metrik de 3.
-sırayı cezalandırır, ama nDCG daha yumuşak cezalandırır. Tek bir hedef ilk 10
-içindeyken $1/r \le 1/\log_2(r+1) \le 1$ olduğu için yukarıdaki tabloların her
-satırında nDCG@10 MRR@10 ile hedef-isabeti@10 arasında duruyor; bu sıralama,
-birden çok ilgili belgenin olduğu yargılar için genel bir özellik değil.
-
-[Bir RAG sisteminin erişim aşaması için tek bir sayı raporlayacaksanız, modele
-gerçekten verdiğiniz *k* parça için destekleyici kanıtı içerme oranını
-raporlayın.]{.hl} Üretici (@sec-rag) cevabı yalnızca kendisine ulaşan
-belgelere *dayandırabilir* (grounding: cevabı getirilen metne dayandırma). Her
-soru yalnızca tek ve eksiksiz etiketlenmiş bir pasajla cevaplanabiliyorsa, bu
-oran o kanıta dayalı cevap verilebilecek soruların üst sınırıdır: oran %80 ise
-soruların %20'si üretim başlamadan getirilen kanıta dayandırılamaz ve prompt
-(istem) üzerinde uğraşmak bunu düzeltmez. Daha genel durumda kanıt kapsamını ve
-uçtan uca cevap kalitesini ayrı ölçün; aşağıdaki 5. sezgi kontrolü bu
-koşulları açıklıyor.
-
-Sonuç olarak **iki aşama farklı metrikler gerektirir.** Birinci aşama recall
-üzerinden değerlendirilir, çünkü işi hiçbir şeyi kaçırmamaktır. İkinci aşama —
-bir yeniden sıralayıcı ya da üreticinin kendisi — precision ve sıralama üzerinden
-değerlendirilir, çünkü işi seçmektir. Bir yeniden sıralayıcıya aday sağlayan
-birinci aşamayı precision@1 için optimize etmek pahalı bir hata olabilir; ama
-birinci aşamanın sonuçları doğrudan kullanıcıya da gösteriliyorsa üst sıra
-kalitesi ayrıca izlenmeli.
-
-Ölçümün kendisi hakkında iki pratik not:
-
-- **İlgililik yargılarına ihtiyacınız var ve onları kurmak asıl iştir.** Etiket
-  yoksa hedef belgelerden sentetik sorgular üretmek, bu bölümün yaptığı gibi,
-  bileşenleri tanılamak için bir başlangıçtır; ama yönlü yanlılık taşırlar ve
-  kullanıcı kalitesinin yerine geçmezler. İlk gerçek sorgular geldiğinde birden
-  çok sistemin sonuçlarını havuzlayıp ilgililik yargılarını oluşturun. Kendi derleminizi ölçmek yerine yayımlanmış sayılarla
-  karşılaştırmak istiyorsanız BEIR [@thakur2021beir] başvurulacak benchmark takımıdır.
-- **Sorgu karışımını raporlayın.** @sec-erisim-sonuclar baştan sona tek bir
-  şeyi savunur: sorgu dağılımı verilmeyen bir erişim sayısı yorumlanamaz. Aynı
-  iki sistem, aynı derlemde iki koşul arasında altmış puanlık farkla yer
-  değiştiriyor.
 
 ## Vektör veritabanı mı, değil mi? {#sec-erisim-depolama}
 
-Son karar vektörlerin nerede tutulacağıdır. Belge sayısı kaba bir başlangıç
-noktası verir, ama seçimi toplam vektör belleğine, sorgu hacmine, gecikme
-hedefine, güncelleme ve süzgeç gereksinimlerine göre yapın; aşağıdaki eşikler
-bir karar kuralı değil, ölçülmesi gereken seçeneklerin kabaca yeri:
+Son karar vektörlerin nerede tutulacağıdır: mevcut veritabanınızda mı, ayrı
+bir [vektör veritabanında](#gloss-vector-database){#term-vector-database .term-ref}
+mı? Belge sayısı kaba bir başlangıç noktası verir, ama seçimi toplam vektör
+belleğine, sorgu hacmine, gecikme hedefine, güncelleme ve süzgeç
+gereksinimlerine göre yapın. Aşağıdaki eşikler bir karar kuralı sayılmamalı;
+ölçülmesi gereken seçeneklerin kabaca yerini gösteriyor:
+
+::: {#gloss-vector-database .column-margin .term-gloss}
+**vector database** (vektör veritabanı) — embedding vektörlerini saklayan ve
+yaklaşık en yakın komşu aramasını süzgeçlerle birlikte sunan depo. Ayrı bir
+ürün olabileceği gibi mevcut bir veritabanının eklentisi de olabilir (ör.
+PostgreSQL için `pgvector`). [↩](#term-vector-database){.term-back}
+:::
 
 | belge (kabaca) | ne kullanılabilir | dikkat edilecekler |
 |:--|:--|:--|
-| ~100 binin altı | NumPy dizisi artı tam arama | bir matris çarpımı; bu bölümdeki yoğun erişim sayıları böyle hesaplandı ve sonuç kesindir; ama bir dizi tek başına kalıcılık, işlem ya da erişim kontrolü sağlamaz |
+| ~100 binin altı | NumPy dizisi artı tam arama | bir matris çarpımı; deneydeki yoğun erişim sayıları böyle hesaplandı ve sonuç kesindir; ama bir dizi tek başına kalıcılık, işlem ya da erişim kontrolü sağlamaz |
 | ~100 bin–10 milyon (ölçüme bağlı) | zaten çalıştırdığınız PostgreSQL'de `pgvector` ya da uygulama içinde FAISS | `pgvector` PostgreSQL'in işlemlerini (transaction), yedeklemesini, join'lerini ve erişim kontrolünü kullanır; FAISS ise yalnızca vektör indeksi sağlar, bu işletim işlevlerinin ayrıca kurulması gerekir |
 | 10 milyon+ ya da çok kiracılı | özel bir vektör deposu | sharding (veriyi makinelere bölme), çoğaltma ve süzgeçli arama hazır bir çözüm olarak gerektiğinde |
 
 : Vektörler nereye konur {tbl-colwidths="[18,38,44]"}
 
 [Çoğu projede ilk seçenek, vektörleri ait oldukları kayıtlarla aynı veri
-yönetiminde tutmaktır.]{.hl}
-
-Ayrı bir vektör servisi, asıl veri kaynağınızla (source of truth, sistemin esas
-kabul ettiği kayıt deposu) senkronizasyon, kendine ait yedekleme düzeni ve
-kendine ait erişim kontrol modeli yükü ekleyebilir. Bu yükü, ölçülen gecikme,
-kapasite ve bakım gereksinimleriyle birlikte değerlendirin.
+yönetiminde tutmaktır.]{.hl} Ayrı bir vektör servisi, asıl veri kaynağınızla
+(source of truth, sistemin esas kabul ettiği kayıt deposu) senkronizasyon,
+kendine ait yedekleme düzeni ve kendine ait erişim kontrol modeli yükü
+ekleyebilir. Bu yükü, ölçülen gecikme, kapasite ve bakım gereksinimleriyle
+birlikte değerlendirin.
 
 Depo seçimini çoğu zaman ham ölçekten çok **süzgeçli arama** belirler: "bu
-kullanıcının görmesine izin verilen, son 90 gündeki, Türkçe ilk 10 belge." Bunu
-iyi yapmak için süzgeç ile vektör aramasının birlikte çalışması gerekir; seçici
-süzgeçlerle ANN araması zorlaşabilir. Önce ANN ile ilk 10'u alıp sonra süzmek, süzgeç
-seçiciyse elinizde hiç sonuç bırakmayabilir; önce süzüp sonra aramak ise ya
-kalan belgelerde tam aramaya döner (yavaş) ya da HNSW gibi bir çizgede
-gezinmeyi koparıp recall'u düşürür. PostgreSQL'de `pgvector` süzgeç sütunu
-indeksleri, kısmi indeksler, bölümleme ve 0.8.0 sürümünden beri yinelemeli
-indeks taramasıyla bunu destekler; özel depolar süzgeçle bütünleşik ANN
-seçenekleri sunar — ikisini de kendi verinizde sınayın. İzin süzgeci üstelik
-bir kalite değil güvenlik ayarıdır: yetki süzgecini sonuçların sonradan
-temizlenmesine bırakmayın, erişim denetimini sorgu hattının zorunlu koşulu
-yapın; kullanıcının görmemesi gereken bir belge, sıralamada ne kadar iyi olursa
-olsun erişimden dönmemelidir.
+kullanıcının görmesine izin verilen, son 90 gündeki, Türkçe ilk 10 belge."
+Kütüphane derleminde bunun en basit hâli yürürlük süzgecidir. K1'e
+"geçerlilik: 2025–26" üstverisini ekleyip sorgu anında yalnız yürürlükteki
+belgeleri aday yaparsanız, ana soruda BM25'in sıralaması K2, K6, K5, K3, K4
+olur ve doğru belge birinciye çıkar. Puanlar değişmez, değişen aday
+kümesidir. Aynı süzgeç anlam uzayında yetmez: K1 çıkınca orada başka
+kütüphane (K5) birinci olur. Birim de (Merkez Kütüphane, Mühendislik,
+yemekhane) bir alan olarak tutulursa K5 ve K6 elenir ve iki sıralamada da K2
+birinciye çıkar.
+
+Bunu iyi yapmak için süzgeç ile vektör aramasının birlikte çalışması gerekir;
+seçici süzgeçlerle ANN araması zorlaşabilir. Önce ANN ile ilk 10'u alıp sonra
+süzmek, süzgeç seçiciyse elinizde hiç sonuç bırakmayabilir. Önce süzüp sonra
+aramak ise ya kalan belgelerde tam aramaya döner (yavaş) ya da HNSW gibi bir
+çizgede gezinmeyi koparıp recall'u düşürür. PostgreSQL'de `pgvector` süzgeç
+sütunu indeksleri, kısmi indeksler, bölümleme ve yinelemeli indeks
+taramasıyla (iterative index scan) bunu destekler. Eklentinin değişiklik
+günlüğüne göre bu tarama 0.8.0 sürümünde geldi ve Aralık 2026'da yayımlanan
+1.0.0 sürümünde HNSW için varsayılan olarak açık (20 Aralık 2026'da kontrol
+edildi). Özel depolar da süzgeçle bütünleşik ANN seçenekleri sunar; ikisini de
+kendi verinizde sınayın.
+
+İzin süzgeci üstelik bir güvenlik ayarıdır, kalite ayarı sayılmaz: yetki
+süzgecini sonuçların sonradan temizlenmesine bırakmayın, erişim denetimini
+sorgu hattının zorunlu koşulu yapın. Kullanıcının görmemesi gereken bir
+belge, sıralamada ne kadar iyi olursa olsun erişimden dönmemelidir.
+
+## Araçlar: deneyin yığını ve ekosistem {#sec-erisim-araclar}
+
+Deneyin sayıları aşağıdaki sürümlerle tek bir dizüstü bilgisayarda üretildi:
+
+| kütüphane | deneyde kullanılan sürüm | burada ne işe yarıyor |
+|:--|:--|:--|
+| `sentence-transformers` | 6.0.0 | iki yoğun model ve deney tablolarındaki kodlama |
+| `snowballstemmer` | 3.1.1 | A koşulunda yaklaşık 68,5 puan kazandıran Türkçe gövdeleyici (bu bölümün oyuncak kodu 3.2.1 ile çalıştı) |
+| `numpy` | 2.5.2 | BM25, tam yoğun arama ve RRF; erişim yığınının tamamı birkaç yüz satır |
+
+: Deney sayılarının çıktığı yığın {tbl-colwidths="[26,16,58]"}
+
+Tabloyu yeniden üretmek için bu sürümler yetmez: tam model kimlikleri ve
+revizyonları, embedding ön ekleri ve normalleştirme, sorgu kimlikleri, BM25
+ayarları, RRF sabiti ve aday derinliği de yayımlanmalı; bu bölümün koşusunda
+bunlar kaydedilmedi.
+
+Deneyde kullanılmayan ama bilinmesi yararlı olanlar:
+
+| kütüphane | sürüm (PyPI, 20 Aralık 2026) | ne zaman kullanılır |
+|:--|:--|:--|
+| `faiss-cpu` | 1.16.1 | HNSW ve IVF-PQ indeksleri [@johnson2019billion]; ANN'i uygulamanın kendi sürecinde kurmak ve @sec-erisim-ann'deki ayarı taramak için; kalıcılık, erişim kontrolü ve işlemler ayrıca kurulur |
+| `pgvector` | 0.5.1 | PostgreSQL içinde vektörler ve süzgeçli sorgular; buradaki sürüm Python istemcisinin, PostgreSQL eklentisi ayrıca sürümlenir (Aralık 2026'da 1.0.0) |
+| `sentence-transformers` (`CrossEncoder`) | 6.3.0 | çapraz kodlayıcıyla yeniden sıralama; Türkçeyi de kapsayan çok dilli bir yeniden sıralayıcıyla (ör. `BAAI/bge-reranker-v2-m3`) |
+| `qdrant-client` / `chromadb` | 1.20.1 / 1.5.9 | özel depolar; yukarıdakiler gereksinimleri karşılamadığında değerlendirin, süzgeç, çok kiracılık ve kalıcılık desteğini seçtiğiniz sürümde doğrulayın |
+| `rank-bm25` / `ir-measures` | 0.2.2 / 0.4.3 | kendiniz yazmadan hızlı bir BM25 baseline'ı; standart tanımlarla IR metrikleri, böylece nDCG'niz herkesin nDCG tanımıyla eşleşir |
+
+: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 20 Aralık 2026'da PyPI'de kontrol edildi {tbl-colwidths="[26,18,56]"}
+
+## Lab: sözcüksel ve yoğun erişimi karşılaştırıp uygun hattı seçin {#sec-erisim-lab}
+
+İki aileyi de kendi sorgularınızda kurup ölçün. Tek model, birleştirme ve
+gerekiyorsa yönlendirme arasındaki seçimi **sorgu türü bazında** yapın ve
+yayına almadan önce değerlendirme sonucuna bağlayın.
+
+### Adım 1: yüz gerçek sorgu toplayın
+
+Erişim izniniz olan kayıtlardan ya da gönüllü kullanıcılardan; ilk yüz kaydı
+almak yerine farklı zamanları ve kullanıcıları kapsayan bir örneklem alın ve
+kişisel bilgileri çıkarın. Diğer her şeye karar veren adım budur, çünkü bu
+bölümün deneyi baştan sona tek bir şeyi gösterir: hangi retriever'ın
+kazanacağını sorgu dağılımı belirler.
+
+Etiketleyin: kod ve kimlik içeren sorgular (oda kodları, sipariş kodları,
+adlar), doğal dil soruları ve dil sınırını aşan sorgular. Bu etiketler
+örtüşebilir: `MK-204` içeren bir doğal dil sorusu ikisine de girer. Türlerin paylarını kaydedin ve yönlendirme için gerekirse ayrı bir
+karar kuralı kurun.
+
+### Adım 2: ilgililiği etiketleyin, sonra BM25 kurun
+
+Mümkünse her sorgu için birden çok sistemin üst sonuçlarını havuzlayıp
+"doğrudan cevaplıyor / kısmen ilgili / ilgisiz" biçiminde etiketleyin;
+yalnızca tek bir hedef atayabildiyseniz metriği standart recall yerine
+hedef-isabeti@k diye raporlayın. Elli etiketli sorgu, hata çözümlemesi için
+işleyebilir bir başlangıçtır; ama bu sayının on puanlık bir farkı
+*doğrulamaya* yettiğini sanmayın. Aritmetiği yapın: elli sorguda on puan, beş
+ek başarı demek. En elverişli dağılımda bile (beş kazanım, sıfır kayıp) iki
+taraflı kesin (exact) McNemar testi $p = 2/2^5 = 0{,}0625$ verir; bu da %5
+eşiğinin altına inmez, daha çok karşıt hata da kanıtı güçlendirmez.
+Örneklem büyüklüğünü beklenen ayrışık çift sayısına ve önceden seçtiğiniz
+karar eşiğine göre planlayın.
+
+Gerçekte kaç sorgu gerektiği sistemlerin temel başarı oranına, iki sistemin
+hatalarının ne kadar ilişkili olduğuna (ortak sorgular üzerinde
+eşleştirilmiş bir test, bağımsız örneklemlerle yapılan eşleştirilmemiş bir
+testten çok daha az sorgu ister) ve kaç karşılaştırma yapmayı planladığınıza
+bağlıdır. Önemsediğiniz fark on değil beş puansa ya da sistemler neredeyse
+her sorguda aynı sonucu veriyorsa, birkaç yüz sorguluk bütçe ayırın. Sonra
+BM25 kurun. Diliniz morfolojik olarak zenginse iki kez kurun, gövdelemeli ve
+gövdelemesiz, ve kendi sorgularınızda karşılaştırın; @sec-turkce-nlp'daki
+altmış puanı aşan fark, gövdelemenin etkisini özellikle görünür kılan
+sentetik bir koşula ait. Kod alanlarını gövdelemeyin: `MK-204` gibi bir kodun
+tam biçimiyle aranması gerekir.
+
+### Adım 3: yoğun erişim ekleyin
+
+En az bir erişim amaçlı çok dilli embedding modelini, model kartındaki sorgu
+ve belge ön ekleriyle deneyin; mümkünse bir benzerlik modelini de
+karşılaştırma satırı olarak ekleyin. Önce tam aramayı ölçün; belge sayısı 100
+binin altında olsa da hedef gecikme ve eşzamanlı sorgu yükü karşılanmıyorsa
+uygun indeksleri deneyin. Normalleştirme ayarını kaydedin ve sonuçları BM25'le
+aynı sorgularda raporlayın.
+
+### Adım 4: birleştirmenin yardımcı olup olmadığını yayına almadan *önce* kontrol edin
+
+Ağırlıksız RRF'i her sorgu türünde ve tüm karışımda, zayıf olanla değil
+**daha iyi tek sistemle** karşılaştırın; RRF $k$'sını, aday derinliğini ve
+eşitliklerin nasıl çözüldüğünü kaydedin. Bileşenlerin başarıları çok
+farklıysa zarar olasılığını özellikle inceleyin; bu bölümde ölçülen farklar
+altmış puan ve üzeriydi, ama buradan genel bir eşik çıkmaz. Birleştirme
+kararını yayına almadan önce etiketli, ayrılmış sorgularda sınayın ve
+yalnızca daha zayıf bileşene göre kazancı raporlamayın.
+
+### Adım 5: sorgularınız karışıksa yönlendirmeyi de deneyin
+
+Karışık sorgular için bir sorgu yönlendiricisi kurmayı deneyebilirsiniz:
+sorguyu sınıflayın ve onu ele alabilen retriever'a gönderin. Aynı ayrılmış
+testte tek modeli, RRF'i ya da ağırlıklı birleştirmeyi ve yönlendirmeyi
+karşılaştırın; yönlendirmenin üstün olacağını varsaymayın. Yönlendiricinin
+doğruluğunu retriever'larınkinden ayrı ölçün, çünkü bir yönlendirici hatası
+ve bir erişim hatası son sayıda birebir aynı görünür ve farklı düzeltmeleri
+vardır; yönlendirici hatalarını tür bazında raporlayın.
+
+### Adım 6: bir yeniden sıralayıcı ekleyin ve kısa listenin nerede doyduğunu bulun
+
+Aynı ilk aşama sıralamasından iç içe 10, 25, 50 ve 100 aday alın ve sabit bir
+çapraz kodlayıcıyla yeniden sıralayın. Hedef ya da kanıt kapsamını, nDCG@k'yı
+ve uçtan uca cevap kalitesini p95 gecikmeyle birlikte çizin. Kısa liste
+boyutu çoğu ANN parametresinden daha temiz bir ayardır; ama eğrinin yalnızca
+yukarı gittiğini varsaymayın. İç içe listelerde aday kümesi genişledikçe ilk
+aşama kapsamı düşmez; yeniden sıralanmış üst sonuçların kalitesi ise
+artabilir, sabit kalabilir ya da düşebilir, çünkü her fazladan aday yeniden
+sıralayıcının bir çeldiriciyi doğru cevabın üstüne koyması için bir şans daha
+demektir. Gözlenen eğriye göre kısa liste boyutunu seçin.
+
+### Neyi teslim edeceksiniz
+
+Kendi sorgularınızda her sistem için **sorgu türüne göre** ayrılmış bir
+tablo: çoklu ilgililik yargınız varsa recall@1, recall@10 ve nDCG@10, yalnızca
+tek hedef varsa açıkça hedef-isabeti@1 ve \@10. Yanında model kimlikleri ve E5
+ön ekleri; BM25 ve RRF ayarları; birleştirme ve yönlendirme karşılaştırması;
+p95 gecikme; ve kanıt kapsamının hangi koşullarda cevap için bir sınır
+olduğunu söyleyen bir cümle. Son olarak her sorgu türü için bir karar satırı
+yazın. Kararı tablonun sayıları verir; aşağıdaki biçim yalnızca bir örnektir:
+
+| sorgu türü | önce denenecek | ayrıca kontrol edilecek |
+|:--|:--|:--|
+| kod ve kimlik (`MK-204`, `TR-42`) | gövdelenmeyen bir alanda BM25, tam eşleşme | kod yazım biçimleri (`MK 204`, `mk204`) aynı terime iniyor mu |
+| doğal dil sorusu | erişim amaçlı yoğun model | eski ve güncel belgelerin yürürlük süzgeci |
+| karışık ya da belirsiz | yönlendirme ya da ağırlıklı birleştirme | sonuç, daha iyi tek sisteme karşı ayrılmış sorgularda |
+
+: Örnek karar tablosu biçimi (temsilî); kendi ölçümlerinizle doldurun {tbl-colwidths="[24,34,42]"}
 
 ## Sezgi kontrolleri {#sec-erisim-sezgi}
 
-Her birini açmadan önce cevaplayın. Bölümün ölçümleri, hedef belgeden türetilmiş
-iki yapay sorgu koşuluna ait; cevaplar da o koşullarla sınırlı.
+Her birini açmadan önce kararınızı bir cümleyle yazın. Bölümün deney
+ölçümleri, hedef belgeden türetilmiş iki yapay sorgu koşuluna ait; kütüphane
+örnekleri temsilî. Cevaplar da o koşullarla sınırlı.
 
 ::: {.callout-note collapse="true"}
 ## 1. BM25'i yoğun bir retriever'la değiştirmeli misiniz?
 
 Yalnızca gerçekte hangi sorguları aldığınızı kontrol ettikten sonra. Tek bir
 derlemde, hedef belgeden türetilmiş iki yapay sorgu koşulunda aynı iki sistem
-altmış puanlık farkla yer değiştirdi: anahtar kelime sorgularında gövdelenmiş BM25
-**%96,0**, yoğun retriever **%35,9** aldı; diller arası sorgularda ise yoğun
-retriever **%96,2**, BM25 **%23,8** aldı.
+altmış puandan fazla farkla yer değiştirdi: anahtar kelime sorgularında
+gövdelenmiş BM25 **%96,0**, yoğun retriever **%35,9** aldı; diller arası
+sorgularda ise yoğun retriever **%96,2**, BM25 **%23,8** aldı.
 
-Bu iki koşulda hiçbir aile baskın değildi. Sözcüksel erişim tam eşleşme ve nadir
-token içeren sorgularda, yoğun erişim ise başka sözcüklerle anlatımda, eş
-anlamlılarda ve dil sınırını aşan sorgularda güçlü olma eğiliminde. Seçmeden
-önce yüz gerçek sorgu örnekleyip sınıflayın ve çoklu ilgililik yargılarıyla
-ölçün; bir aileyi ötekinin yerine bunu yapmadan koymayın.
+Bu iki koşulda hiçbir aile baskın çıkmadı. Sözcüksel erişim tam eşleşme ve
+nadir token içeren sorgularda, yoğun erişim ise başka sözcüklerle anlatımda,
+eş anlamlılarda ve dil sınırını aşan sorgularda güçlü olma eğiliminde.
+Seçmeden önce yüz gerçek sorgu örnekleyip sınıflayın ve çoklu ilgililik
+yargılarıyla ölçün; bir aileyi ötekinin yerine bunu yapmadan koymayın.
 :::
 
 ::: {.callout-note collapse="true"}
 ## 2. Herkes melez erişimin birleştirdiği iki sistemi de yendiğini söylüyor. Yeniyor mu?
 
-Bu bölümde değil. Bu iki yapay koşulda kullanılan ağırlıksız RRF, daha iyi
-bileşenin hedef-isabeti@1 sonucundan bir koşulda **32,8 puan**, diğerinde **46,8
-puan** geride kaldı.
+Bu bölümde yenmedi. Bu iki yapay koşulda kullanılan ağırlıksız RRF, daha iyi
+bileşenin hedef-isabeti@1 sonucundan bir koşulda **32,8 puan**, diğerinde
+**46,8 puan** geride kaldı.
 
 Ağırlıksız RRF her listeye aynı ağırlığı verdiği için zayıf bileşenin üst
-sıraları zarar verebilir. Kendi verinizde tek modeli, ağırlıklı birleştirmeyi ve
-gerekirse yönlendirmeyi karşılaştırın; bunun bedeli birkaç değerlendirme
+sıraları zarar verebilir. Kendi verinizde tek modeli, ağırlıklı birleştirmeyi
+ve gerekirse yönlendirmeyi karşılaştırın; bunun bedeli birkaç değerlendirme
 çalıştırması.
 :::
 
 ::: {.callout-note collapse="true"}
 ## 3. Recall@10'unuz neredeyse hiç değişmedi ama kullanıcılar şikâyet ediyor. Ne oldu?
 
-Recall@1'e bakın. Bu bölümün B koşulunda birleştirme recall@10'u %99,9'dan
-%99,6'ya düşürdü; recall@1 ise **%96,2'den %49,4'e** indi. Belge çoğunlukla
-hâlâ getiriliyordu, ama listede aşağı itilmişti.
+Recall@1'e bakın. Bu bölümün B koşulunda birleştirme hedef-isabeti@10'u
+%99,9'dan %99,6'ya düşürdü; \@1 ise **%96,2'den %49,4'e** indi. Belge
+çoğunlukla hâlâ getiriliyordu, ama listede aşağı itilmişti.
 
-Hangi metriğin önemli olduğu, sonucu kimin kullandığına bağlıdır. RAG hattınızda
-ilk on parçanın tamamının gerçekten modele geçtiğini doğrulayın; hedef-isabeti@10
-kapsamı, @1 ve sıralama ölçütleri üst sıra kaymasını, uçtan uca cevap
-değerlendirmesi de kullanıcı etkisini gösterir. İlk sonucu okuyan bir kullanıcı
-recall@1'i önemser. Yalnızca iyi görüneni raporlamak, erişimde kendini
-kandırmanın en kolay yoludur.
+Hangi metriğin önemli olduğu, sonucu kimin kullandığına bağlıdır. RAG
+hattınızda ilk on parçanın tamamının gerçekten modele geçtiğini doğrulayın;
+hedef-isabeti@10 kapsamı, \@1 ve sıralama ölçütleri üst sıra kaymasını, uçtan
+uca cevap değerlendirmesi de kullanıcı etkisini gösterir. İlk sonucu okuyan
+bir kullanıcı recall@1'i önemser. Yalnızca iyi görüneni raporlamak, erişimde
+kendini kandırmanın en kolay yoludur.
 :::
 
 ::: {.callout-note collapse="true"}
 ## 4. Hangi embedding modelini kullanmalısınız?
 
-Kendi görevinizde ölçtüğünüzü. Burada E5 satırı MiniLM satırından kolay koşulda
-2,4 puan, zor koşulda (A) **25,3 puan** yüksekti: %10,6'ya karşı %35,9. Bu farkın
-nedeni yalnızca eğitim hedefi değil; boyut, eğitim verisi ve ön ek kullanımı da
-farklı. Model seçerken kullanım ön eklerini ve tam model kimliğini kaydedin,
-kolay ve zor sorgu dilimlerini ayrı değerlendirin: test kümeniz kolaysa her
-model aynı görünür.
+Kendi görevinizde ölçtüğünüzü. Burada E5 satırı MiniLM satırından kolay
+koşulda 2,4 puan, zor koşulda (A) **25,3 puan** yüksekti: %10,6'ya karşı
+%35,9. Bu farkın nedeni yalnızca eğitim hedefi olmayabilir; boyut, eğitim
+verisi ve ön ek kullanımı da farklı. Model seçerken kullanım ön eklerini ve
+tam model kimliğini kaydedin, kolay ve zor sorgu dilimlerini ayrı
+değerlendirin: test kümeniz kolaysa her model aynı görünür.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -1085,18 +2006,18 @@ model aynı görünür.
 
 Çünkü bir üretici, hiç almadığı bir belgeye cevap dayandıramaz. Her sorunun
 cevabı yalnızca tek, eksiksiz etiketlenmiş bir pasajda bulunuyorsa ve o pasaj
-üreticiye ulaşmıyorsa, cevap getirilen kanıta dayandırılamaz; bu koşullarda
+üreticiye ulaşmıyorsa, cevap getirilen kanıta dayandırılamaz. Bu koşullarda
 %80'lik bir hedef kapsamı en çok %80 kanıta dayalı cevap fırsatı verir ve
 prompt mühendisliği geri kalana ulaşamaz.
 
-Tavanı kesin ifade edin, çünkü bu tavan yalnızca belirli koşullarda
-geçerlidir. Model o %20'nin bir kısmına yine de parametrik bilgisinden cevap
-verebilir; bu cevaplar getirdiğiniz hiçbir şeye dayanmaz. Ama bir olgu,
-ilgililik yargılarınızın işaretlemediği bir belgede de geçebilir — ve *o*
-belgeyle desteklenen bir cevap, yargılar ne derse desin getirilen kanıta
-dayanıyordur. Yani recall@k, belgeye dayanan cevaplar için ancak iki koşulda bir
-sınırdır: olgu yalnızca işaretlenmiş tek bir belgede geçiyorsa ve yargılar
-eksiksizse. Bu koşullar tutmadığında belge recall'u iki yönde de yanıltabilir:
+Sınırı kesin ifade edin, çünkü yalnızca belirli koşullarda geçerlidir. Model
+o %20'nin bir kısmına yine de parametrik bilgisinden cevap verebilir; bu
+cevaplar getirdiğiniz hiçbir şeye dayanmaz. Ama bir olgu, ilgililik
+yargılarınızın işaretlemediği bir belgede de geçebilir ve *o* belgeyle
+desteklenen bir cevap, yargılar ne derse desin getirilen kanıta dayanıyordur.
+Yani recall@k, belgeye dayanan cevaplar için ancak iki koşulda bir sınırdır:
+olgu yalnızca işaretlenmiş tek bir belgede geçiyorsa ve yargılar eksiksizse.
+Bu koşullar tutmadığında belge recall'u iki yönde de yanıltabilir:
 
 - *Fazla karamsar:* olgu iki belgede geçiyor ama yalnızca biri işaretli
   (yedekli kanıt ya da eksik yargı). Retriever işaretsiz olanı getirirse
@@ -1105,12 +2026,11 @@ eksiksizse. Bu koşullar tutmadığında belge recall'u iki yönde de yanıltabi
   getirildi. Recall bir isabet gösterir, ama cevap getirilenlerle
   dayandırılamaz.
 
-Asıl istediğiniz sayı için uçtan uca cevap doğruluğunu ayrıca ölçün.
-
-İki aşamanın farklı metrikler istemesinin nedeni budur. Birinci aşama
-kaçırmamak üzerinden yargılanır; ikinci aşama — yeniden sıralayıcı ya da üretici
-— gelenden iyi seçmek üzerinden. Birinci aşamayı precision@1 için ayarlamak,
-ikinci aşamanın ihtiyaç duyduğu recall'u feda eder.
+Asıl istediğiniz sayı için uçtan uca cevap doğruluğunu ayrıca ölçün. İki
+aşamanın farklı metrikler istemesinin nedeni de budur. Birinci aşama
+kaçırmamak üzerinden yargılanır; ikinci aşama, yani yeniden sıralayıcı ya da
+üretici, gelenden iyi seçmek üzerinden. Birinci aşamayı precision@1 için
+ayarlamak, ikinci aşamanın ihtiyaç duyduğu recall'u feda eder.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -1118,292 +2038,481 @@ ikinci aşamanın ihtiyaç duyduğu recall'u feda eder.
 
 Önce mevcut veri deponuzda tam ya da yaklaşık vektör aramasının yükünü ve
 süzgeçli sorgu kalitesini ölçün. Küçük bir derlemde bir NumPy dizisi üzerinde
-tam arama bir matris çarpımıdır ve kesindir; zaten çalıştırdığınız PostgreSQL'de
-`pgvector`, işlemleri, yedekleri, join'leri ve erişim kontrolünü kullanır ama
-kapasite, yedekleme ve indeks yönetimi maliyeti taşır.
+tam arama bir matris çarpımıdır ve kesindir; zaten çalıştırdığınız
+PostgreSQL'de `pgvector`, işlemleri, yedekleri, join'leri ve erişim
+kontrolünü kullanır ama kapasite, yedekleme ve indeks yönetimi maliyeti
+taşır.
 
-Seçimi çoğu zaman **süzgeçli arama** belirler — bu kullanıcının görebileceği,
-son 90 gündeki, bu dildeki ilk on belge — ve bu `pgvector` ile de yapılabilir.
-`pgvector`, FAISS ve özel servislerin işletim maliyeti, yetki denetimi ve
-gecikmesi farklı; depoyu bu gereksinimlere göre seçin.
+Seçimi çoğu zaman **süzgeçli arama** belirler: bu kullanıcının
+görebileceği, son 90 gündeki, bu dildeki ilk on belge. Bu `pgvector` ile de
+yapılabilir. `pgvector`, FAISS ve özel servislerin işletim maliyeti, yetki
+denetimi ve gecikmesi farklı; depoyu bu gereksinimlere göre seçin.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Ana soruda iki yöntem de eski K1'i birinci getirdi. Birleştirme bunu düzeltir mi?
+
+Düzeltmez. K1 iki listede de birinci olduğu için RRF'te en yüksek puanı alır
+($2/61$). Birleştirme ortak bir hatayı düzeltemez; yalnızca listeler
+arasındaki anlaşmazlığı uzlaştırır. Bu örnekte üstelik yemekhane duyurusunu
+(K6) doğru belgenin önüne taşıdı. Çatışan eski belgeyi yürürlük üstverisiyle
+aday kümesinden çıkarmak gerekir; süzgeçten sonra BM25'te K2 birinci olur.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. İlk aşama 100 aday döndürüyor. Yeniden sıralayıcıyı daha iyisiyle değiştirdiniz; hedef-isabeti@100 değişir mi?
+
+Değişmez. İlk 100'ün kümesini ilk aşama belirler; yeniden sıralayıcı yalnızca
+bu kümenin içindeki sırayı değiştirir. Değişebilecek olan \@1, \@5 ve nDCG@10
+gibi üst sıra ölçüleridir. Bu yüzden iki aşamayı ayrı metriklerle izleyin:
+ilk aşamayı kapsamla, ikinciyi sıralamayla.
 :::
 
 ## Mülakat soruları {#sec-erisim-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki konulardan uyarlandı, bir
-kısmı bu bölümün ölçümleri üzerine yazıldı; hiçbiri belirli bir şirkete
-atfedilmiyor ve cevaplardaki sayılar bu bölümün kendi ölçümleri.
-:::
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları @sec-metin-veri'de
+tanıtılan iki açık kaynakla (Chip Huyen'in *Introduction to Machine Learning
+Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümleri ya da açıkça temsilî diye işaretlenmiş kütüphane
+örnekleridir.
 
 ### Mekanizmayı anlayıp anlamadığınızı sınayanlar
 
-**S: BM25'i yazın ve `k1` ile `b`'nin ne yaptığını açıklayın.**
+::: {.callout-note collapse="true"}
+## 1. "Kütüphane cumartesi kaçta kapanıyor?" sorusunda kelime eşleştiren arama neden yemekhane duyurusunu öne çıkarabilir? · *Başlangıç · kavramsal*
 
-Puanlama işlevi, uzunluk düzeltmeli, doyuma ulaşan bir terim frekansıyla
-çarpılmış IDF'tir:
+**Ölçülen yetkinlik.** Sözcüksel eşleşmenin neyi saydığını gündelik bir
+örnekle, formüle girmeden anlatabilmek.
 
-$$
-\text{BM25}(q,d) = \sum_{t \in q} \text{IDF}(t) \cdot
-\frac{f_{t,d}\,(k_1+1)}{f_{t,d} + k_1\left(1 - b + b\,\frac{|d|}{\text{avgdl}}\right)}
-$$
+**İdeal cevap.** BM25 sorgu ile belgenin ortak terimlerini sayar, nadir
+terimlere daha çok ağırlık verir ve kısa belgeleri biraz kayırır. Yemekhane
+duyurusu "cumartesi" ve "açık" kelimelerini içerir ve kısadır; konusu yanlış
+olsa da puan alır. Bölümün temsilî derleminde ana soruda üçüncü, "Cumartesi
+akşam ders çalışabileceğim bir yer açık mı?" sorusunda birinci geliyor.
+Kelime ortaklığı ilgililikle aynı şey sayılmaz: arama anlamı bilmez, terimleri
+sayar.
 
-Burada $f_{t,d}$, $t$ teriminin $d$ belgesinde kaç kez geçtiği; $|d|$ belgenin
-uzunluğu, avgdl ise derlemdeki ortalama uzunluktur. IDF genellikle, $N$
-belgenin $n_t$ tanesinde $t$ geçiyorsa $\log\frac{N - n_t + 0{,}5}{n_t + 0{,}5}$
-olarak alınır (Lucene, negatife düşmesin diye logaritmanın içine 1 ekler:
-$\log(1 + \frac{N - n_t + 0{,}5}{n_t + 0{,}5})$). Bu, BM25'in yaygın bir biçimi;
-varyantlar farklı IDF'ler kullanır. Bir sonucu raporlarken kullandığınız
-uygulamanın tam IDF tanımını, tokenization'ını ve $k_1$, $b$ değerlerini verin
-(bu bölümün koşusunda bunlar kaydedilmedi). Yaygın varsayılanlar $k_1 \approx
-1{,}2$–$2{,}0$ ve $b = 0{,}75$'tir.
+**Sık yapılan hata.** Sorunu Türkçe eklere bağlamak. Burada ek sorunu yok;
+terimler gerçekten ortak.
 
-Açıkça söylenmesi gereken kısım, formülün *neden* doyuma ulaştığıdır.
-@sec-metin-veri'nin ham sayımlı TF-IDF'inde bir terimin onuncu geçişi
-birincisi kadar sayılır; burada ise terim frekansı çarpanı hiçbir zaman
-$k_1+1$'i aşamaz ve $k_1$ bu tavana ne kadar hızlı yaklaşılacağını belirler.
-$|d|/\text{avgdl} = 1$ ve $k_1 = 1{,}2$ varsayılırsa üç kez geçen bir kelime
-1,57 × IDF, yirmi kez geçen bir kelime ise yalnızca 2,08 × IDF katkı verir —
-yedi kat değil, üçte bir fazla. Doyum aşırı tekrarın katkısını sınırlar; yine de
-toplam sıralama IDF'ye ve diğer sorgu terimlerine bağlıdır. $b$ ise uzunluk
-normalleştirmesini iki uç arasında ayarlar: $b=0$ uzunluk düzeltmesini kapatır,
-$b=1$ seçilen formüldeki uzunluk normalleştirmesini tam uygular — bu, uzunluğun
-etkisinin sıfırlanması demek değildir. `scikit-learn`'deki `sublinear_tf`'in aynı
-fikrin kaba hâli olduğunu eklerseniz iki bölümü birbirine bağlamış olursunuz.
+**Takip sorusu.** "Yoğun bir model bu hatayı yapar mı?" *Bu derlemdeki
+oyuncak anlam uzayı yemekhaneyi ikinci sorguda dördüncüye indiriyor; ama ana
+soruda o da eski saatleri (K1) birinci koyuyor. Her yöntemin kendi hatası
+var.*
 
-**S: Çift kodlayıcı mı çapraz kodlayıcı mı? Neden her yerde daha iyi olanı
-kullanmıyoruz?**
+**Gerçek hayatta.** Kampüs aramasında "cumartesi açık mı" türü sorgular
+yemekhane, spor salonu ve kütüphane duyurularını karıştırır. Birim bir süzgeç
+alanı olarak tutulursa sorun küçülür.
+:::
 
-Bir çift kodlayıcı sorguyu ve belgeyi *bağımsız* gömer, dolayısıyla belgeler bir
-kez, çevrimdışı kodlanabilir ve arama bir vektör işlemidir. Bir çapraz kodlayıcı
-çifti birlikte okur ve puanlar; token'lar arası etkileşim kurar ve puanı önceden
-hesaplanamaz — bedeli sorgu anında aday başına bir puanlamadır. Bu yüzden büyük
-bir derlemde çift kodlayıcı ya da sözcüksel erişim aday getirir; kalite ve
-gecikme bütçesi izin verirse çapraz kodlayıcı kısa listeyi yeniden sıralar. Her
-sistemde ikincisi gerekmez. Sorulmadan ekleyebileceğiniz devam konusu, kısa
-listenin nerede doyduğudur: bunu 10, 25, 50, 100 gibi boyutlarda kendi
-sorgularınızla ölçün; maliyet kısa listeyle doğrusal artar.
+::: {.callout-note collapse="true"}
+## 2. BM25'i yazın; $k_1$ ve $b$ ne işe yarar? · *Orta · kavramsal*
 
-**S: Yaklaşık bir indekste kaliteyi hangi ayar belirler ve şu anda kaça ayarlı?**
+**Ölçülen yetkinlik.** Formülün parçalarını, doyumun nedenini ve raporlama
+için gereken ayrıntıları bilmek.
 
-HNSW'de `efSearch`, IVF'de `nprobe` — çizgenin ne kadarının ya da kaç kümenin
-ziyaret edileceği. Sorunun asıl amacı ikinci yarısıdır: bu ayarın bir
-varsayılan değeri vardır; o değeri siz değil, kütüphanenin yazarı seçmiştir ve
-bu, performans kılığına girmiş bir *recall* ayarıdır. Komşu yakalama oranı %92
-olan bir ANN indeksinde, örneklemde tam aramanın ilk *k* komşusunun ortalama
-%8'i yaklaşık sonuçlarda yoktur; bunun ilgililiğe ve cevap kalitesine etkisini
-etiketli sorgularda ayrıca ölçün. Yaklaşık aramayı bir örneklemde tam
-aramayla karşılaştırın; böylece sayıyı varsaymak yerine bilirsiniz.
+**İdeal cevap.** Puan, her sorgu terimi için IDF ile doyuma ulaşan,
+uzunluğa göre düzeltilmiş bir terim frekansının çarpımlarının toplamıdır
+(formül, bu bölümdeki "İleri ayrıntı: BM25 formülü ve doyum" kutusunda).
+Terim frekansı çarpanı $k_1+1$'i aşamaz; $|d|/\text{avgdl} = 1$ ve
+$k_1 = 1{,}2$ ile üç kez geçen kelime $1{,}57 \times$ IDF, yirmi kez geçen
+$2{,}08 \times$ IDF katkı verir. $b$ uzunluk düzeltmesinin gücüdür: 0
+kapatır, 1 tam uygular. Sonuç raporlarken IDF tanımını (Lucene logaritmanın
+içine 1 ekler), tokenization'ı, gövdeleyiciyi ve $k_1$, $b$ değerlerini
+verin. TF-IDF'teki `sublinear_tf`'in aynı fikrin kaba hâli olduğunu söylemek
+iki konuyu bağlar.
+
+**Sık yapılan hata.** $b = 1$'in uzunluk etkisini sıfırladığını sanmak ya da
+$k_1$'i eğitimle öğrenilen bir ağırlık gibi anlatmak.
+
+**Takip sorusu.** "Oyuncak derlemde yemekhane duyurusu neden ikinci sorguda
+birinci?" *Derlemin en kısa belgesi (4 terim, ortalama 8,1) ve iki ortak
+terimi var; $b = 0{,}75$ ile uzunluk düzeltmesi onu öne çekiyor.*
+
+**Gerçek hayatta.** Lucene tabanlı arama motorlarında varsayılanlar
+$k_1 = 1{,}2$ ve $b = 0{,}75$'tir ve alan başına değiştirilebilir.
+Değiştirmeden önce kendi sorgularınızda ölçün.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Çift kodlayıcı mı çapraz kodlayıcı mı? Neden her yerde daha doğru olanı kullanmıyoruz? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Doğruluk ile hesaplama maliyeti arasındaki ödünleşimi
+mimariden çıkarabilmek.
+
+**İdeal cevap.** Çift kodlayıcı sorguyu ve belgeyi *bağımsız* gömer;
+belgeler bir kez, çevrimdışı kodlanır ve arama bir vektör işlemidir. Çapraz
+kodlayıcı çifti birlikte okur ve token'lar arası etkileşim kurar; puanı
+önceden hesaplanamaz, bedeli sorgu anında aday başına bir ileri geçiştir. Bu
+yüzden büyük bir derlemde çift kodlayıcı ya da sözcüksel erişim aday getirir;
+kalite ve gecikme bütçesi izin verirse çapraz kodlayıcı kısa listeyi yeniden
+sıralar. Her sistemde ikincisi gerekmez.
+
+**Sık yapılan hata.** Çapraz kodlayıcının her koşulda daha iyi olduğunu
+söylemek; alan dışı bir çapraz kodlayıcı, alanında eğitilmiş bir çift
+kodlayıcıya yenilebilir.
+
+**Takip sorusu.** "Kısa listeyi 100'den 200'e çıkarırsanız ne değişir?"
+*Yeniden sıralama maliyeti yaklaşık iki katına çıkar. İlk aşama kapsamı
+düşmez, ama üst sıra kalitesi artmayabilir, hatta düşebilir; 10, 25, 50, 100
+gibi boyutlarda ölçün.*
+
+**Gerçek hayatta.** İki aşamalı hat, arama ve RAG sistemlerinin yaygın
+düzenidir; geç etkileşimli modeller (ColBERT) ikisinin arasında bir seçenek
+sunar.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. Yaklaşık bir indekste kaliteyi hangi ayar belirler ve şu anda kaça ayarlı? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** ANN ayarını, olduğu gibi kabul edilecek bir
+varsayılan yerine ölçülmesi gereken bir recall ayarı olarak görmek.
+
+**İdeal cevap.** HNSW'de `efSearch`, IVF'de `nprobe`: çizgenin ne kadarının
+ya da kaç hücrenin ziyaret edileceği. Sorunun asıl amacı ikinci yarısıdır.
+Bu ayarın bir varsayılan değeri vardır; o değeri kütüphanenin yazarı
+seçmiştir ve bu, performans kılığına girmiş bir *recall* ayarıdır. Komşu
+yakalama oranı %92 olan bir indekste, tam aramanın ilk *k* komşusunun
+ortalama %8'i yaklaşık sonuçlarda yoktur. Bölümün sentetik örneğinde tek
+hücre taramak %87,3, sekiz hücre %99,1 yakalama verdi. Yaklaşık aramayı bir
+örneklemde tam aramayla karşılaştırın, etkisini etiketli sorgularda ayrıca
+ölçün.
+
+**Sık yapılan hata.** İndeksi etiketli recall ile değerlendirip indeks
+kaybını embedding hatasından ayıramamak.
+
+**Takip sorusu.** "Komşu yakalama %99 ama etiketli recall@10 düştü. Neden?"
+*İndeks kaybı küçükse sorun büyük olasılıkla embedding'de, verideki
+değişimde ya da eksik etiketlerdedir; tam arama ile etiketli recall'u yan
+yana ölçün.*
+
+**Gerçek hayatta.** Ayarı SLO'ya göre seçin: komşu yakalamayı p95 gecikmeye
+karşı çizip hedefi karşılayan noktayı alın.
+:::
 
 ### Gerçek bir sistem kurma deneyimini sınayanlar
 
-**S: Size bir derlem verildi ama hiç sorgu yok. Değerlendirme kümesini nasıl
-kurarsınız?**
+::: {.callout-note collapse="true"}
+## 5. Size bir derlem verildi ama hiç sorgu yok. Değerlendirme kümesini nasıl kurarsınız? · *Orta · senaryo*
 
-Yüz *gerçek* sorgu toplarım — kayıtlardan, destek taleplerinden, sistemi
-kullanacak insanlardan — çünkü uydurulmuş sorgular gerçek olanlardan sistematik
-biçimde daha temiz olabilir ve sınadığınız sistemleri olduğundan iyi gösterebilir.
-Sonra havuzlarım: birkaç farklı retriever'ın üst sonuçlarının birleşimini
-ilgililik derecelerine göre etiketlerim; böylece bütün derlemi okumadan
-ilgililik yargılarım olur. Havuz dışındaki belgelerin durumunun bilinmediğini ve
-metriğin bu eksik yargılara ne kadar duyarlı olduğunu da kaydederim. Etiketli
-küçük bir küme, sonradan yapılacak model seçimlerinin dayanağıdır.
+**Ölçülen yetkinlik.** Değerlendirme verisinin kendisini tasarlayabilmek.
 
-**S: Bir paydaş anlamsal aramanın anahtar kelime aramasının yerini almasını
-istiyor. Ona ne söylersiniz?**
+**İdeal cevap.** Yüz *gerçek* sorgu toplarım: kayıtlardan, destek
+taleplerinden, sistemi kullanacak insanlardan. Uydurulmuş sorgular
+gerçeklerinden sistematik biçimde daha temiz olabilir ve sistemleri
+olduğundan iyi gösterebilir. Sonra havuzlarım: birkaç farklı retriever'ın
+üst sonuçlarının birleşimini ilgililik derecelerine göre etiketlerim;
+böylece bütün derlemi okumadan yargılarım olur. Havuz dışındaki belgelerin
+durumunun bilinmediğini ve metriğin bu eksik yargılara ne kadar duyarlı
+olduğunu da kaydederim.
 
-Cevabın onların sorguları hakkında ampirik bir soru olduğunu söyler, sonra
-bu bölümün iki koşulunu gösteririm: çekimli anahtar kelime sorgularında
-gövdelenmiş BM25 **%96,0** recall@1 aldı, yoğun bir retriever **%35,9**; diller
-arası sorgularda aynı yoğun model **%96,2** aldı, BM25 **%23,8**. Aynı derlem,
-zıt hükümler — üstelik ikisi de hedef belgeden türetilmiş yapay koşullar. Yani
-asıl teslim edilecek şey onların sorgu karışımının sayımıdır. Bu iki koşulda en
-iyi tek model ağırlıksız RRF'ten 32,8 ve 46,8 puan iyi çıktı; ama gerçek
-sorgularda tek modeli, birleştirmeyi ve yönlendirmeyi ayrı veride
-karşılaştırmadan hangisinin kazanacağını söyleyemeyiz.
+**Sık yapılan hata.** Her belgeden bir LLM'e soru ürettirip bunu tek
+değerlendirme kümesi yapmak.
 
-**S: Erişim iyi görünüyor ama cevaplar kötü. Kimin problemi?**
+**Takip sorusu.** "Sentetik sorgu kullanırsanız ne olur?" *Hedef belgeye
+fazla benzerler; bu bölümün iki koşulu gibi yönlü yanlılık taşırlar.
+Tanılama için kullanın, karar için gerçek sorgu gerekir.*
 
-Tahmin etmeyin — hatayı bir aşamaya atfedin. Cevabı destekleyen kanıtın gerçekten
-üreticiye geçen parçalarda bulunup bulunmadığını, kesilmeyi ve sıralamayı
-kontrol edin. Kanıt yoksa erişim ya da parçalama aşamasına bakın; prompt bunu
-düzeltmez. Kanıt varsa prompt'u, yeniden sıralamayı ve üreticinin davranışını
-birlikte inceleyin. @sec-rag bu ayrıştırmayı düzgün biçimde kuruyor. Bu bölümün
-ondan önce gelmesinin nedeni şu: üreticiye ulaşan kanıt, belirli koşullarda
-bütün sistemin sınırını çizer; dolayısıyla ilk ölçülmesi gereken şeydir.
+**Gerçek hayatta.** Etiketli küçük bir küme, sonradan yapılacak bütün model
+ve ayar seçimlerinin dayanağıdır; ilk haftalarda kurulması en ucuzudur.
+:::
 
-## 2026 alet çantası {#sec-erisim-araclar}
+::: {.callout-note collapse="true"}
+## 6. Bir paydaş anlamsal aramanın anahtar kelime aramasının yerini almasını istiyor. Ona ne söylersiniz? · *Orta · senaryo*
 
-Bu bölümdeki her şey aşağıdaki sürümlerle tek bir dizüstü bilgisayarda çalıştı.
+**Ölçülen yetkinlik.** Bir teknik tercihi ölçüme bağlayıp teknik olmayan
+birine anlatabilmek.
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
-|:--|:--|:--|
-| `sentence-transformers` | 6.0.0 | iki yoğun model ve @sec-erisim-sonuclar'teki kodlama |
-| `snowballstemmer` | 3.1.1 | A koşulunda 68 puan kazandıran Türkçe gövdeleyici |
-| `numpy` | 2.5.2 | BM25, tam yoğun arama ve RRF — bu bölümdeki erişim yığınının tamamı birkaç yüz satır |
+**İdeal cevap.** Cevabın onların sorguları hakkında ampirik bir soru
+olduğunu söyler, sonra bu bölümün iki koşulunu gösteririm: çekimli anahtar
+kelime sorgularında gövdelenmiş BM25 **%96,0** hedef-isabeti@1 aldı, yoğun
+bir retriever **%35,9**; diller arası sorgularda aynı yoğun model **%96,2**
+aldı, BM25 **%23,8**. Aynı derlem, zıt hükümler; üstelik ikisi de hedef
+belgeden türetilmiş yapay koşullar. Asıl teslim edilecek şey onların sorgu
+karışımının sayımıdır. Bu iki koşulda en iyi tek model ağırlıksız RRF'ten
+32,8 ve 46,8 puan iyi çıktı; gerçek sorgularda tek modeli, birleştirmeyi ve
+yönlendirmeyi ayrı veride karşılaştırmadan kazananı söyleyemeyiz.
 
-: Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
+**Sık yapılan hata.** "Anlamsal arama daha modern" ya da "anahtar kelime
+araması yeter" diye bir tarafı savunmak.
 
-Tabloyu yeniden üretmek için bu sürümler yetmez: tam model kimlikleri ve
-revizyonları, embedding ön ekleri ve normalleştirme, sorgu kimlikleri, BM25
-ayarları, RRF sabiti ve aday derinliği de yayımlanmalı; bu bölümün koşusunda
-bunlar kaydedilmedi.
+**Takip sorusu.** "Bu karar için hangi veriyi isterdiniz?" *Sorgu
+kayıtlarından türlerine göre etiketlenmiş yüz örnek ve her tür için iki
+sistemin isabeti.*
 
-Yukarıda kullanılmayan ama bilinmesi yararlı olanlar:
+**Gerçek hayatta.** Kod, ad ve kimlik araması yapan kullanıcılar
+genellikle sessizce kaybedilir; ortalama metrik iyileşirken bu dilim
+kötüleşebilir.
+:::
 
-| kütüphane | sürüm (PyPI, 28 Ekim 2026) | ne zaman kullanılır |
-|:--|:--|:--|
-| `faiss-cpu` | 1.15.1 | HNSW ve IVF-PQ indeksleri [@johnson2019billion]; ANN indeksini uygulamanın kendi sürecinde kurmak ve @sec-erisim-ann'nın recall/gecikme ayarını taramak için; kalıcılık, erişim kontrolü ve işlemler ayrıca kurulur |
-| `pgvector` | 0.5.1 | PostgreSQL içinde vektörler ve süzgeçli sorgular; buradaki sürüm Python istemcisinin, PostgreSQL eklentisi ayrıca sürümlenir (0.8.x) |
-| `sentence-transformers` (`CrossEncoder`) | 6.2.0 | @sec-erisim-yeniden-siralama'teki çapraz kodlayıcıyla yeniden sıralama; Türkçeyi de kapsayan çok dilli bir yeniden sıralayıcıyla (ör. `BAAI/bge-reranker-v2-m3`) |
-| `qdrant-client` / `chromadb` | 1.20.0 / 1.5.9 | özel depolar; yukarıdakiler gereksinimleri karşılamadığında değerlendirin, süzgeç, çok kiracılık ve kalıcılık desteğini seçtiğiniz sürümde doğrulayın |
-| `rank-bm25` | 0.2.2 | kendiniz yazmadan BM25, hızlı bir baseline için |
-| `ir-measures` | 0.4.3 | standart IR metrikleri standart biçimde hesaplanmış; böylece nDCG'niz herkesin nDCG tanımıyla eşleşir |
+::: {.callout-note collapse="true"}
+## 7. Oda kodlarıyla yapılan aramalar kötü, doğal dil soruları iyi. Ne değiştirirsiniz? · *Orta · hata ayıklama*
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 28 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+**Ölçülen yetkinlik.** Bir hatayı sorgu türüne göre ayırıp ölçülebilir bir
+düzeltme önermek.
 
-## Lab: sözcüksel ve yoğun erişimi karşılaştırıp uygun hattı seçin {#sec-erisim-lab}
+**İdeal cevap.** Önce kodların nasıl işlendiğini sınarım: tokenizer
+`MK-204`'ü bölüyor mu, küçük harf ve gövdeleme kodu bozuyor mu, kullanıcılar
+`MK204` ya da `MK 204` diye mi yazıyor? Bölümün oyuncak BM25'i `MK-204`'ü tek
+terim tutuyor ve K8'i açık farkla buluyor (3,48'e 1,47); ama `MK 204` ya da
+`mk204` yazıldığında kod eşleşmesi kayboluyor ve K8 ile K9 eşit puan alıyor.
+Sonra sorgu türüne göre ayrı ölçüm eklerim: kod sorguları için tam eşleşme
+isabeti@1, doğal sorular için ayrı tablo. Düzeltme genellikle gövdelenmeyen
+ayrı bir kod alanı ve kod yazımlarını tek biçime getiren bir
+normalizasyondur. Yoğun modeli değiştirmek bu sorun için ilk adım olmaz.
 
-İki aileyi de kendi sorgularınızda kurup ölçün; tek model, birleştirme ve
-gerekiyorsa yönlendirme arasındaki seçimi, yayına almadan önce değerlendirme
-sonucuna bağlayın.
+**Sık yapılan hata.** Genel ortalamaya bakıp "sistem iyi" demek; kod
+sorguları küçük bir pay olduğunda ortalamada kaybolur.
 
-### Adım 1 — yüz gerçek sorgu toplayın
+**Takip sorusu.** "Yoğun modeli kodlarla ince ayar yapsak?" *Yardımcı
+olabilir, ama `MK-201` ile `MK-204` gibi tek karakterle ayrılan kodları
+ayırt etmenin güvencesi yok; tam eşleşme alanı daha ucuz ve denetlenebilir.*
 
-Erişim izniniz olan kayıtlardan ya da gönüllü kullanıcılardan; ilk yüz kaydı
-değil, farklı zamanları ve kullanıcıları kapsayan bir örneklem alın ve kişisel
-bilgileri çıkarın. Diğer her şeye karar veren adım budur, çünkü
-@sec-erisim-sonuclar baştan sona tek bir şeyi gösterir: hangi retriever'ın
-kazanacağını sorgu dağılımı belirler.
+**Gerçek hayatta.** Sipariş, ürün, ders ve oda kodları her arama sisteminde
+var; "TR-42 paketim nerede?" bunun e-ticaretteki karşılığı.
+:::
 
-Etiketleyin: tam eşleşme (parça numaraları, adlar, kodlar), doğal dil soruları
-ve dil sınırını aşan sorgular. Bu etiketler birbirini dışlamak zorunda değil
-(parça numarası içeren bir doğal dil sorusu ikisine de girer); türlerin
-paylarını kaydedin ve yönlendirme için gerekirse ayrı bir karar kuralı kurun.
+::: {.callout-note collapse="true"}
+## 8. Yeniden sıralayıcı doğru belgeyi niye bulamadı? · *Orta · hata ayıklama*
 
-### Adım 2 — ilgililiği etiketleyin, sonra BM25 kurun
+**Ölçülen yetkinlik.** İki aşamalı bir hatta hatayı doğru aşamaya atfetmek.
 
-Mümkünse her sorgu için birden çok sistemin üst sonuçlarını havuzlayıp "doğrudan
-cevaplıyor / kısmen ilgili / ilgisiz" biçiminde etiketleyin; yalnızca tek bir
-hedef atayabildiyseniz metriği standart recall değil hedef-isabeti@k diye
-raporlayın. Elli etiketli sorgu, hata çözümlemesi için
-işleyebilir bir başlangıçtır; ama bu sayının on puanlık bir farkı *doğrulamaya*
-yettiğini sanmayın. Aritmetiği yapın: elli sorguda on puan, beş ek başarı demek.
-En elverişli dağılımda bile — beş kazanım, sıfır kayıp — iki taraflı
-kesin (exact) McNemar testi $p = 2/2^5 = 0{,}0625$ verir; bu da %5 eşiğinin
-altına inmez, daha çok karşıt hata da kanıtı güçlendirmez. Örneklem büyüklüğünü
-beklenen ayrışık çift sayısına ve önceden seçtiğiniz karar eşiğine göre
-planlayın. Gerçekte kaç sorgu gerektiği sistemlerin temel başarı oranına, iki sistemin hatalarının ne kadar
-ilişkili olduğuna (ortak sorgular üzerinde eşleştirilmiş bir test, bağımsız
-örneklemlerle yapılan eşleştirilmemiş bir testten çok daha az sorgu ister) ve
-kaç karşılaştırma yapmayı planladığınıza bağlıdır. Önemsediğiniz fark on değil
-beş puansa ya da sistemler neredeyse her sorguda aynı sonucu veriyorsa, birkaç
-yüz sorguluk bütçe ayırın. Sonra BM25 kurun — ve diliniz morfolojik olarak
-zenginse iki kez kurun, gövdelemeli ve gövdelemesiz, ve kendi sorgularınızda
-karşılaştırın; @sec-turkce-nlp'daki altmış puanı aşan fark, gövdelemenin
-etkisini özellikle görünür kılan sentetik bir koşula ait.
+**İdeal cevap.** Önce doğru belgenin aday havuzunda olup olmadığını
+denetlerim: ilk aşamanın döndürdüğü *k* adayın içinde hedef var mı
+(hedef-isabeti@k)? Yoksa sorun ilk aşamadadır; yeniden sıralayıcı yalnız
+kendisine verileni sıralar. Kütüphane örneğinde K2 ilk aşamanın 50 adayı
+içinde değilse en iyi çapraz kodlayıcı da onu getiremez. Varsa yeniden
+sıralayıcının o çifte verdiği puana ve onu geçen çeldiricilere bakarım: alan
+uyumu, uzunluk sınırı yüzünden kesilen belge, dil. Aday kapsamını ve
+sıralama kalitesini ayrı metriklerle raporlarım.
 
-### Adım 3 — yoğun erişim ekleyin
+**Sık yapılan hata.** Hatayı ayırmadan yeniden sıralayıcıyı değiştirmek ya
+da kısa listeyi körlemesine büyütmek.
 
-En az bir erişim amaçlı çok dilli embedding modelini, model kartındaki sorgu ve
-belge ön ekleriyle deneyin; mümkünse bir benzerlik modelini de karşılaştırma
-satırı olarak ekleyin. Önce tam aramayı ölçün; belge sayısı 100 binin altında
-olsa da hedef gecikme ve eşzamanlı sorgu yükü karşılanmıyorsa uygun indeksleri
-deneyin. Normalleştirme ayarını kaydedin ve sonuçları BM25'le aynı sorgularda
-raporlayın.
+**Takip sorusu.** "Hedef adaylarda ama yeniden sıralayıcı onu 30. sıraya
+koyuyor." *Bu bir sıralama hatası: çifti inceleyin, kesilmeyi kontrol edin,
+ayrılmış bir kümede başka bir yeniden sıralayıcıyı deneyin.*
 
-### Adım 4 — birleştirmenin yardımcı olup olmadığını yayına almadan *önce* kontrol edin
+**Gerçek hayatta.** İki aşamalı hatlarda ilk aşamanın kapsamı ve ikinci
+aşamanın nDCG'si ayrı panolarda izlenir; ikisi tek sayıda birleşince hata
+kaynağı görünmez olur.
+:::
 
-Ağırlıksız RRF'i her sorgu türünde ve tüm karışımda, zayıf olanla değil **daha
-iyi tek sistemle** karşılaştırın; RRF $k$'sını ve aday derinliğini kaydedin.
-Bileşenlerin başarıları çok farklıysa zarar olasılığını özellikle inceleyin; bu
-bölümde ölçülen farklar altmış puan ve üzeriydi, ama buradan genel bir eşik
-çıkmaz. Birleştirme kararını yayına almadan önce etiketli, ayrılmış sorgularda
-sınayın ve yalnızca daha zayıf bileşene göre kazancı raporlamayın.
+::: {.callout-note collapse="true"}
+## 9. Erişim iyi görünüyor ama cevaplar kötü. Kimin problemi? · *İleri · hata ayıklama*
 
-### Adım 5 — sorgularınız karışıksa yönlendirmeyi de deneyin
+**Ölçülen yetkinlik.** RAG hattında hatayı erişime, bağlama ya da üreticiye
+kanıtla atfetmek.
 
-Karışık sorgular için bir sorgu yönlendiricisi kurmayı deneyebilirsiniz: sorguyu
-sınıflayın ve onu ele alabilen retriever'a gönderin. Aynı ayrılmış testte tek
-modeli, RRF'i ya da ağırlıklı birleştirmeyi ve yönlendirmeyi karşılaştırın;
-yönlendirmenin üstün olacağını varsaymayın. Yönlendiricinin
-doğruluğunu retriever'larınkinden ayrı ölçün, çünkü bir yönlendirici hatası ve bir
-erişim hatası son sayıda birebir aynı görünür ve farklı düzeltmeleri vardır;
-yönlendirici hatalarını tür bazında raporlayın.
+**İdeal cevap.** Tahmin etmeyin, hatayı bir aşamaya atfedin. Cevabı
+destekleyen kanıtın gerçekten üreticiye geçen parçalarda bulunup
+bulunmadığını, kesilmeyi ve sıralamayı kontrol edin. Kanıt yoksa erişim ya da
+parçalama aşamasına bakın; prompt bunu düzeltmez. Kanıt varsa prompt'u,
+yeniden sıralamayı ve üreticinin davranışını birlikte inceleyin. Kütüphane
+örneğinde K2 bağlamdaysa ama cevap 18.00 diyorsa, K1 de bağlamdadır ve üretici
+çatışmayı yanlış çözmüştür. Erişim işini yapmış, hata cevap aşamasında.
+@sec-rag bu ayrıştırmayı düzgün biçimde kuruyor.
 
-### Adım 6 — bir yeniden sıralayıcı ekleyin ve kısa listenin nerede doyduğunu bulun
+**Sık yapılan hata.** Erişim metriği iyi diye sorunu doğrudan prompt'a
+yüklemek ya da tersine her hatayı erişime bağlamak.
 
-Aynı ilk aşama sıralamasından iç içe 10, 25, 50 ve 100 aday alın ve sabit bir
-çapraz kodlayıcıyla yeniden sıralayın. Hedef ya da kanıt kapsamını, nDCG@k'yı ve
-uçtan uca cevap kalitesini p95 gecikmeyle birlikte çizin. Kısa liste boyutu çoğu
-ANN parametresinden daha temiz bir ayardır — ama eğrinin yalnızca yukarı
-gittiğini varsaymayın. İç içe listelerde aday kümesi genişledikçe ilk aşama
-kapsamı düşmez; yeniden sıralanmış üst sonuçların kalitesi ise artabilir, sabit
-kalabilir ya da düşebilir, çünkü her fazladan aday yeniden sıralayıcının bir
-çeldiriciyi doğru cevabın üstüne koyması için bir şans daha demektir. Gözlenen
-eğriye göre kısa liste boyutunu seçin.
+**Takip sorusu.** "Hangi tek ölçümle başlardınız?" *Üreticiye geçen
+parçalarda destekleyici kanıtın bulunma oranı; bu, belirli koşullarda bütün
+sistemin üst sınırıdır.*
 
-### Neyi teslim edeceksiniz
+**Gerçek hayatta.** Hata günlüğünde her yanlış cevap için "kanıt geldi mi /
+kullanıldı mı" iki sütunu tutulursa tartışma kısa sürer.
+:::
 
-Kendi sorgularınızda her sistem için **sorgu türüne göre** ayrılmış bir tablo:
-çoklu ilgililik yargınız varsa recall@1, recall@10 ve nDCG@10, yalnızca tek
-hedef varsa açıkça hedef-isabeti@1 ve @10. Yanında model kimlikleri ve E5 ön
-ekleri; BM25 ve RRF ayarları; birleştirme ve yönlendirme karşılaştırması; p95
-gecikme; ve kanıt kapsamının hangi koşullarda cevap için bir sınır olduğunu
-söyleyen bir cümle.
+::: {.callout-note collapse="true"}
+## 10. Eski ve güncel çalışma saatleri aynı derlemde. Erişimi nasıl tasarlarsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Sıralamanın çözemeyeceği bir sorunu veri modeli ve
+süzgeçle çözmek.
+
+**İdeal cevap.** Belgelere yürürlük başlangıcı ve bitişi üstverisi eklerim;
+sorgu anında yalnız yürürlükteki belgeleri aday yaparım ve süzgeci
+sıralamadan önce uygularım. İstisnaları (sınav haftası, bayram) tarih
+aralığıyla etiketlerim; sorunun tarihi belirsizse cevap aşaması "hangi tarih
+için?" diye sormalı ya da istisnayı belirtmeli. Eski belgeyi silmem, geçmişle
+ilgili sorular için gerekebilir; varsayılan aramanın dışında tutarım.
+Ölçümde, yürürlükteki belgenin ilk sırada olma oranını ve eski belgenin ilk
+*k*'ya girme oranını ayrı izlerim. Bölümün temsilî derleminde yürürlük
+süzgeci BM25'te K2'yi birinciye taşıyor; anlam uzayında ise birim süzgeci de
+gerekiyor.
+
+**Sık yapılan hata.** Bunu daha iyi bir sıralama modeliyle ya da
+birleştirmeyle çözmeye çalışmak; K1 iki listede de birinci olduğu için RRF
+onu birinci bırakır.
+
+**Takip sorusu.** "Üstveri yoksa?" *Belgenin metninde tarih ifadesi varsa
+(K2'deki "2026–2027 güz döneminden itibaren") bunu bilgi çıkarmayla bir alana
+dönüştürün (@sec-dizi-etiketleme); yoksa yayın tarihini kullanın ve
+belirsizliği cevaba taşıyın.*
+
+**Gerçek hayatta.** Ders programları, iade politikaları, fiyat listeleri:
+hepsinde "güncel olan hangisi" sorusu var.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Bu bölümün ölçümleri ağırlıksız melez aramanın aleyhine çıktı. Hangi karşı örnek kararınızı değiştirirdi? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Bir ölçümün kapsamını bilmek ve kararın hangi koşulda
+tersine döneceğini somut olarak söyleyebilmek.
+
+**İdeal cevap.** Bu bölümün iki koşulunda bileşenlerden biri baskındı
+(%96,0'a %35,9 ve %96,2'ye %23,8); ağırlıksız RRF daha iyi tek sistemin 32,8
+ve 46,8 puan gerisinde kaldı. Kararımı değiştirecek karşı örnek, başarıları
+birbirine yakın ve hataları farklı sorgularda olan iki sistemdir. Örneğin
+sorguların yarısı kod, yarısı doğal soru olsun ve her sistem kendi türünde
+güçlü olsun. Orada birleştirme iki türde de makul sonuç verebilir; Cormack
+vd.'nin incelediği durum buna yakın. Kanıt olarak üç şey isterim: tür başına
+iki sistemin isabeti, hataların örtüşme tablosu (ikisinin de kaçırdığı ve
+yalnız birinin kaçırdığı sorgular) ve ayrılmış kümede daha iyi tek sisteme
+karşı ölçülmüş birleştirme sonucu.
+
+**Sık yapılan hata.** Bölümün sonucunu "RRF zararlıdır" diye genellemek.
+Ölçülen şey, iki yapay koşulda ağırlıksız RRF'tir.
+
+**Takip sorusu.** "Ağırlıklı RRF mi, yönlendirme mi?" *İkisi de ayrılmış
+veride ayarlanır ve aynı bütçeyle karşılaştırılmalı; yönlendiricinin kendi
+hata oranı da ayrıca ölçülür.*
+
+**Gerçek hayatta.** Birçok arama ürünü melez aramayı varsayılan olarak
+sunar. Varsayılanı kabul etmeden önce kendi sorgu karışımınızda, daha iyi tek
+sisteme karşı bir değerlendirme koşturun.
+:::
 
 ## Alıştırmalar {#sec-erisim-alistirmalar}
 
-1. **Yer değiştirmeyi bulun.** Tek bir derlemde BM25 ve yoğun bir retriever kurun.
-   Her birinin diğerini geniş farkla yendiği üçer sorgu bulun ve örüntüyü tek
-   cümlede belirtin.
+1. **Elle metrik.** Tek doğru belge ikinci sırada. Recall@1, recall@3 ve sıra
+   tersi (RR) nedir? Sonra anlam uzayının ana soru listesinde (K1, K5, K6,
+   K2) aynı üç sayıyı hesaplayın ve iki sorgunun ortalama RR'ını bulun.
+   **Teslim.** Elle hesap ve bölümdeki `isabet`, `recall`, `rr` işlevleriyle
+   doğrulama. **Başarı ölçütü.** İlk liste için 0, 1 ve 0,5; ikinci liste
+   için 0, 0 ve 0,25; ortalama RR 0,375. Tek sorgunun sayısının bütün
+   sistemin ortalaması olmadığı bir cümleyle açıklanır. @sec-rag'de doğru
+   pasajın cevaba taşınıp taşınmadığını ölçerken aynı ayrımı kullanacaksınız.
 
-2. **Birleştirme sonucunu sınayın.** Verinizde başarıları belirgin biçimde
-   farklı iki retriever seçin; tek modeller ve RRF için @1 ve @10 sonuçlarını
-   aynı sorgularda raporlayın. Kazancı ya da kaybı aday sıralarıyla açıklayın.
+2. **Yer değiştirmeyi bulun.** Tek bir derlemde BM25 ve yoğun bir retriever
+   kurun. Her birinin diğerini geniş farkla yendiği üçer sorgu bulun.
+   **Teslim.** Altı sorgu, iki sistemin ilk üç sonucu ve örüntüyü anlatan tek
+   bir cümle. **Başarı ölçütü.** Örüntü sorgu biçimiyle (kod, nadir terim,
+   başka sözcüklerle anlatım) açıklanıyor; tek bir sorguya dayanmıyor.
 
-3. **Birleştirmeyi ağırlıklandırın.** Ağırlığı geliştirme sorgularında seçin;
+3. **Birleştirme sonucunu sınayın.** Verinizde başarıları belirgin biçimde
+   farklı iki retriever seçin; tek modeller ve RRF için \@1 ve \@10 sonuçlarını
+   aynı sorgularda raporlayın. **Teslim.** Tablo ve kazancı ya da kaybı
+   açıklayan aday sırası örnekleri. **Başarı ölçütü.** RRF daha iyi tek
+   sisteme karşı karşılaştırılıyor; $k$, aday derinliği ve eşitlik kuralı
+   yazılı.
+
+4. **Birleştirmeyi ağırlıklandırın.** Ağırlığı geliştirme sorgularında seçin;
    sonucu tek modellerle ve ağırlıksız RRF'le dokunulmamış test sorgularında
-   karşılaştırın. Sonuçları sorgu türüne göre de gösterin.
+   karşılaştırın. **Teslim.** Sorgu türüne göre ayrılmış sonuç tablosu.
+   **Başarı ölçütü.** Ağırlık test sorgularına bakılmadan seçilmiş; kazanç ya
+   da kayıp tür bazında gösterilmiş.
 
-4. **Benzerlik modeline karşı erişim modeli.** İkisini de kolay bir sorgu
-   kümesinde ve zor bir kümede çalıştırın. Her birindeki farkı raporlayın. Sonra
-   yalnızca tek bir sorgu kümesi kursaydınız hangisini kullanmış olacağınızı
-   söyleyin.
+5. **Benzerlik modeline karşı erişim modeli.** İkisini de kolay bir sorgu
+   kümesinde ve zor bir kümede çalıştırın. **Teslim.** Her kümedeki fark ve
+   yalnızca tek bir sorgu kümesi kursaydınız hangi modeli seçeceğinizi
+   söyleyen bir paragraf. **Başarı ölçütü.** Kolay kümenin farkı gizleyip
+   gizlemediği sayılarla tartışılıyor.
 
-5. **ANN ayarı.** `efSearch` ya da `nprobe` tarayın ve *tam aramaya* göre komşu
-   yakalama oranını p95 gecikmeye karşı çizin; böylece indeks kaybını embedding
-   hatasından ayırırsınız. Ayrıca etiketli sorgularda ilgililik ölçütünün
-   değişip değişmediğini raporlayın.
+6. **ANN ayarı.** Bölümdeki IVF kodunu kendi embedding'lerinize uygulayın ya
+   da `faiss-cpu` ile `efSearch` veya `nprobe` tarayın. **Teslim.** *Tam
+   aramaya* göre komşu yakalama oranını p95 gecikmeye karşı çizen bir grafik
+   ve etiketli sorgularda ilgililik ölçütünün değişimi. **Başarı ölçütü.**
+   İndeks kaybı ile embedding hatası ayrı sayılarla raporlanıyor; seçilen
+   ayar bir gecikme hedefine dayanıyor.
 
-6. **Kanıt kapsamı ve cevap kalitesi.** k = 1, 5, 10, 25 için üreticiye geçen
-   parçaların gerekli kanıtı içerme oranını ölçün. Tek, zorunlu ve eksiksiz
-   etiketlenmiş kanıt varsayımında bu oranın bir sınır olarak ne anlama
-   geldiğini açıklayın; sonra RAG sisteminizin gerçek cevap doğruluğuyla
-   karşılaştırın ve kalan farkın hangi aşamadan kaynaklandığını söyleyin.
+7. **Kanıt kapsamı ve cevap kalitesi.** k = 1, 5, 10, 25 için üreticiye geçen
+   parçaların gerekli kanıtı içerme oranını ölçün. **Teslim.** Kapsam eğrisi,
+   gerçek cevap doğruluğu ve aradaki farkın hangi aşamadan geldiğini söyleyen
+   bir not. **Başarı ölçütü.** Kapsamın hangi varsayımlarla (tek, zorunlu,
+   eksiksiz etiketlenmiş kanıt) bir üst sınır olduğu yazılı.
 
-7. **Sorgu türü sayımı.** Üretim ortamından izinli ve temsilî 100 sorgu
-   örnekleyin ve sınıflayın. Bu bölümün sonuçlarına dayanarak keşifsel bir ön
-   tahmin yazın; sonra kendi derleminizde etiketli sonuçlarla sınayın ve
-   farkların nedenini inceleyin.
+8. **Sorgu türü sayımı.** Üretim ortamından izinli ve temsilî 100 sorgu
+   örnekleyin ve sınıflayın. **Teslim.** Türlerin payları, bu bölümün
+   sonuçlarına dayanan keşifsel bir ön tahmin ve kendi derleminizde etiketli
+   sonuçlarla sınama. **Başarı ölçütü.** Tahmin ile ölçüm arasındaki fark
+   nedenleriyle tartışılıyor.
+
+9. **Zor negatif seçimi.** Kütüphane derleminde ana soru için zor negatif
+   adaylarını seçin. **Teslim.** Her aday için "negatif / negatif değil /
+   bağlama bağlı" kararı ve tek cümlelik gerekçe. **Başarı ölçütü.** K5 ve K6
+   zor negatif olarak gerekçelendirilmiş; K1'in neden her sorguda negatif
+   sayılamayacağı (geçen yılın sorusu için doğru cevap) açıklanmış.
+
+10. **Kod sorgularını onarın.** Bölümdeki `terimler` işlevini, `MK-204`,
+    `MK 204` ve `mk204` yazımlarını aynı terime indirecek biçimde değiştirin.
+    **Teslim.** Değiştirilmiş işlev, üç sorgunun BM25 çıktısı ve ana sorunun
+    sıralamasının değişmediğini gösteren çıktı. **Başarı ölçütü.** Üç yazımda
+    da K8, K9'un önünde ve ondan açık farkla yüksek puanlı; diğer sorguların
+    sıralaması bozulmamış.
 
 ## Daha derine {#sec-erisim-derinlesme}
 
-Önce şunu yapın: gerçek sorgulardan en az yirmilik küçük bir tanılama örneklemi
-alın ve gerekli kanıtın ilk 10 sonuç içinde olup olmadığını kontrol edin. Bu
-keşifsel bir başlangıç (yirmi sorguda bir başarı 5 puan oynatır); güvenilir bir
-karar için daha geniş ve eksiksiz etiketlenmiş bir örneklem gerekir.
+Önce şunu yapın: gerçek sorgulardan en az yirmilik küçük bir tanılama
+örneklemi alın ve gerekli kanıtın ilk 10 sonuç içinde olup olmadığını kontrol
+edin. Bu keşifsel bir başlangıç (yirmi sorguda bir başarı 5 puan oynatır);
+güvenilir bir karar için daha geniş ve eksiksiz etiketlenmiş bir örneklem
+gerekir.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [Introduction to Information Retrieval](https://nlp.stanford.edu/IR-book/) — Manning, Raghavan, Schütze | ücretsiz ders kitabı; indeksleme ve değerlendirme temelleri — değerlendirme bölümü (*Evaluation in information retrieval*) ilgililik yargılarını, havuzlamayı ve standart recall'un bütün ilgili belgeleri gerektirdiğini anlatıyor |
-| [Sentence Transformers](https://sbert.net/) | kütüphane belgeleri; çift ve çapraz kodlayıcılar için uygulama örnekleri |
-| [Pinecone Learn](https://www.pinecone.io/learn/) | bir vektör veritabanı firmasının yayını (yardımcı okuma); ANN indeksleri ve melez arama üzerine açıklayıcı yazılar |
-| [`faiss`](https://github.com/facebookresearch/faiss) | ANN kütüphanesi; wiki'si indeks seçimini ve recall ile gecikme arasındaki ayarları anlatıyor |
-| [ColBERT](https://github.com/stanford-futuredata/ColBERT) | geç etkileşim; @sec-erisim-yeniden-siralama'teki iki mimari arasındaki orta yol |
+**İlk önce bunlar**
 
-: Kitaplar, araçlar ve öğretici kaynaklar {tbl-colwidths="[42,58]"}
+- **[Semantic Search](https://sbert.net/examples/sentence_transformer/applications/semantic-search/README.html)**
+  · Sentence Transformers belgeleri · dokümantasyon · başlangıç. Bir çift
+  kodlayıcıyla derlemi kodlayıp kosinüsle aramanın en kısa yolu; bölümdeki
+  oyuncak anlam uzayının gerçek modeldeki karşılığı. Simetrik ve asimetrik
+  arama ayrımına bakın.
+- **[Retrieve & Re-Rank](https://sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html)**
+  · Sentence Transformers belgeleri · dokümantasyon · başlangıç. İki aşamalı
+  hattın (çift kodlayıcı ve çapraz kodlayıcı) çalışan örneği; yeniden
+  sıralama şemasının kodu.
+- **Introduction to Information Retrieval** [@manning2008introduction] ·
+  Manning, Raghavan, Schütze · kitap · başlangıç–orta. İndeksleme ve
+  değerlendirmenin ders kitabı. *Evaluation in information retrieval*
+  bölümü ilgililik yargılarını, havuzlamayı ve standart recall'un bütün
+  ilgili belgeleri gerektirdiğini anlatıyor.
+
+**Uygulama yapmak isteyenler için**
+
+- **[Guidelines to choose an index](https://github.com/facebookresearch/faiss/wiki/Guidelines-to-choose-an-index)**
+  · Faiss wiki · dokümantasyon · orta. Tam arama, HNSW ve IVF-PQ arasında
+  bellek ve derlem boyutuna göre seçim; `nprobe` taramasını kendi verinizde
+  yapmadan önce okuyun.
+- **[pgvector](https://github.com/pgvector/pgvector)** · kod deposu · orta.
+  PostgreSQL içinde HNSW ve IVFFlat indeksleri, süzgeçli arama ve yinelemeli
+  indeks taraması; README'deki süzgeç kısmı depo seçimi tartışmasının
+  uygulaması.
+- **[ColBERT](https://github.com/stanford-futuredata/ColBERT)** · kod deposu ·
+  ileri. Geç etkileşimin başvuru uygulaması; çift ve çapraz kodlayıcı
+  arasındaki orta yolun hangi karşılaştırmaları sakladığını görmek için.
+- **[ir-measures](https://ir-measur.es/)** · dokümantasyon · orta. nDCG, MRR
+  ve recall'u standart tanımlarla hesaplayan kütüphane; kendi metrik
+  kodunuzu bununla karşılaştırın.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Dense Passage Retrieval for Open-Domain Question Answering](https://arxiv.org/abs/2004.04906)**
+  [@karpukhin2020dense] · makale · orta. Çift kodlayıcının batch içi
+  negatiflerle eğitimi ve BM25'e karşı ölçümü; yoğun bir retriever'ın
+  eğitimi kısmının dayandığı çalışma.
+- **[An Analysis of Fusion Functions for Hybrid Retrieval](https://arxiv.org/abs/2210.11934)**
+  [@bruch2024fusion] · makale · ileri. RRF'in neden skor tabanlı dışbükey
+  birleştirmeye kaybedebildiği; bölümün en öğretici bulgusunu bağlama
+  oturtmak için.
+- **[Pretrained Transformers for Text Ranking: BERT and Beyond](https://arxiv.org/abs/2010.06467)**
+  [@lin2020pretrained] · kitap uzunluğunda derleme · ileri. Çapraz
+  kodlayıcıyla yeniden sıralama, yoğun erişim ve çok aşamalı hatların
+  sistematik anlatımı.
+
+Metindeki iddiaların dayandığı çalışmalar:
 
 | konu | kaynak |
 |:--|:--|
@@ -1413,6 +2522,7 @@ karar için daha geniş ve eksiksiz etiketlenmiş bir örneklem gerekir.
 | çapraz kodlayıcıyla yeniden sıralama | @nogueira2019passage |
 | geç etkileşim | @khattab2020colbert |
 | bu bölümün iki koşulunda ağırlıksız hâli zararlı çıkan birleştirme | @cormack2009reciprocal |
+| skor tabanlı birleştirme | @bruch2024fusion |
 | işe yarayan yaklaşık arama | @malkov2018hnsw; @johnson2019billion |
 | genellemenin zor olduğunu gösteren benchmark | @thakur2021beir |
 
@@ -1420,59 +2530,65 @@ karar için daha geniş ve eksiksiz etiketlenmiş bir örneklem gerekir.
 
 ## Akılda kalması gerekenler {#sec-erisim-ozet}
 
-- **Bu deneyin iki koşulunda en iyi sistem yer değiştirdi.** Aynı derlem, hedef
-  belgeden türetilmiş iki sorgu koşulu: anahtar kelime sorgularında gövdelenmiş
-  BM25 **%96,0**, yoğun retriever **%35,9**; diller arası sorgularda yoğun
-  retriever **%96,2**, BM25 **%23,8**. BM25 ile yoğun erişimi gerçek sorgu
-  dağılımınızda, çoklu ilgililik yargılarıyla karşılaştırın; sorgu dağılımı
-  belirtilmeyen bir erişim sayısı yorumlanamaz.
+- **Kod arayan sorgu kelime eşleşmesi, derdini anlatan sorgu anlam yakınlığı
+  ister.** Temsilî kütüphane derleminde BM25 `MK-204`'ü açık farkla buldu ama
+  "akşam ders çalışabileceğim yer" sorusunda yemekhaneye kandı; oyuncak anlam
+  uzayı tersini yaptı. İki yöntem de eski saatleri (K1) birinci getirdi:
+  çatışan belgeyi sıralama çözemez, yürürlük süzgeci çözer.
 
-- **Bu koşullarda ağırlıksız RRF, daha iyi tek modelden geride kaldı** — **32,8**
-  ve **46,8** hedef-isabeti@1 puanı. Olası bir neden, sıra birleştirmesinin
-  zayıf bir sistemden gelen 1. sıra isabetini güçlü bir sistemdenmiş gibi
-  ağırlıklandırması; kayıp mekanizmasını aday düzeyinde doğrulayın. *Ağırlıksız*
-  kelimesine dikkat: sıra birleştirmesi ham skor büyüklüğünü kullanmaz; ama
-  farklı modellerin ham skorları da doğrudan bir güven ölçüsü değildir, skor
-  tabanlı birleştirme uygun normalleştirme ister. Ağırlıklı RRF bu
-  bilgiyi geri getirmez: yine sıraları birleştirir, yalnızca her sistemin
-  katkısını sabit bir ağırlıkla ölçekler. Normalleştirilmiş skorlarla
-  birleştirme [@bruch2024fusion] ise skorların kendisini kullanır. İkisi de ayrı
+- **Bu deneyin iki koşulunda en iyi sistem yer değiştirdi.** Aynı derlem,
+  hedef belgeden türetilmiş iki sorgu koşulu: anahtar kelime sorgularında
+  gövdelenmiş BM25 **%96,0**, yoğun retriever **%35,9**; diller arası
+  sorgularda yoğun retriever **%96,2**, BM25 **%23,8**. BM25 ile yoğun
+  erişimi gerçek sorgu dağılımınızda, çoklu ilgililik yargılarıyla
+  karşılaştırın; sorgu dağılımı belirtilmeyen bir erişim sayısı
+  yorumlanamaz.
+
+- **Tek ilgili belge varsa recall@k ile hedef-isabeti@k aynı sayıdır.**
+  Deney tabloları bu yüzden hedef-isabeti olarak okunmalı. Gerçek aramada bir
+  sorunun birden çok doğru belgesi olabilir ve iki sayı ayrışır.
+
+- **Bölümün en öğretici bulgusu: ağırlıksız RRF iki koşulda da daha iyi tek
+  modelin gerisinde kaldı**, **32,8** ve **46,8** hedef-isabeti@1 puanı. Olası
+  bir neden, sıra birleştirmesinin zayıf bir sistemden gelen 1. sıra
+  isabetini güçlü bir sistemdenmiş gibi ağırlıklandırması; kütüphane örneği
+  de iki listede orta sırada duran bir tuzağın doğru belgeyi geçebildiğini
+  gösterdi. Ağırlıklı RRF sıraları yine birleştirir, yalnızca her sistemin
+  katkısını sabit bir ağırlıkla ölçekler; normalleştirilmiş skorlarla
+  birleştirme [@bruch2024fusion] skorların kendisini kullanır. İkisi de ayrı
   veride ayarlanan tek bir parametre ister ve burada ikisi de ölçülmedi.
 
-- **Hasarın büyüğü recall@1'de.** B koşulunda birleştirme hedef-isabeti@10'u 0,3
-  puan (%99,9 → %99,6), @1'i 46,8 puan (%96,2 → %49,4) düşürdü. İlk sıra ve ilk
-  on kapsamını birlikte, son kullanıcı etkisini de ayrıca ölçün.
-
-- **Karışık sorgu yüklerinde tek model, ağırlıklı birleştirme ve yönlendirme
-  aday seçeneklerdir.** Bu bölüm yönlendirmeyi ölçmedi; yönlendiriciyi kendi
-  hata oranıyla birlikte değerlendirip ancak daha iyiyse seçin.
+- **Hasarın büyüğü \@1'de.** B koşulunda birleştirme hedef-isabeti@10'u 0,3
+  puan (%99,9 → %99,6), \@1'i 46,8 puan (%96,2 → %49,4) düşürdü. İlk sıra ve
+  ilk on kapsamını birlikte, son kullanıcı etkisini de ayrıca ölçün.
 
 - **Model farkı zor koşulda daha belirgin.** E5 ve MiniLM satırları kolay
   koşulda 2,4 puan, zor koşulda **25,3** puan ayrıydı; farkın nedeni eğitim
-  hedefi kadar boyut, veri ve ön ek kullanımı da olabilir. Model kimliklerini ve
-  E5 ön eklerini doğrulayıp farklı zorluk dilimlerini ayrı raporlayın.
+  hedefi kadar boyut, veri ve ön ek kullanımı da olabilir. Farklı zorluk
+  dilimlerini ayrı raporlayın.
 
-- **Zor negatifler yoğun erişim eğitiminde yararlı olabilir.** Batch içi
-  negatifler daha çok konusal ayrımı öğretir; ilgisizliği doğrulanmış zor
-  negatifler kullanıcılarınızın ihtiyaç duyduğu ayrımı öğrenmeye yardım eder.
-  Model iyileştikçe negatifleri yeniden seçin; etiketlenmemiş ilgili belgeleri
-  yanlış negatif yapmamak için adayları doğrulayın — yalnızca listenin
-  tepesini atlamak bir güvence değil. Pozitif etiket kalitesini ve gerçek sorgu
-  dağılımını da izleyin.
+- **Zor negatifler yoğun erişim eğitiminde yararlı olabilir**, ama
+  ilgisizlikleri doğrulanmalı: eski bir belge bir soru için negatif, başka bir
+  soru için doğru cevap olabilir. Model iyileştikçe negatifleri yeniden seçin.
 
 - **Geniş erişin, hassas yeniden sıralayın.** Bir çapraz kodlayıcı benzer
-  koşullarda çoğu zaman daha doğrudur ama puanı önceden hesaplanamaz, dolayısıyla
-  genellikle bir kısa listeyi yeniden sıralar. Yalnızca birinci aşamanın
-  döndürdüğünü sıralayabilir — **ilk aşamanın getirmediği bir belgeyi yeniden
-  sıralayıcı öne çıkaramaz**.
+  koşullarda çoğu zaman daha doğrudur ama puanı önceden hesaplanamaz,
+  dolayısıyla genellikle bir kısa listeyi yeniden sıralar. **İlk aşamanın
+  getirmediği bir belgeyi yeniden sıralayıcı öne çıkaramaz.**
 
-- **Üreticiye gerçekten geçen kanıtın kapsamını raporlayın.** Tek, zorunlu ve
-  eksiksiz etiketlenmiş kanıt varsayımında bu kapsam kanıta dayalı cevaplar için
-  bir üst sınırdır: bir üretici hiç almadığı bir belgeye cevap dayandıramaz
-  (model bir kısmını yine de bellekten, dayanaksız olarak cevaplayabilir).
-  Diğer durumlarda uçtan uca cevap kalitesini ayrıca ölçün.
+- **ANN kalitesini tam aramaya karşı ölçün.** Sentetik örnekte tek hücre
+  %87,3, sekiz hücre %99,1 komşu yakaladı; kendi verinizde eğri farklıdır ve
+  varsayılan ayar başka birinin çalışma noktasıdır.
 
 - **Depoyu belge sayısından çok gereksinimlere göre seçin.** Gecikme, bellek,
   güncelleme, süzgeç ve erişim denetimi gereksinimlerine bakın; mevcut
   PostgreSQL'i, süreç içi FAISS'i ve ayrı bir depoyu temsilî bir yükte ölçün.
-  Küçük derlemlerde tam arama kesin ve çoğu zaman yeterince hızlıdır.
+  Yetki süzgeci bir güvenlik koşuludur ve aramadan önce uygulanır.
+
+Erişim doğru belgeyi bağlama koyabilir; ama K1 ile K2 birlikte gelirse
+hangisine inanılacağını, cevabın hangi cümleye dayandığını ve kaynağın nasıl
+gösterileceğini bu bölüm çözmedi. @sec-rag aynı kütüphane derlemiyle bu
+soruları ele alıyor: getirilen parçalar cevaba nasıl taşınıyor ve doğru
+pasaj geldiği hâlde cevap neden yanlış olabiliyor.
+
+*Bu bölümün İngilizce sürümü: [Chapter 19 — Retrieval: Search Before Generation](../../en/chapters/19-retrieval.html).*

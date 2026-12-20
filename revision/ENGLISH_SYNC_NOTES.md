@@ -377,6 +377,38 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
 - **incremental parsing** (artımlı ayrıştırma) ve **streaming** (akış).
 - **JSON mode** (JSON kipi) / **strict schema adherence** (şemaya sıkı uyum): ayrım 18.4'te.
 
+### 19 · Erişim: Üretimden Önce Arama
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-erisim` | Sorgu türüne göre sözcüksel ya da yoğun erişimi seçmek | "TR-42 paketim nerede?" / "Kargom gelmedi" | Kod tam eşleşme ister, dert anlam yakınlığı ister | Yok | — |
+| `#sec-erisim-aileler` | Küçük derlemde iki sıralamayı karşılaştırmak | Kütüphane derlemi K1–K9; 4 sorgu | K6 sözcüksel tuzak; K7 anlamsal yakın ama ilgisiz; K1/K2 çatışmasını sıralama çözmez; kod sorgusunda yoğun uzay K8/K9'u ayıramaz | EN'de İngilizce derlem ve gövdeleyiciyle (Snowball English) BM25 puanları yeniden hesaplanmalı | Python blok 1–2 + OJS karşılaştırma aracı |
+| `#sec-erisim-metrikler` | Elle isabet/recall/RR/nDCG hesaplamak; tek ilgili belge varsayımını görmek | Tek ilgili (K2) ve dereceli (K2 = 2, K3 = K4 = 1) yargı | Tek ilgili belgede recall@k = hedef-isabeti@k | EN derlemiyle yeniden çalıştırılmalı | Python blok 3 |
+| `#sec-erisim-sonuclar` | Birleştirmenin güçlü sisteme kaybını en öğretici bulgu olarak okumak | -32,8 / -46,8; kütüphane RRF örneği | Ortak orta sıradaki tuzak doğru belgeyi geçer; RRF ortak hatayı düzeltmez | Deney tabloları değişmedi; kütüphane RRF sayıları EN derleminde yeniden | Yeni SVG (560×384) + Python blok 4 + RRF aracı (tahmin düğmeli) |
+| `#sec-erisim-ann` | `nprobe` ile komşu yakalama ve taranan pay ilişkisini görmek | Sentetik 50.000 × 64, 256 hücre | Kalite tam aramaya göre ölçülür | Dilden bağımsız; aynı kod aynı çıktıyı verir | Python blok 5 |
+| `#sec-erisim-depolama` | Yürürlük süzgecini depo kararına bağlamak | K1'e geçerlilik üstverisi | Süzgeç aday kümesini değiştirir, puanları değil | pgvector sürüm bilgisi (1.0.0) | — |
+| Sezgi / Mülakat / Alıştırma | 8 sezgi, 11 mülakat sorusu, 10 alıştırma | Sezgi 7–8; S1, S7, S8, S10, S11; Alıştırma 1, 9, 10 | §9 biçimi; şirket adı yok | Yok | — |
+
+**Sözlük önerileri.** - Yeni terim yok. Üç yeni sözlük kutusu (BM25, stemming, vector database) `en/appendices/glossary.csv`'deki mevcut girdileri kullanıyor.
+- İsteğe bağlı öneri: "hedef-isabeti@k (success@k)" metinde sık geçiyor; ileride sözlüğe eklenebilir (`success@k` → `hedef-isabeti@k`).
+
+### 21 · Çok Modlu Modeller
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-multimodal` | Okuma hatasını bağlamdan tamamlamadan ayırmak; üç cevap türü | Otobüs bileti “18:40” → “18:10” (temsilî) | “Alan yok” (belge hakkında) ≠ “okunamıyor” (algı hakkında) | Yok (temsilî) | SVG “Aynı bilet, dört sürüm” |
+| `#sec-multimodal-tokens` | Etkin yazı yüksekliğini hesaplamak | `K2` panosu: 28 px → 6,2 px; kırpım 25,1 px | Başlık “How does a document page enter the model?” | Yok (deterministik kod) | Kod bloğu; Şekil 1 tek yama yolu |
+| `#sec-multimodal-ocr` | Kontrollü dizgiden gerçek fotoğrafa genelleme sınırı | “Bu sayfalar kontrollü dizgidir” paragrafı | Ölçüm tablosu ve sayılar aynen | Gerçek kamera fotoğraflarıyla merdiven | OJS merdiven: önce tahmin, tolerans, koyu tema düzeltmeleri |
+| `#sec-multimodal-hallucination` | Tek değişkenli kontroller; kapsama / doğruluk / uydurma | Dört kontrol tablosu, `puanla`, Model 1–3 aracı, `K2` pano tablosu | 90/90 ve 11 px'te tekrar edilmemiş kontrol | 11 px yokluk tekrarı; E ve C koşuları | Yeni OJS aracı; Şekil 2 “doğru cevap” satırları |
+| `#sec-multimodal-choosing` | İşi transkripsiyon / görsel soru / güvenlik olarak ayırmak | `TR-42` etiket + teslim fotoğrafı | Görüntüdeki metin güvenilmeyen girdi | Yok | Yok |
+| Lab | Cevabı bilinen sentetik kontrol sürümleri; yazı tipi kapsamı | Pillow bilet kodu; varsayılan fontta 12 Türkçe harf eksik | Yazı tipi kapsamını ölçmeden “dil hatası” raporlamama | Yok (deterministik) | Kod bloğu |
+| Atıflar | Yeni kaynaklar | `bai2025qwen25vl`, `chen2024right`, `li2023evaluating`, `liu2024improved`, `liu2024ocrbench`, `radford2023robust` (tr bib) | EN bib'e taşınabilir | Yok | Yok |
+| Mülakat / alıştırmalar | §9 biçiminde 11 soru; 8 alıştırma Teslim + Başarı ölçütüyle | Mülakat 5, 10, 11 | Şirket atfı yok | Yok | Yok |
+
+**Sözlük önerileri.** - Gerekmedi: kullanılan 8 terimin hepsi glossary.csv'de var. İsteğe bağlı öneri: `coverage / kapsama` (çekimserlikle birlikte 18, 21, 22'de geçiyor) ve `character error rate (CER) / karakter hata oranı` (15 ve 21) sözlüğe eklenirse bu bölümde kutu açılabilir. `optical character recognition (OCR)` girdisindeki “özel motor görünür biçimde arızalanır” ifadesi, bu bölümün “OCR motorları da makul değiştirmeler yapabilir” vurgusuyla tam örtüşmüyor; sözlük güncellenirken bakılabilir.
+
+Not: Hiçbir dosya, PDF, görüntü, veri kümesi veya model ağırlığı indirilmedi; hiçbir model ya da ücretli API çağrılmadı. Bağlantılar yalnız HEAD isteğiyle doğrulandı. Pillow ile üretilen sentetik biletler yalnız scratchpad'de; kitaba raster görsel eklenmedi. git işlemi yapılmadı.
+
 ### 22 · LLM Sistemlerini Değerlendirmek
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
