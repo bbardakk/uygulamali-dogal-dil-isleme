@@ -274,6 +274,42 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Kendi ölçümlerimizde (GSM8K) bulaşma denetimi yapılmadı; yalnızca literatürle uyarıldı.
 - API ayarları ve Qwen sürümleri hızlı değişiyor. "Aralık 2026 itibarıyla" etiketli tablo bir sonraki baskıda yeniden kontrol edilmeli.
 
+### 11 · Benzerlik, Kümeleme ve Konu Keşfi
+
+- **make check:** temiz (exit 0).
+  - Kendi dosyama ait satır yok.
+  - Suffix kontrolü bu bölüm ve 11'e atıf yapan 02/08/12/18/B dosyaları için temiz.
+  - Son koşuda `18-cozumleme.qmd:1893 @sec-neden-nlp'nin` uyarısı çıktı. O dosya başka bir editörde; 18. bölüm editörüne not.
+  - 35. bölümde elle bakılacak bir ek var (benimle ilgisiz).
+- **qa_chapter 11:**
+
+  | Ölçüt | Değer |
+  |---|---|
+  | status_box | False |
+  | method_note, short_path, goals, sezgi, exercises, takeaways, en_link | True |
+  | mulakat_q | 10 |
+  | deeper_links | 10 |
+  | deeper_groups | 3 |
+  | svg | 5 |
+  | domain_hits | 0 |
+  | todo | 0 |
+  | dash_per_1k | 0,8 |
+  | not_but_per_1k | 1,5 |
+
+- **Sözlük ve OJS:** 9 terim notu, her biri bir kez işaretli; `check-glossary-use` temiz. `check-ojs` parse oldu, ad çakışması yok.
+- **Sandbox render** (Quarto 1.11.9, `sb-11-*`, rsync `--exclude .git --exclude revision`): iki kez başarılı.
+  - Tek uyarı türü, yalnız bu bölüm render edildiği için başka bölüm çapalarının çözülememesi (31 adet); `check-links` bunların çözüldüğünü doğruluyor.
+  - Eksik atıf 0.
+  - HTML'de bölüm numaraları doğrulandı: 11.7 / 11.8 / 11.11 / 11.14 / 11.16 / 11.18.
+  - Sandbox silindi.
+- **SVG XML ayrıştırma:** 5/5 geçti. role=img ve Türkçe aria-label var, id çakışması yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Tarayıcı kontrolü yapılmadı.** Gerçek tarayıcıda dar ekran (≤400 px) ve koyu tema kontrolü, iki OJS aracında tıklama testi. Mantık node ile sınandı, görünüm sınanmadı.
+- **20 yorumluk kesit ölçülmedi.** Kesitteki sayılar beklenen değer; gerçek okuma sırasıyla ölçülecekse yorum düzeyinde sıra gerekir.
+- **Adlandırma deneyi çalıştırılmadı.** Adlandırma kısmındaki LLM deneyi hâlâ çalıştırılmamış bir tasarım; sınırlar kutusunda yazıyor.
+
 ### 14 · Özetleme
 
 - **make check:** `make -k check` son koşuda tamamen temiz: glossary-check, check-numbering, check-links ("all cross-references, citations and chapter links resolve"), check-glossary-use (324 kutu), check-ojs (604 hücre, isim çakışması yok), check-themes, check-tables, check-markdown, check-suffixes (0 hata; elle bakılacak tek madde 35. bölümün `'deydi` eki, bu bölüme ait değil). Ara koşularda görülen ch10/ch12/ch35 kırmızıları başka editörlerin dosyalarındaydı ve son koşuda kalmadı.

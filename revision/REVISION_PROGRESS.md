@@ -35,7 +35,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 08 | Ön Eğitim ve Model Manzarası | `08-on-egitim.qmd` | 4117 | VALIDATED | [rapor](progress/08.md) | 4959 satır · mülakat 11 · kaynak 15 · SVG 8 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 09 | Eğitim Sonrası: Uyarlama ve Hizalama | `09-egitim-sonrasi.qmd` | 2499 | REVISED | [rapor](progress/09.md) | 3374 satır · mülakat 11 · kaynak 11 · SVG 6 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 10 | Akıl Yürüten Modeller ve Test Anında Hesaplama | `10-akil-yuruten-modeller.qmd` | 2898 | REVISED | [rapor](progress/10.md) | 3436 satır · mülakat 10 · kaynak 10 · SVG 7 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | NOT_STARTED | | | | | | | |
+| 11 | Benzerlik, Kümeleme ve Konu Keşfi | `11-kumeleme-konu.qmd` | 2762 | REVISED | [rapor](progress/11.md) | 3685 satır · mülakat 10 · kaynak 10 · SVG 5 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 12 | Metin Sınıflandırma | `12-siniflandirma.qmd` | 3749 | NOT_STARTED | | | | | | | |
 | 13 | Dizi Etiketleme ve Bilgi Çıkarma | `13-dizi-etiketleme.qmd` | 2467 | NOT_STARTED | | | | | | | |
 | 14 | Özetleme | `14-ozetleme.qmd` | 1962 | VALIDATED | [rapor](progress/14.md) | 2904 satır · mülakat 10 · kaynak 15 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |

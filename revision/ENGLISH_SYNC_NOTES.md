@@ -213,6 +213,32 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - knee point → dirsek noktası
 - bootstrap (resampling) → bootstrap (yeniden örnekleme). Glossary'de karşılığı bulunamadı.
 
+### 11 · Benzerlik, Kümeleme ve Konu Keşfi
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| 11 açılış `sec-clustering` | Kümelemeyi verilecek işe göre sınamak | "Kutu ezik / ürün ezik" | Aynı yorumlar, farklı ekip, farklı gruplama | yok | yok |
+| `sec-kmeans` | Yerel minimumu görmek | 7 temsilî yorum, 3 başlangıç | 1,33'e karşı 4,64 atalet | yok (oyuncak) | OJS adım aracı |
+| `sec-noktali-i` sırası | Hata vakası ilk küme sonuçlarının hemen arkasında | 7 numaralı küme | c-TF-IDF ileri atfı | yok | yok |
+| getiri başlığı | "Do clusters speed up review?" | 20 / 5.000 yorum kesiti | oracle ile uygulanabilir sıra ayrımı | 20 yorumda gerçek sayım (isteğe bağlı) | OJS kesit + çubuk |
+| `sec-kume-adlandirma` | Adın uymadığı üyeyi bulmak | "Ürün kusurları" + kutu ezik | sınır üyesi = düşük silhouette | yok | yok |
+| lab | Rastgele okuma kontrol grubu | 1.000 karıştırma | bant dışı = fark | yok | kod |
+| alıştırma 9 | İki gruplama | 20 temsilî yorum | 12'ye bağlantı | yok | yok |
+| mülakat | 10 soru, §9 biçimi | S8, S9, S10 | karşı örnek sorusu | yok | yok |
+
+**Sözlük önerileri.** - near-duplicate (yakın kopya)
+- Jaccard similarity (Jaccard benzerliği)
+- locality-sensitive hashing / LSH (yere duyarlı karma)
+- union-find (birleşim-bul)
+- inertia (atalet)
+- adjusted Rand index / ARI (düzeltilmiş Rand indeksi)
+- c-TF-IDF
+- topic coherence / NPMI (konu tutarlılığı)
+- topic model (konu modeli; LDA, NMF)
+- triage (triyaj)
+- lift (yoğunlaşma oranı, lift)
+- UMAP
+
 ### 14 · Özetleme
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

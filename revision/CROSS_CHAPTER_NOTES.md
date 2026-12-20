@@ -183,6 +183,14 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - **22. bölüm:** `@sec-llm-degerlendirme-boyut` (22.2) alıştırma 7'den bağlandı.
 - **12. bölüm:** Sezgi 3'te `@sec-siniflandirma-llm` örneği korundu (24 token'lık sınır olayı).
 
+### 11 · Benzerlik, Kümeleme ve Konu Keşfi
+
+- **Bölüm 19.** Ekosistem tablosunda `faiss-cpu` 1.15.x geçiyorsa güncel sürüm 1.16.1, `usearch` 2.26.6. Bu bölüm @sec-erisim-ann (IVF = k-means hücreleri) ve @sec-erisim'deki `query:`/`passage:` kullanımına köprü kuruyor; o kısımların çapası korunmalı.
+- **Ek A.** `umap-learn` 0.6.1 (18 Aralık 2026) ve `sentence-transformers` 6.3.0 yayımlanmış.
+- **Bölüm 12.** 11'in kapanışı, aynı Türkçe yorumların şikâyet/memnun etiketleriyle sınıflandırıldığını ve "bütçe başına bulunan şikâyet" sorusunun karar eşiği ve hata maliyeti diliyle sürdüğünü söylüyor. Alıştırma 9 da 12'ye bağlanıyor.
+- **Bölüm 18.** "hiç devreye girdiği görülmeyen bir kaçış kapısına dedektör denemez" cümlesi 11.11 sınırlar kutusunda aynen var.
+- **Bölüm 18 suffix.** Bkz. Doğrulama.
+
 ### 14 · Özetleme
 
 - **Bölüm 5:** "*çok zayıf* dediği bantta" cümlesi aynen korundu (14.8).
