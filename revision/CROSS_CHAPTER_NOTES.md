@@ -640,6 +640,36 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
   - Roller `ozetleyici` ve `destek`; ret kodları `YETKI_YOK` ve `ONAY_GEREKLI`; onay kaydı kimliği `onay-7c1e`; ürün "kulaklık"; teslim zamanı "dün 14.32".
   - `send_email` yalnız açılış senaryosunda; `para_iadesi_yap` yalnız widget'ta kötü tasarım örneği (ortak akışa eklenmedi).
 
+### 37 · Korkuluklar ve İnsan Gözetimi
+
+- **24 / 25 / 26'nın 37'ye işaret eden notları karşılandı:**
+  - onay kapısı artık tam bölüm (`-onay`);
+  - “onay parametre özetine bağlanır” bölümü ve kodu var;
+  - `ONAY_GEREKLI`, 24'teki gibi neyin onaylanacağını taşıyor (`onaylanacak`) ve bölüm @sec-arac-tasarimi'ye açıkça bağlanıyor;
+  - 24'ün “idempotency anahtarı çakışma kontrolünden önce” sırası para iadesi kodunda korunuyor.
+- **33:** idempotent yeniden deneme @sec-dagitim'e bağlı.
+  - 33'ün raporunda `sec-dagitim-idempotans` çapası görünüyor; koordinatör isterse 37'deki altı `@sec-dagitim` atfından ikisi (yeniden deneme bağlamındakiler) o alt çapaya çevrilebilir.
+  - `istek_kimligi` biçimi 33 ile uyumlu (`k-` + 8 onaltılık hane).
+- **36:** yetki sınırı ve enjeksiyon yalnız bağlantı (9 atıf); tekrar yok. 36'nın güvendiği tutarlar değişmedi.
+- **38:**
+  - Kullanılan çapalar: `@sec-yonetisim`, `@sec-yonetisim-kvkk`, `@sec-yonetisim-yzyasasi`, `@sec-yonetisim-denetim`. Yönergedeki `@sec-yonetisim-finops` yok.
+  - 37 artık onay kaydının alanlarını sayıyor: kim, ne zaman, hangi özet, hangi kanıt. 38'in denetim kaydı bölümü bunları anabilir.
+  - İhlal bildirimi (GDPR 33/34, KVKK 12(5) ve 2019/10) 37'nin nöbet bölümünde kısa ve uyarılı. 38 bunu ele almıyorsa @sec-korkuluklar-nobet'e geri bağlantı verebilir.
+  - 38'in `@sec-korkuluklar'in` eki `'nin` olmalı (check-suffixes).
+- **39:** 37'nin %40, %99,1/%93,6 ve %99 onay kuyruğu iddiaları aynen duruyor. 39'un “ajan önerir, servis tavanı zorunlu kılar, üstünde insan onaylar” ilkesi korunuyor. 37 ayrıca kayıt–beyan çelişkisinde tavanın altında da insan onayı istiyor; 39 bunu anabilir.
+- **35:** sıralama değişikliği iddiası sayı verilmeden anıldı (“neredeyse altı kat”).
+- **Ortak akışa eklenen yeni temsilî öğeler** (CROSS_CHAPTER_NOTES için):
+
+  | öğe | değer |
+  |---|---|
+  | ikinci sipariş | `TR-57` (tavan altı, çelişkisiz, 120,00 TL) |
+  | talep kaydı | `IT-3107` |
+  | istek kimlikleri | `k-51c2e7a0`, `k-9e07b3d1`, `k-2d88f415`, `k-73aa0c96` |
+  | onaylayan | `temsilci-07` |
+  | onay özeti | TR-42 / 780,50 TL için `8a9f1ec01e`; 1.250 TL için `8c67a854bb` |
+  | neden kodları | `teslim_itirazi`, `hasarli_urun` |
+  | takip no ve TCKN | kurgusal `40217735196` ve `12345678950` |
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.

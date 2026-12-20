@@ -863,6 +863,38 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Deney kaydı 2 tek turlu: sonraki adımlar (çok adımlı döngü) ölçülmedi. Metinde sınır olarak yazıldı.
 - Deney kaydı 1 yeniden koşturulmadı (talimat gereği). Kabul ve gönderim sayaçları "ölçülmedi" olarak kalıyor.
 
+### 37 · Korkuluklar ve İnsan Gözetimi
+
+- **make -k check:** 37'ye ait satır yok.
+  - Temiz: glossary-check, check-numbering, check-glossary-use, check-ojs, check-themes, check-tables, check-markdown.
+  - check-links yalnız 38'deki `bourtoule2021unlearning` yüzünden kırmızı.
+  - check-suffixes yalnız 26, 38 ve 39'daki satırlar yüzünden kırmızı.
+  - Koordinatörün bildirdiği beş eksik bib anahtarı, iki check-markdown bulgusu ve 13 ek uyumsuzluğu giderildi. Satır 121'deki “m.” ve 1053'teki “(@…)” satır başından alındı.
+  - 38'in alt başlık sırası değiştiği için `@sec-yonetisim-kvkk` artık 38.3 yazıyor ve ek `'te` oldu. 38 yeniden sıralanırsa ek yeniden denetlenmeli.
+- **qa_chapter.py 37:** `status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=13 deeper_groups=3 takeaways=True en_link=True svg=2 domain_hits=0 todo=0 dash_per_1k=1.0 not_but_per_1k=1.2`
+- **Cümle uzunluğu:** 35 kelimeyi aşan düzyazı cümleleri bölündü.
+- **Sandbox render:** scratchpad'deki rsync kopyasında `quarto render chapters/37-korkuluklar-gozetim.qmd` iki kez başarılı oldu; son kopya son dosyayla. Sandbox silindi.
+  - Tek uyarı türü, tek bölüm render'ında beklenen “Unable to resolve crossref @sec-…” (başka bölümlere atıflar).
+  - Atıf ve bib uyarısı yok; altı atıf anahtarı HTML'de çözülüyor.
+- **Tarayıcı:** kendi açtığım tek sekmede, yerel `http.server` ile denetlendi. Sekme kapatıldı, sunucu durduruldu.
+  - Görünümler: 375×812 ve koyu tema (sayfanın kendi düğmesiyle).
+  - Sayfada yatay kayma yok (`scrollWidth = 375`). SVG'ler sitenin `.anlp-fig-scroll` kabında kayıyor (ortak tasarım).
+  - OJS hata vermedi. “yaklaşık 20 kat” ve “25 : 1” seçilince en ucuz kural örüntüye geçti ve yorum açıldı.
+  - Koyu temada SVG ve widget renkleri değişkenlerden geliyor.
+  - Bu denetimden sonra yapılan değişiklikler:
+    - widget satır düzeni (yeniden render edilip tarayıcıda görüldü);
+    - açılış kaydının satırları kısaltıldı;
+    - Presidio ve NeMo metin içi bağlantıları eklendi (yeniden render edildi; tarayıcıda yeniden bakılmadı).
+- **SVG XML ayrıştırma:** iki SVG de `xml.etree.ElementTree` ile ayrıştı (760×372, 760×452).
+- **Çapalar:** özgün 17 `{#sec-…}` çapasının hepsi yerinde; `fig` / `tbl` çapası yoktu. 36'nın ve 33/34'ün ekleri olmadan başvurduğu alt çapalar (`-sinir`, `-onay`, `-geri-alinabilirlik`, `-kisisel-veri`, `-maskeleme`) korunuyor.
+- **Kanonik değerler korunuyor** (koordinatör notu): TR-42 para iadesi 780,50 TL; otomatik para iadesi tavanı 1.000 TL; kayıt ile müşteri beyanı çelişince insan onayı. Bu değerler değiştirilmedi.
+
+**Bekleyen / doğrulanamayan.**
+
+- 480 mesajlık ölçüm yeniden koşulamadı, çünkü derlem kodu ve tohumu yok. Kodu bulunursa tuzak türü dağılımı (telefon, sipariş, takip, fatura, sayaç) raporlanmalı.
+- Parasuraman & Manzey'in SAGE DOI'si ve Goddard'ın OUP DOI'si botlara 403 döndürüyor. Bağlantı yayıncı sayfasında elle açılmadı; meta veri Crossref'ten.
+- Llama Guard 4'ün dil listesi ve Qwen3Guard'ın dil sayısı sürüme bağlı. Metin “Aralık 2026 itibarıyla” diyor.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

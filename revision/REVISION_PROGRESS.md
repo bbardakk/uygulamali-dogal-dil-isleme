@@ -61,7 +61,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 34 | Ajanlar için Gözlemlenebilirlik | `34-gozlemlenebilirlik.qmd` | 1066 | REVISED | [rapor](progress/34.md) | 2082 satır · mülakat 11 · kaynak 16 · SVG 1 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 35 | Üretimde Değerlendirme | `35-uretim-degerlendirme.qmd` | 1246 | NOT_STARTED | | | | | | | |
 | 36 | Araç Kullanan Ajanlar için Güvenlik | `36-ajan-guvenligi.qmd` | 1090 | VALIDATED | [rapor](progress/36.md) | 2120 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 37 | Korkuluklar ve İnsan Gözetimi | `37-korkuluklar-gozetim.qmd` | 1147 | NOT_STARTED | | | | | | | |
+| 37 | Korkuluklar ve İnsan Gözetimi | `37-korkuluklar-gozetim.qmd` | 1147 | REVISED | [rapor](progress/37.md) | 2075 satır · mülakat 11 · kaynak 13 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 38 | Yönetişim, Uyum ve FinOps | `38-yonetisim-finops.qmd` | 1007 | NOT_STARTED | | | | | | | |
 | 39 | Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak | `39-vaka-calismasi.qmd` | 781 | NOT_STARTED | | | | | | | |
 | Ek A | Ortam Kurulumu | `a-kurulum.qmd` | 218 | VALIDATED | [rapor](progress/Ek-A.md) | 511 satır · mülakat 0 · kaynak 0 · SVG 0 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |

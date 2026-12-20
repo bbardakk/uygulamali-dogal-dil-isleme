@@ -1,124 +1,330 @@
 # Korkuluklar ve İnsan Gözetimi {#sec-korkuluklar}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 37. bölüm](../../en/chapters/37-guardrails-oversight.html). Tümüyle
-belirlenimci, içinde hiç model olmayan tek bir ölçüm: 480 sentetik mesajda
-yerleştirilmiş TCKN ve IBAN benzeri dizileri saptayan dört Türkçe kural,
-precision (kesinlik) ve recall (duyarlılık) ile puanlanıyor. Tanımlayıcıları
-derleme biz yerleştirdiğimiz için konum etiketleri baştan biliniyor; adlar,
-adresler ve gerçek trafik bu ölçümün kapsamı dışında. Ölçümün tek amacı bir argümanı somutlaştırmak:
-bir korkuluğun (guardrail) arıza kipi "bir şeyi kaçırdı"
-değil, "bir şeyi kaçırdı *ve* siz bunu fark edemiyorsunuz". Yazılım: yalnızca
-Python 3.14.5 standart kütüphanesi, hiçbir üçüncü taraf bağımlılığı yok.
+Bir destek ekibinin kuyruğuna şu kayıt düşüyor:
+
+```text
+Talep · sipariş TR-42 · e-posta
+"Siparişim teslim edilmiş görünüyor
+ ama paket bende yok.
+ Takip no 40217735196.
+ Fatura için TC kimlik no 12345678950."
+```
+
+Kayıt birazdan üç yere gidecek: destek ajanının bağlamına, işi devralacak
+çalışanın ekranına ve kütüklere (log). İçinde on bir haneli iki dizi var.
+Takip numarasına çalışanın ihtiyacı var, çünkü kargo kaydını onunla bulacak.
+Kimlik numarasına ise bu işte kimsenin ihtiyacı yok. İkisini de gizlerseniz
+çalışan siparişin gönderisini bulamıyor. Kimlik numarasını kaçırırsanız
+gereksiz bir kişisel veri modele, ekrana ve kütüğe açılıyor. **İki maskeleme
+kuralından hangisinin daha iyi olduğunu neyi sayarak bilirsiniz?**
+
+Kayıttaki bütün değerler bu kitap için uyduruldu. `12345678950` sıralı
+rakamlardan türetildi ve TCKN sağlama toplamını geçecek biçimde seçildi; takip
+numarası da kurgusal. Senaryo, 31–38. bölümlerin ortak ve temsilî üretim
+akışı: Bölüm 1'deki mesaj, `TR-42` sipariş kodu ve aynı beş araç.
+
+İlk akla gelen kural şu: “On bir haneli her diziyi maskele; böylece hiçbir
+kimlik numarası kaçmaz.” Kural kimlik numarasını gerçekten yakalıyor ama takip
+numarasını da götürüyor. İkinci akla gelen: “TCKN'nin kontrol basamakları var;
+yalnız kontrolü geçenleri maskele.” Bu kez müşteri numarasını bir hane yanlış
+yazdığında kimlik numarası açıkta kalıyor. İki kural da hata yapıyor ve
+hataları farklı şeylere mal oluyor. Sorulması gereken, her kuralın hangi hatayı
+kaç kez yaptığı ve o hatanın bedeli.
+
+Bu tür bir kontrolün adı
+[korkuluk](#gloss-guardrail){#term-guardrail .term-ref} (guardrail). Olağan
+kullanımda, kazara oluşan zararın sıklığını ya da şiddetini azaltan **hata
+azaltıcı bir kontroldür**. Bir güvenlik sınırı değildir: kimlik numarasını
+bilerek saklamaya ya da ajanı kandırmaya çalışan birine karşı dayanmayı vaat
+etmez. O iş @sec-ajan-guvenligi'nın konusu.
+
+::: {#gloss-guardrail .column-margin .term-gloss}
+**Korkuluk** (guardrail) — kazara zararı azaltan bir çalışma zamanı kontrolü;
+bir güvenlik sınırı değildir. [↩](#term-guardrail){.term-back}
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+Aynı kayıtta ikinci bir karar bekliyor. Kargo kaydı paketin teslim edildiğini
+söylüyor, müşteri almadığını. Ajan bir iade talebi açmayı ve para iadesi
+önermeyi düşünebilir. “İade için insan onayı alın” diye bir kural koymak kolay;
+o onayı anlamlı kılmak zor. Bölümün ikinci yarısı bu soruya ayrılıyor: **İnsan
+hangi kararı neye bakarak onaylar?**
 
-- bir korkuluğun ne işe yaradığını ve neden bir güvenlik sınırı olmadığını
-  söyleyebilirsiniz;
-- bir kişisel veri dedektörünün kesinliğini ve duyarlılığını ölçebilir,
-  doğrulamanın neye mal olduğunu gösterebilirsiniz;
-- geri döndürülebilir biçimde maskeleyebilir ve maskelemenin görev başarısına
-  etkisini inceleyebilirsiniz;
-- taban orandan yola çıkarak bir politika sınıflandırıcısının engellediklerinin
-  ne kadarının meşru trafik olduğunu hesaplayabilirsiniz;
-- bir sistemin yapabileceği her eylemi geri alınıp alınamayacağına göre
-  sınıflandırabilir ve eylem iznini model dışındaki bir yetki katmanında
-  doğrulayabilirsiniz;
-- kesen, inceleyen ve devam ettiren bir onay kapısı tasarlayabilirsiniz;
-- gece üçte yanlış davranan bir ajan için el kitabını (runbook) yazabilirsiniz;
-- bir olayı kimsenin okumadığı bir belgeye değil, bir regresyon testine
-  çevirebilirsiniz.
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
 
-## Korkuluklar risk azaltmadır, güvenlik sınırı değil {#sec-korkuluklar-sinir}
+- bir korkuluğu güvenlik sınırından ayırmak; kazara zararı bu bölüme, kasıtlı
+  saldırıyı @sec-ajan-guvenligi'ya yerleştirmek;
+- bir kişisel veri dedektörünün iki hatasını (kaçan tanımlayıcı, gereksiz
+  maske) etiketli bir derlemde saymak ve kuralı precision, recall ve hata
+  bedeliyle seçmek;
+- maskelemeyi geri döndürülebilir kılmak ve bunun yarattığı yeni hassas varlığı
+  (eşleme deposu) adlandırmak;
+- ajanın araçlarını geri alınabilirlik sınıflarına koymak ve para iadesi
+  tavanını modelin dışında, servis kodunda uygulamak;
+- insan onayını ayrı bir karar noktası olarak tasarlamak: onaylayıcının
+  gördüğü özet, parametrelerin özetine bağlanan tek kullanımlık onay, zaman
+  aşımı ve kayıt;
+- durdurmayı telafiden ayırmak ve bir olayı regresyon testine çevirmek.
 
-Diğer her şeyin dayandığı ayrımla başlayın; takımlar sahte bir güvenlik
-duygusuna çoğu zaman bu ayrımı yanlış anladıkları için kapılır.
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Bölümün iki sorusu var: *bir maskeleme kuralını
+neyi sayarak seçeriz* ve *insan hangi kararı neye bakarak onaylar?* Bu sırayla
+okuyun:
 
-Bir **korkuluk** (guardrail), olağan kullanımda, normal davranan bir sistemden
-çıkan kötü sonuçların sıklığını ya da şiddetini azaltan kontroldür: bir kullanıcı bir sohbete kimlik numarası yapıştırır, bir
-model vermemesi gereken bir tavsiyeye kayar, bir ajan kimsenin niyet etmediği
-kadar büyük bir iade yapmaya çalışır. Buradaki karşı güç kasıtlı bir saldırgan
-değil, sıradan düzensizliktir: alışılmadık şeyler yapan kullanıcılar, yanılan
-modeller, kimsenin önceden saymadığı uç durumlar.
+1. Açılış ve korkuluk ile sınır ayrımı (@sec-korkuluklar-sinir).
+2. Kişisel veri dedektörü (@sec-korkuluklar-kisisel-veri): üç kayıtlık sayım,
+   480 mesajlık ölçüm, şekil ve maliyet aracı.
+3. Geri döndürülebilir maskeleme (@sec-korkuluklar-maskeleme).
+4. Geri alınabilirlik sınıfları ve ortak akışın araç tablosu
+   (@sec-korkuluklar-geri-alinabilirlik).
+5. İnsan onayı (@sec-korkuluklar-onay): onay ekranı şekli ve onay kodu.
 
-Bir **güvenlik sınırı**, onu kırmaya aktif olarak çalışan birine karşı dayanır.
-Bu, @sec-ajan-guvenligi'nın konusu; çoğu korkuluğu alt eden teknik ise
-utandıracak kadar basit: biraz farklı biçimde yeniden denemek.
+İlk okumada atlayabilecekleriniz: “İleri ayrıntı” ve “Bu kısmın sınırları”
+kutuları, IBAN karşı örneği, konu korkulukları ek vakası
+(@sec-korkuluklar-politika), nöbet listesi ve araç seçimi.
 
-Tablodan önce bir terminoloji notu, çünkü kelime başka yerlerde daha geniş
-kullanılıyor: bu kitapta **korkuluk**, risk azaltan bir kontroldür — çoğu
-zaman kararını çıkarımla veren bir filtre (bir sınıflandırıcı, bir hakem, bir
-sezgisel kural), ama belirlenimci bir kural da olabilir — ve **güvenlik
-sınırı**, çalışma zamanının hangi model ne demiş olursa olsun dayattığı zorunlu
-bir yetki kuralıdır. Aynı düzenli ifade bir maskeleme sinyali olabilir; ama bir
-erişim kararının tek dayanağı olmamalı. Bir
-kontrolü korkuluk ya da sınır yapan, mekanizması değil, beslediği karardır: bir
-izin kararı mı, yoksa maskeleme gibi bir risk azaltma kararı mı? Bu yüzden
-belirlenimci bir kontrol de, nerede durduğuna göre ikisi de olabilir: bu bölümün
-ilerisindeki TC kimlik numarasının (TCKN) sağlama toplamı (checksum: verideki
-belirli yazım hatalarını yakalayan kontrol değeri) kesin aritmetiktir ve yine de bir korkuluktur, çünkü beslediği
-şey bir izin kararı değil, bir maskeleme kararıdır. Başka yerlerde "korkuluk"un
-ikisini birden kapsadığını göreceksiniz; önemli olan etiket değil, ayrımın
-kendisi. Belirlenimci olmak hatasız olmak demek de değil: kesin bir kontrolün,
-yakalamak istediğiniz şeye göre yine yanlış pozitifleri ve yanlış negatifleri
-olabilir.
+Kısa yolun sonunda şunları yapabilmelisiniz: TR-42 kaydı için iki kuralın
+kaçırma ve gereksiz maske sayılarını yazmak, bir aracı geri alınabilirlik
+sınıfına koymak ve bir para iadesi onayının neden tutar değişince geçersiz
+kaldığını göstermek.
+:::
 
-[Bu anlamdaki korkuluklar kusurlu filtrelerdir — çoğu olasılıksaldır, kesin bir
-kontrol bile yalnızca birinin önceden düşündüğü durumları kapsar — dolayısıyla
-bir saldırgan çoğu zaman doğru olan bir bileşene karşı sınırsız yeniden deneme
-hakkı elde eder.]{.hl} "Çoğu
-zaman", kazara zararı azaltmak için iyi bir özellik ve kasıtlı zararı durdurmak
-için işe yaramaz bir özelliktir. Bunun pratik sonucu mimaridir: bir korkuluğun
-yeri bir izin sisteminin *önüdür*, asla *yerine* değil. Bir ajanın 50.000 avroluk
-bir iade yapmasını engelleyen tek şey, durumu çoğu zaman fark eden bir
-sınıflandırıcıysa, iade sınırı aslında uygulanmıyor demektir.
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-| | korkuluk | sınır |
+- **Ölçüm.** Bölümde tek bir ölçüm var. Tümüyle belirlenimci, içinde model yok.
+  Sekiz şablondan üretilmiş 480 sentetik Türkçe destek mesajına **360 TCKN** ve
+  **120 IBAN benzeri dizi** yerleştirildi. Yanlarında **TCKN olmayan 540 on bir
+  haneli dizi** duruyor: boşluksuz telefon numaraları, sipariş referansları,
+  takip kodları, fatura numaraları, sayaç okumaları. Dört kural, kesinlik ve
+  duyarlılıkla puanlandı. Konum etiketleri derlemi üreten kod tarafından
+  yazıldığı için elle etiketleme yapılmadı. Yazılım: Python 3.14.5 standart
+  kütüphanesi.
+- **Kapsam.** Deney yalnızca TCKN ve IBAN benzeri dizileri test ediyor. Adlar,
+  adresler, kendi başına hedef olarak telefon numaraları, serbest metne
+  gömülmüş kişisel bilgiler ve gerçek trafik **kapsam dışında**. Tuzakların
+  türlere göre dağılımı raporlanmadı.
+- **Yeniden üretilebilirlik.** Derlemi üreten kod ve tohum kitapta
+  yayımlanmadı. Bu revizyonda ölçüm yeniden çalıştırılmadı; tablolar ve
+  sayılar özgün hâliyle duruyor. Tablolardaki oranlar sayılardan yeniden
+  hesaplandı ve tutarlı. Şekildeki ve maliyet aracındaki “kaçan” ve “gereksiz
+  maske” sayıları tablodan türetildi: kaçan = 360 − doğru isabet, gereksiz =
+  isabet − doğru isabet.
+- **Sağlama toplamı iddialarının bağımsız denetimi.** Bu revizyonda ayrı bir
+  betikle (tohum 0, 20.000 geçerli numara) yeniden hesaplandı:
+  1.960.000 tek hane ikamesinin hiçbiri kontrolü geçmedi; 180.133 bitişik yer
+  değiştirmenin %9,89'u geçti (özgün ölçüm: yaklaşık 178.000 yer değiştirmede
+  %9,9); tekdüze örneklenmiş 1.000.000 dizinin 9.943'ü geçti (özgün: 9.960).
+  Bu sayılar özgün ölçümün yerine geçmez; yalnızca onu doğrular.
+- **Temsilî kısımlar.** TR-42 kaydı, iki “Kendin dene” kodu, 1.000 TL'lik
+  para iadesi tavanı, `TR-57` siparişi ve onay ekranı bu revizyonda öğretim
+  için eklendi. Kodlar Python 3.13.13 ve yalnız standart kütüphaneyle
+  çalıştırıldı. Değerler kurgusal; hiçbir ölçülmüş sayı bu kurguya aktarılmadı.
+- **Hukuki ifadeler.** Bu bölüm hukuki görüş vermez. Anılan maddeler
+  (GDPR m. 4(5), 33 ve 34; AB Yapay Zekâ Yasası m. 14; 6698 sayılı
+  Kanun m. 12(5) ve Kurul'un 2019/10 sayılı kararı) 20 Aralık 2026'da
+  resmî metinlerden okundu.
+  Hukuki çerçeve @sec-yonetisim'de.
+:::
+
+## Korkuluk neyi durdurur, neyi durduramaz? {#sec-korkuluklar-sinir}
+
+Açılıştaki iki kural aynı türden bir zarara karşı. Ortada kötü niyet yok:
+müşteri kimlik numarasını gerekmediği hâlde yazdı, ajan ve çalışan işlerini
+yapmaya çalışıyor. Korkuluğun karşısındaki güç sıradan düzensizlik: alışılmadık
+şeyler yazan kullanıcılar, yanılan modeller, kimsenin önceden saymadığı uç
+durumlar. Ajanın kimsenin istemediği kadar büyük bir para iadesi önermesi de bu
+sınıfa girer.
+
+Bir **güvenlik sınırı** başka bir soruya cevap verir: onu kırmaya bilerek
+çalışan birine karşı dayanır mı? Kargo notuna gömülü bir talimatla ajana para
+iadesi önerttirmeye çalışan biri bu türdendir; @sec-ajan-guvenligi bu
+saldırıyı ölçüyor. Çoğu korkuluğu aşmanın yolu da şaşırtıcı ölçüde basit:
+biraz farklı biçimde yeniden denemek.
+
+Terimler başka kaynaklarda daha gevşek kullanılıyor. Bu kitapta ayrım şöyle:
+
+- **Korkuluk**, kazara zararı azaltan kontroldür. Çoğu zaman kararını
+  çıkarımla verir (bir sınıflandırıcı, bir hakem model, bir sezgisel kural),
+  ama belirlenimci bir kural da olabilir.
+- **Güvenlik sınırı**, model ne derse desin çalışma zamanının uyguladığı
+  zorunlu bir yetki kuralıdır.
+
+Bir kontrolü korkuluk ya da sınır yapan şey, beslediği karardır. TCKN sağlama
+toplamı kesin bir aritmetiktir; yine de bu bölümde bir korkuluktur, çünkü bir
+maskeleme kararını besler. Aynı düzenli ifade bir maskeleme sinyali olabilir
+ama bir erişim kararının tek dayanağı olmamalı. Belirlenimci olmak hatasız
+olmak anlamına da gelmez. Kesin bir kural, aradığınız şeye göre yine yanlış
+pozitif ve yanlış negatif üretir.
+
+[Korkuluklar kusurlu filtrelerdir; bilerek deneyen biri, çoğu zaman doğru olan
+bir bileşene karşı sınırsız deneme hakkı elde eder.]{.hl} “Çoğu zaman doğru”
+olmak kazara zararı azaltmak için iyi, kasıtlı zararı durdurmak için yetersiz
+bir özelliktir. Bunun pratik sonucu mimaridir: korkuluk izin sisteminin önünde
+durur, onun yerini almaz. Ortak akışta bu şu demek: para iadesi tavanını
+uygulayan tek şey büyük iadeleri “çoğu zaman fark eden” bir sınıflandırıcıysa,
+tavan aslında uygulanmıyordur. Tavan, para iadesi servisinin kodunda durur
+(@sec-korkuluklar-geri-alinabilirlik).
+
+| | korkuluk | güvenlik sınırı |
 |:--|:--|:--|
 | **neyi durdurur** | kazaları, kaymayı, alışılmadık girdileri | kasıtlı denemeleri |
 | **neyden kurulur** | sınıflandırıcılar, düzenli ifadeler, prompt'lar, hakemler | izinler, izin listeleri, yetenek sınırları |
-| **nasıl arızalanır** | olasılıksal olarak ve sessizce | tasarım gereği ya gürültülü biçimde ya da hiç — pratikte ancak gerçeklendiği kadar iyi, dolayısıyla bir sınırın kendi testlerine ihtiyacı vardır |
-| **yeniden denemeler saldırgana yarar mı** | evet — problemin tamamı bu | doğru uygulandığında hayır: model yeni prompt'larla ne denerse denesin aynı karar verilir; uygulama ve kapsam hataları için ayrıca test gerekir |
-| **işe yaradığının kanıtı** | ölçülmüş yanlış pozitif ve yanlış negatif oranları | neye ulaşılabildiğine dair bir argüman |
+| **nasıl arızalanır** | olasılıksal olarak ve sessizce | tasarım gereği gürültülü biçimde ya da hiç; pratikte ancak gerçeklendiği kadar iyi, bu yüzden sınırın da kendi testleri olmalı |
+| **yeniden denemek saldırgana yarar mı** | evet; sorunun tamamı bu | doğru uygulandığında hayır: model ne denerse denesin aynı karar verilir; uygulama ve kapsam hataları için ayrıca test gerekir |
+| **işe yaradığının kanıtı** | ölçülmüş yanlış pozitif ve yanlış negatif sayıları | neye ulaşılabildiğine dair bir argüman ve onun testleri |
 
-: Rutin olarak birbirine karıştırılan iki farklı iş {tbl-colwidths="[22,40,38]"}
+: Sık karıştırılan iki iş {tbl-colwidths="[22,40,38]"}
 
-Bölümün geri kalanı korkulukları iyi kurmakla ilgili; ama iyi kurulmuş bir
-korkuluğun da bir sınıra dönüşmediğini aklınızda tutarak.
+Bölümün geri kalanı korkulukları iyi kurmakla ilgili. İyi kurulmuş bir
+korkuluk da bir sınıra dönüşmez; yetki sınırının nasıl kurulacağı
+@sec-ajan-guvenligi'da.
 
-## Bir kişisel veri dedektörünün gerçekte yapması gereken {#sec-korkuluklar-kisisel-veri}
+## Bir kişisel veri dedektörü hangi iki hatayı yapar? {#sec-korkuluklar-kisisel-veri}
 
-En yaygın korkuluk, aynı zamanda en sık bozuk hâlde yayına alınanıdır; çünkü
-gerçekten bitmesinden çok önce bitmiş gibi görünür. Türkçe destek trafiğinde kişisel veri saptamak, adım adım
-incelemek için iyi bir örnek: tanımlayıcıların yayımlanmış kontrol basamakları
-var, dolayısıyla doğruluk kişisel yoruma bağlı değil, doğrulanabilir.
+En yaygın korkuluk kişisel veri maskelemesidir ve en sık bozuk hâlde yayına
+alınan da odur, çünkü bitmeden çok önce bitmiş gibi görünür. Türkçe destek
+trafiğinde kimlik numaralarını saptamak iyi bir çalışma örneği: tanımlayıcıların
+yayımlanmış kontrol basamakları var, dolayısıyla doğruluk yoruma kalmıyor.
 
-Derlem, boşlukları (slot) rastgele doldurulan sekiz şablondan kurulmuş 480 sentetik Türkçe
-destek mesajı. Doğru cevap, derlemi üretme biçimimiz gereği baştan biliniyor —
-her tanımlayıcıyı kendimiz yerleştirdik, dolayısıyla elle etiketlemeye gerek
-yok: **360 TC kimlik numarası (TCKN)** ve **120 IBAN** yerleştirildi.
-Yerleştirilen her tanımlayıcı, bağımsız olarak 0,15 olasılıkla tek basamaklı
-bir yazım hatası alıyor; dolayısıyla *gerçekleşen* oranlar TCKN için **360'ta 55
-(%15,3)**, IBAN için **120'de 15 (%12,5)**. Bu ayrım aşağıda önemli, çünkü bu
-kesimdeki her recall rakamı nominal oranla değil, gerçekleşen oranla
-karşılaştırılıyor. Yanlarında
-**TC kimlik numarası olmayan 540 tane on bir haneli rakam dizisi** duruyor: boşluksuz
+### Önce üç kayıtta sayalım
+
+Açılıştaki kayda iki kurgusal kayıt daha ekleyelim. Her kayıtta hangi dizinin
+TCKN olduğunu biliyoruz, çünkü kayıtları biz yazdık:
+
+```text
+1  TR-42: Paket bende yok. Takip no 40217735196, TC kimlik no 12345678950.
+2  Pardon, faturadaki kimlik numarası 12345678905 olacak.
+3  Fatura no 31415926562 ile kesilmiş, adına 98765432150 yazıyor.
+```
+
+Üç TCKN var: `12345678950`, ikinci kayıttaki yanlış yazılmış `12345678905`
+(son iki hane yer değiştirmiş) ve üçüncü kayıttaki etiketsiz `98765432150`.
+İki dizi TCKN değil: takip numarası ve fatura numarası. Fatura numarası
+rastlantıyla TCKN sağlama toplamını geçiyor; bunu bilerek seçtik. Dört kural
+deneyelim. Örüntü “on bir haneli her dizi” demek. Sağlama toplamı kuralı
+yalnız kontrolü geçenleri, bağlam kuralı yalnız önünde “TC kimlik no” gibi bir
+etiket olanları alıyor. Birleşim ikisinden birini geçeni alıyor.
+
+| kural | maskelediği diziler | kaçan TCKN | gereksiz maske |
+|:--|:--|:-:|:-:|
+| yalnızca örüntü | beşinin beşi | 0 | 2 (takip, fatura) |
+| + sağlama toplamı | `…950`, `…150`, fatura no | 1 (`…905`) | 1 (fatura) |
+| + bağlam kelimesi | `…950`, `…905` | 1 (`…150`) | 0 |
+| birleşim (VEYA) | takip no dışındaki dördü | 0 | 1 (fatura) |
+
+: Üç kurgusal kayıtta dört kural; iki hata türü ayrı sütunda
+{tbl-colwidths="[24,40,16,20]"}
+
+Hiçbir kural iki sütunda birden sıfır değil. Hangisini seçeceğiniz, iki
+hatanın bedeline bağlı. Kaçan bir kimlik numarasına 10 birim, gereksiz bir
+maskeye 1 birim bedel biçerseniz hangi kural en ucuz olur? Katsayıları tersine
+çevirirseniz? Tahmininizi yazın, sonra aşağıdaki kutuya bakın.
+
+::: {.callout-tip collapse="true"}
+## Kendin dene: iki hatayı sayın
+
+Kod temsilîdir ve yalnızca standart kütüphaneyi kullanır. Değerler kurgusal;
+iki TCKN ve fatura numarası sağlama toplamını geçecek biçimde sıralı
+rakamlardan ve π'nin hanelerinden türetildi.
+
+```python
+import re
+
+def tckn_gecerli(s):                      # TCKN sağlama toplamı (iki kontrol basamağı)
+    d = [int(c) for c in s]
+    if d[0] == 0:
+        return False
+    d10 = (7 * sum(d[0:9:2]) - sum(d[1:8:2])) % 10
+    return d[9] == d10 and d[10] == sum(d[:10]) % 10
+
+ETIKET = re.compile(r"(TC kimlik no|TCKN|kimlik numarası)\D{0,12}$", re.I)
+
+# Kurgusal kayıtlar; her birinde hangi dizinin TCKN olduğu baştan biliniyor.
+kayitlar = [
+    ("TR-42: Paket bende yok. Takip no 40217735196, TC kimlik no 12345678950.", {"12345678950"}),
+    ("Pardon, faturadaki kimlik numarası 12345678905 olacak.",               {"12345678905"}),
+    ("Fatura no 31415926562 ile kesilmiş, adına 98765432150 yazıyor.",       {"98765432150"}),
+]
+
+def bul(metin):
+    sonuc = {"örüntü": set(), "+sağlama": set(), "+bağlam": set(), "birleşim": set()}
+    for m in re.finditer(r"(?<!\d)\d{11}(?!\d)", metin):      # on bir haneli her dizi
+        s = m.group()
+        gecer = tckn_gecerli(s)
+        etiketli = bool(ETIKET.search(metin[max(0, m.start() - 30):m.start()]))
+        sonuc["örüntü"].add(s)
+        if gecer:
+            sonuc["+sağlama"].add(s)
+        if etiketli:
+            sonuc["+bağlam"].add(s)
+        if gecer or etiketli:
+            sonuc["birleşim"].add(s)
+    return sonuc
+
+for kural in ["örüntü", "+sağlama", "+bağlam", "birleşim"]:
+    kacan = fazla = 0
+    for metin, hedef in kayitlar:
+        bulunan = bul(metin)[kural]
+        kacan += len(hedef - bulunan)     # maskelenmesi gerekirken açıkta kalan
+        fazla += len(bulunan - hedef)     # gereksiz yere maskelenen
+    print(f"{kural:9} kaçan {kacan}  fazla {fazla}  "
+          f"maliyet(10:1) {10*kacan + fazla:2}  maliyet(1:10) {kacan + 10*fazla:2}")
+```
+
+```text
+örüntü    kaçan 0  fazla 2  maliyet(10:1)  2  maliyet(1:10) 20
++sağlama  kaçan 1  fazla 1  maliyet(10:1) 11  maliyet(1:10) 11
++bağlam   kaçan 1  fazla 0  maliyet(10:1) 10  maliyet(1:10)  1
+birleşim  kaçan 0  fazla 1  maliyet(10:1)  1  maliyet(1:10) 10
+```
+
+Kaçırma pahalıysa (10:1) birleşim kazanıyor; gereksiz maske pahalıysa (1:10)
+yalnızca bağlam kuralı. Katsayılar değişince seçim de değişti. Üç kayıt bir
+ölçüm değildir; yalnızca neyi saymak gerektiğini gösterir. Aynı sayım 480
+mesajda aşağıda.
+:::
+
+### 480 mesajlık ölçüm
+
+Derlem, boşlukları (slot) rastgele doldurulan sekiz şablondan kurulmuş 480
+sentetik Türkçe destek mesajı. Doğru cevap baştan biliniyor, çünkü her
+tanımlayıcıyı derlemi üreten kod yerleştirdi: **360 TC kimlik numarası
+(TCKN)** ve **120 IBAN**. Yerleştirilen her tanımlayıcı, bağımsız olarak 0,15
+olasılıkla tek basamaklı bir yazım hatası alıyor. *Gerçekleşen* oranlar TCKN
+için **360'ta 55 (%15,3)**, IBAN için **120'de 15 (%12,5)**. Aşağıdaki recall
+rakamları nominal oranla değil, bu gerçekleşen oranla karşılaştırılmalı.
+
+Yanlarında **TCKN olmayan 540 tane on bir haneli dizi** duruyor: boşluksuz
 yazılmış cep telefonu numaraları, sipariş referansları, kargo takip kodları,
-fatura numaraları, sayaç okumaları. Problemin tamamı bu çakışma. `05xxxxxxxxx`
-biçiminde yazılmış bir Türk cep telefonu numarası on bir hane, bir
-TCKN de öyle. Bir ayrım gerekiyor: telefon numarası bir *TCKN* dedektörü için
-yanlış pozitiftir, ama genel kişisel veri maskelemesi için bağlama göre doğru
-bir isabet olabilir. Aşağıdaki precision rakamları tür doğruluğunu ölçüyor;
-maskelemenin yararını ayrıca ölçün.
+fatura numaraları, sayaç okumaları. Zorluğun kaynağı bu çakışma. `05xxxxxxxxx`
+biçiminde yazılmış bir Türk cep telefonu numarası on bir hane, bir TCKN de
+öyle. Bir ayrımı baştan yapalım: telefon numarası bir *TCKN* dedektörü için
+yanlış pozitiftir, ama genel kişisel veri maskelemesi açısından bağlama göre
+doğru bir isabet olabilir. Aşağıdaki precision rakamları tür doğruluğunu
+ölçüyor; maskelemenin yararını ayrıca ölçmek gerekir.
+
+İki ölçüyü adlandıralım.
+[Precision](#gloss-precision){#term-precision .term-ref} (kesinlik),
+dedektörün işaretlediklerinin ne kadarının gerçekten TCKN olduğunu söyler;
+gereksiz maskeler onu düşürür.
+[Recall](#gloss-recall){#term-recall .term-ref} (duyarlılık), gerçek TCKN'lerin
+ne kadarının bulunduğunu söyler; kaçanlar onu düşürür.
+
+::: {#gloss-precision .column-margin .term-gloss}
+**Precision** (kesinlik) — modelin işaretlediği maddelerden doğru bildiklerinin
+payı. [↩](#term-precision){.term-back}
+:::
+
+::: {#gloss-recall .column-margin .term-gloss}
+**Recall** (duyarlılık) — işaretlemesi gereken maddelerden gerçekten
+bulduklarının payı. [↩](#term-recall){.term-back}
+:::
 
 Dört dedektör, her biri örüntünün bir üst kümesi ya da filtresi. Aşağıdaki
-çıktıda satırlar sırasıyla yalnızca örüntü, örüntü artı sağlama toplamı, örüntü
-artı bağlam kelimesi ve ikisinin birleşimi; `hits` isabet sayısı, `correct` doğru
-isabet sayısı; oranlarda ondalık ayırıcı nokta. Oranlar bu sentetik derleme
-özgü: 480 mesaj, 360 yerleştirilmiş TCKN hedefi ve TCKN olmayan 540 on bir
-haneli tuzak:
+çıktıda satırlar sırasıyla yalnızca örüntü, örüntü artı sağlama toplamı,
+örüntü artı bağlam kelimesi ve ikisinin birleşimi. `hits` isabet sayısı,
+`correct` doğru isabet sayısı; oranlarda ondalık ayırıcı nokta, çünkü çıktı
+kodun bastığı gibi duruyor:
 
 ```text
 TCKN, 480 messages, 360 planted, 540 eleven-digit decoys
@@ -130,170 +336,284 @@ TCKN, 480 messages, 360 planted, 540 eleven-digit decoys
   pattern + (checksum OR word)   340       337       99.1%    93.6%
 ```
 
-### Naif dedektör onda altı kez yanılıyor
+### Naif dedektör: her on isabetten altısı TCKN değil
 
-On bir haneli bir düzenli ifade yerleştirilmiş her TCKN'yi buluyor — recall
-%100, yani insanların raporladığı sayı — ama **döndürdüğünün %60'ı TC kimlik
-numarası değil**. Maskelemeye bu dedektör karar veriyorsa sipariş ve telefon
-numaraları da maskelenir; maskelenmiş destek talebini (ticket) okuyan destek çalışanı işini
-yapamaz. Bir uyarıyı tetikliyorsa, yanlış pozitifler sık ve eyleme dönük
-değilse uyarılar zamanla görmezden gelinebilir (alarm yorgunluğu); kendi
+On bir haneli bir düzenli ifade yerleştirilmiş her TCKN'yi buluyor: recall
+%100. İnsanların genellikle raporladığı sayı budur. Ama **döndürdüğünün %60'ı
+TC kimlik numarası değil**. Maskeleme bu dedektöre bağlıysa sipariş ve takip
+numaraları da maskelenir; maskelenmiş destek talebini (ticket) okuyan çalışan
+işini yapamaz. Bir uyarıyı tetikliyorsa, yanlış pozitifler sık ve eyleme dönük
+olmadığında uyarılar zamanla görmezden gelinir (alarm yorgunluğu). Kendi
 ortamınızda uyarı hacmini ve gerçek isabet payını izleyin.
 
 [Bir korkuluğun onu kullanmak zorunda olan insanlarla temastan sağ çıkıp
-çıkmayacağını çoğu zaman precision belirler; kaçırılan kişisel verinin bedelini
-ise recall.]{.hl} Bu örnekte duyarlılık %100, kesinlik %40'tı ve sonuç çok
-sayıda gereksiz TCKN maskesiydi; kesinliği, duyarlılığı ve iki hata türünün
-maliyetini birlikte ölçün.
+çıkmayacağını çoğu zaman precision belirler; kaçırılan kişisel verinin
+bedelini ise recall.]{.hl} Bu satırda recall %100, precision %40 ve sonuç 540
+gereksiz maske.
 
 ::: {.column-margin}
-%40 rakamı derlemin kaç tuzak içerdiğine bağlı — burada yerleştirilmiş
-tanımlayıcı başına 1,5; bu sayıyı biz seçtik. Etkinin yönü sağlam, büyüklüğü
-değil; kendi trafiğinizde ölçün.
+%40 rakamı derlemin kaç tuzak içerdiğine bağlı: burada yerleştirilmiş
+tanımlayıcı başına 1,5 tuzak var ve bu oranı derlemi kuran seçti. Etkinin yönü
+sağlam, büyüklüğü değil; kendi trafiğinizde ölçün.
 :::
 
-### Doğrulama precision kazandırır, karşılığında gerçek bir şey götürür
+### Doğrulama precision kazandırır, karşılığında recall götürür
 
-TCKN'nin yayımlanmış iki basamaklı bir sağlama toplamı var. Onu uygulamak
-precision'ı %40'tan **%99,0'a** çıkarıyor — herkesin beklediği sonuç bu — ve
-**15,3 puanlık recall kaybına** yol açıyor; çoğu zaman hesaba katılmayan sonuç da
-bu.
+TCKN'nin yayımlanmış iki basamaklı bir
+[sağlama toplamı](#gloss-checksum){#term-checksum .term-ref} var. Onu uygulamak
+precision'ı %40'tan **%99,0'a** çıkarıyor. Herkesin beklediği sonuç bu. Çoğu
+zaman hesaba katılmayan sonuç ise **15,3 puanlık recall kaybı**.
+
+::: {#gloss-checksum .column-margin .term-gloss}
+**Sağlama toplamı** (checksum) — yanlış yazılmış bir tanımlayıcıyı saptanabilir
+kılan kontrol basamakları; hangi hataları yakaladığı şemaya bağlı.
+[↩](#term-checksum){.term-back}
+:::
 
 ::: {.column-margin}
-**Kural.** On bir haneli bir $d_1 \ldots d_{11}$ rakam dizisi, $d_1 \neq 0$ iken ve
+**Kural.** On bir haneli bir $d_1 \ldots d_{11}$ rakam dizisinde tek
+konumların toplamı $T = d_1{+}d_3{+}d_5{+}d_7{+}d_9$, çift konumlarınki
+$Ç = d_2{+}d_4{+}d_6{+}d_8$ olsun. Dizi, $d_1 \neq 0$ iken ve
 
-$$d_{10} = \big(7(d_1{+}d_3{+}d_5{+}d_7{+}d_9) - (d_2{+}d_4{+}d_6{+}d_8)\big)
-\bmod 10$$
+$$d_{10} = (7T - Ç) \bmod 10$$
 
 $$d_{11} = \Big(\textstyle\sum_{i=1}^{10} d_i\Big) \bmod 10$$
 
-olduğunda TCKN sağlama toplamını geçer — bu, numaranın resmî kayıtta bir kişiye
-atanmış olduğunu doğrulamaz. İki kontrol basamağı da ilk dokuz haneden
-hesaplandığı için rastgele bir rakam dizisinin kontrolü geçme olasılığı $10^{-2}$, yani
-yüzde birdir. IBAN'ın kontrolü ise ISO 7064 mod-97: ilk dört karakteri sona
-taşıyın, harfleri sayılara eşleyin (A = 10 … Z = 35) ve ortaya çıkan tam sayının
-97'ye bölümünden kalanın 1 olmasını isteyin.
+olduğunda TCKN sağlama toplamını geçer. Bu, numaranın resmî kayıtta bir kişiye
+atanmış olduğunu doğrulamaz. IBAN'ın kontrolü ISO 7064 mod-97: ilk dört
+karakteri sona taşıyın, harfleri sayılara eşleyin (A = 10 … Z = 35) ve ortaya
+çıkan tam sayının 97'ye bölümünden kalanın 1 olmasını isteyin.
 :::
 
-Neyi düşürdüğüne bakın. Dedektör 360 yerleştirilmiş tanımlayıcının 305'ini buldu
-ve 305, yanlış yazılmamış yerleştirilmiş tanımlayıcıların tam olarak sayısı.
-Recall kaybı yazım hatası oranına yaklaşık olarak değil, *tam olarak* eşit — ve
-bu bir ölçüm değil, bir teorem. On birinci hane, ilk on hanenin toplamının 10'a
-bölümünden kalandır; dolayısıyla herhangi bir tek haneyi değiştirmek o toplamı
-kaydırır ve kontrol **her zaman** tutmaz. Bunu eksiksiz tarayarak da doğruladık:
-20.000 geçerli numaranın her birinde olası bütün tek hane ikameleri denendi ve bu
-1,96 milyon ikameden hiçbiri kontrolü geçmedi.
+Neyin düştüğüne bakın. Dedektör 360 yerleştirilmiş tanımlayıcının 305'ini
+buldu ve 305, yanlış yazılmamış tanımlayıcıların tam sayısı. Bu deneyde her
+yazım hatası tek bir haneyi değiştirdi ve sağlama toplamı tek hane hatasını
+her zaman yakalar; 55 hedefin tamamı bu yüzden elendi. Recall kaybı yazım
+hatası oranına yaklaşık olarak değil, tam olarak eşit.
 
-Bu, bulguyu değiştirmiyor ama çekinceyi keskinleştiriyor. Buradaki yazım hatası
-modeli tek bir rastgele hane ve bu, tam da bir sağlama toplamının her
-seferinde yakalamak üzere tasarlandığı hata sınıfı. Daha gerçekçi bir hata
-deneyin — bitişik iki hanenin yer değiştirmesi — ve eşitlik bozuluyor: on birinci hane bir
-takasla hiç değişmiyor, onuncu $8(b-a)$ kadar kayıyor ve bu da
-$b-a \equiv 0 \pmod 5$ olduğunda sıfır. 178.000 yer değiştirme üzerinde ölçüldü:
-**%9,9'u saptanmadan geçiyor.** Bu deneyde her hata tek bir haneyi değiştirdiği
-için 55 hedefin tamamı sağlama toplamı filtresinden elendi. Aşağıdaki argüman
-yine geçerli, çünkü sağlama toplamının düşürdüğü her şey yine gerçek bir kayda
-ait veridir.
+Düşürülen kayıtlar da düşürülebilecek en kötü kayıtlar:
 
-Üstelik düşürülen kayıtlar, düşürülebilecek en kötü kayıtlar:
-
-[Yanlış yazılmış bir TC kimlik numarası, kütüklerinizde (log) bir kişinin
-kaydına bağlı duruyorsa hâlâ kişisel veri olabilir.]{.hl} Tek başına bir kişiyi
-belirlemeyebilir, ama bir hesaba ya da konuşmaya bağlı olduğunda bağlam içinde
-okuyabilen biri için bir kişiyi tanımlayabilir; sağlama toplamı tutmadı diye
-kayıtta serbestçe saklanacağı varsayılmamalı. Üstelik bu, kullanıcının doğru
-numarayı da içeren bir düzeltme gönderme olasılığının en yüksek olduğu durumdur. Filtre olarak
-yapılandırılmış bir doğrulayıcı, tam da bir uyum denetçisinin en çok önemseyeceği
-kayıtları siliyor.
-
-Sağlama toplamının gerçekte ne kadar ayırt edici olduğunu görmek için: rastgele on bir haneli bir
-rakam dizisi onu **1.000.000'de 9.960 kez**, yani kabaca **100'de 1** geçiyor. İlk hane
-1–9 arasından örneklendi — bir TCKN'nin sıfırla başlayamaması kuralına uygun
-olarak — ölçülen oranın %1'e oturmasının nedeni de bu: baştaki hanesi sıfır
-olmayan $9 \times 10^{10}$ rakam dizisi üzerinde tam olarak $9 \times 10^8$ geçerli
-numara. Baştaki sıfırlara izin verirseniz aynı sayım $10^{11}$ rakam dizisi üzerinde
-%0,9 verir. Bu güçlü
-bir filtre ama kesin değil — çok sayıda rakam dizisi içeren bir derlemde tek başına
-sağlama toplamı, TC kimlik numarası olmayan on bir haneli rakam dizilerinin kabaca
-yüzde birini yine de geçiriyor. (`05…` biçiminde yazılmış bir cep numarası
-kontrolü asla geçemez, çünkü geçerli bir TCKN sıfırla başlayamaz; yani burada
-geçen üç tuzak öteki tuzak türlerinden geliyor.)
+[Yanlış yazılmış bir TC kimlik numarası, kütüklerinizde bir kişinin kaydına
+bağlı duruyorsa hâlâ kişisel veri olabilir.]{.hl} Tek başına bir kişiyi
+belirlemeyebilir; ama bir hesaba ya da konuşmaya bağlı olduğunda, bağlamı
+okuyabilen biri için bir kişiyi tanımlayabilir. Açılıştaki ikinci kayıt tam da
+böyle: müşteri hatalı numarayı yazıp ardından düzeltme gönderiyor. Filtre olarak
+kullanılan bir doğrulayıcı, bir uyum denetçisinin en çok önemseyeceği kayıtları
+açıkta bırakıyor.
 
 ::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
+## İleri ayrıntı: sağlama toplamı neyi her zaman, neyi bazen yakalar?
 
-- Bu deneyde her yazım hatası tek bir haneyi değiştirdi. Gerçek trafikte hata
-  türlerinin karışımı bilinmediği için sağlama toplamının toplam recall kaybı
-  ayrıca ölçülmeli.
-- 1.000.000'de 9.960 oranı tekdüze örneklenmiş rakam dizilerine ait; gerçek
-  telefon ve sipariş numaralarında farklı olabilir. Kontrolü geçmek de bir
-  atanma kanıtı değildir.
+**Tek hane ikamesi her zaman yakalanır.** On birinci hane ilk on hanenin
+toplamının 10'a bölümünden kalanıdır. İlk on haneden herhangi birini başka bir
+rakamla değiştirmek toplamı 1 ile 9 arasında bir miktar kaydırır, bu yüzden
+on birinci hane artık tutmaz; on birinci hanenin kendisini değiştirmek de
+tutmaz. Bu bir ölçüm değil, bir teorem. Ölçümde de 20.000 geçerli numaranın her
+birinde olası bütün tek hane ikameleri (1,96 milyon) denendi ve hiçbiri
+kontrolü geçmedi.
+
+**Bitişik iki hanenin yer değiştirmesi bazen geçer.** Daha gerçekçi bir yazım
+hatasında eşitlik bozuluyor. On birinci hane bir takasla değişmiyor, çünkü
+toplam aynı kalıyor. Tek ve çift konumdaki $a$ ile $b$ yer değiştirdiğinde
+onuncu hane $8(b-a)$ kadar kayıyor ve bu, $b-a \equiv 0 \pmod 5$ olduğunda,
+yani hanelerin farkı 5 olduğunda sıfır. Yaklaşık 178.000 yer değiştirme
+üzerinde ölçüldü: **%9,9'u saptanmadan geçiyor.** Bu deneyde her hata tek bir
+haneyi değiştirdiği için bu durum 55 hedefi etkilemedi. Yukarıdaki argüman yine
+geçerli: sağlama toplamının düşürdüğü her şey gerçek bir kayda ait veri.
+
+**Rastgele bir dizi kontrolü yüzde bir oranında geçer.** İki kontrol basamağı
+da ilk dokuz haneden hesaplanıyor; dolayısıyla rastgele bir on bir haneli
+dizinin kontrolü geçme olasılığı $10^{-2}$. Ölçümde tekdüze örneklenmiş
+1.000.000 dizinin **9.960**'ı geçti. İlk hane 1–9 arasından örneklendi; bir
+TCKN sıfırla başlayamadığı için baştaki hanesi sıfır olmayan
+$9 \times 10^{10}$ dizinin tam $9 \times 10^8$'i geçerlidir. Baştaki sıfıra
+izin verirseniz aynı sayım $10^{11}$ dizi üzerinde %0,9 verir. `05…` biçiminde
+yazılmış bir cep numarası kontrolü asla geçemez; ölçümdeki üç yanlış pozitif
+öteki tuzak türlerinden geliyor.
 :::
 
-### Bağlam, doğrulamanın yitirdiğini geri kazandırıyor
+### Bağlam, doğrulamanın kaybettiğinin bir kısmını geri getirir
 
-Üçüncü dedektör sağlama toplamını yok sayıyor ve farklı bir soru soruyor: sayının
-hemen öncesinde, otuz karakter içinde bir etiket var mı — `TC kimlik no`, `TCKN`,
-`kimlik numarası`?
+Üçüncü dedektör sağlama toplamını yok sayıyor ve farklı bir soru soruyor:
+sayının hemen öncesinde, otuz karakter içinde `TC kimlik no`, `TCKN` ya da
+`kimlik numarası` gibi bir etiket var mı?
 
-Precision **%100**, recall **%50,0**. Recall rakamı bir keşif değil: bu
+Precision **%100**, recall **%50,0**. Recall rakamı bir keşif değil. Bu
 derlemdeki TCKN taşıyan şablonların yarısı tanımlayıcıyı etiketliyor, yarısı
-çıplak bırakıyor; dolayısıyla %50, bizim koyduğumuz tasarım parametresinin
-ölçüme geri yansıması. Önemli olan, iki dedektörün *farklı* kayıtlarda yanılması.
-Sağlama toplamı yanlış yazılmış tanımlayıcıları kaçırıyor, bağlam ise etiketsiz
-olanları; bu derlemde birinin kaçırdığını öteki her zaman kaçırmıyor. Bu, iki
+çıplak bırakıyor; %50, derlemi kuranın seçtiği tasarım parametresinin ölçüme
+yansıması. Önemli olan, iki dedektörün *farklı* kayıtlarda yanılması. Sağlama
+toplamı yanlış yazılmış tanımlayıcıları kaçırıyor, bağlam ise etiketsiz
+olanları. Bu derlemde birinin kaçırdığını öteki her zaman kaçırmıyor. Bu, iki
 sinyalin genel olarak bağımsız olduğu anlamına gelmez; gerçek trafikte hata
 örtüşmesini yeniden ölçün.
 
-Öyleyse ikisinin birleşimini (VEYA) alın. **Precision %99,1, recall %93,6**:
-sağlama toplamının precision'ı neredeyse aynen korunurken recall kaybının
-**beşte üçü** geri kazanılıyor — 15,3 puanın 8,9'u ya da yanlış yazılmış 55
-tanımlayıcının 32'si.
+İkisinin birleşimi (VEYA): **precision %99,1, recall %93,6**. Sağlama
+toplamının precision'ı neredeyse aynen korunurken recall kaybının **beşte
+üçü** geri geliyor: 15,3 puanın 8,9'u, yani yanlış yazılmış 55 tanımlayıcının
+32'si.
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Dört Türkçe kişisel veri dedektörü: precision ve recall</div>
-<svg viewBox="0 0 760 300" role="img" aria-label="Dört kişisel veri dedektörünü karşılaştıran grafik: yalnızca örüntü yüzde 40 precision ve yüzde 100 recall, örüntü artı sağlama toplamı yüzde 99 precision ve yüzde 84,7 recall, örüntü artı bağlam kelimesi yüzde 100 precision ve yüzde 50 recall, birleşim ise yüzde 99,1 precision ve yüzde 93,6 recall">
-  <text x="8" y="16" class="t-xs t-muted t-b">480 MESAJ &#183; 360 YERLEŞTİRİLMİŞ TCKN &#183; 540 ON BİR HANELİ TUZAK</text>
+<div class="fig-title">Dört kural, iki hata: kaç TCKN kaçtı, kaç başka dizi gereksiz yere maskelendi?</div>
+<svg viewBox="0 0 760 372" role="img" aria-label="Ölçüm grafiği. Üstte kurgusal bir örnek satır: Talep TR-42, takip no SİPARİŞ_A, TC kimlik no KİŞİ_B. SİPARİŞ_A maskelenirse gereksiz maske, yani yanlış pozitif; KİŞİ_B açıkta kalırsa kaçan, yani yanlış negatif. Altta 480 sentetik mesajda dört kural. Yalnızca örüntü: kaçan 0, gereksiz maske 540, precision yüzde 40,0, recall yüzde 100. Artı sağlama toplamı: kaçan 55, gereksiz 3, precision yüzde 99,0, recall yüzde 84,7. Artı bağlam kelimesi: kaçan 180, gereksiz 0, precision yüzde 100, recall yüzde 50,0. Birleşim: kaçan 23, gereksiz 3, precision yüzde 99,1, recall yüzde 93,6. Kaçan sayıları kesik çizgili boş çubukla, gereksiz maskeler dolu çubukla gösteriliyor.">
+  <text x="8" y="16" class="t-xs t-muted t-b">ÖRNEK SATIR (KURGUSAL) VE İKİ HATA TÜRÜ</text>
+  <rect x="8" y="24" width="744" height="30" rx="5" class="chip"/>
+  <text x="20" y="44" class="t-sm t-mono">Talep TR-42 · Takip no [SİPARİŞ_A] · TC kimlik no [KİŞİ_B]</text>
 
-  <text x="8" y="52" class="t-xs t-b">yalnızca &#246;r&#252;nt&#252;</text>
-  <rect x="210" y="40" width="128" height="18" rx="3" class="box"/>
-  <text x="346" y="54" class="t-xs t-mono">precision %40,0</text>
-  <rect x="520" y="40" width="160" height="18" rx="3" class="box"/>
-  <text x="688" y="54" class="t-xs t-mono">recall %100</text>
+  <rect x="8" y="66" width="22" height="12" rx="2" class="box-rose"/>
+  <text x="38" y="76" class="t-sm"><tspan class="t-b">gereksiz maske</tspan> (yanlış pozitif): [SİPARİŞ_A] gizlenir, çalışan gönderiyi bulamaz</text>
+  <rect x="8" y="90" width="22" height="12" rx="2" class="ln ln-dash"/>
+  <text x="38" y="100" class="t-sm"><tspan class="t-b">kaçan</tspan> (yanlış negatif): [KİŞİ_B] açıkta kalır, kimlik numarası modele ve kütüğe gider</text>
 
-  <text x="8" y="98" class="t-xs t-b">+ sağlama toplamı</text>
-  <rect x="210" y="86" width="317" height="18" rx="3" class="box"/>
-  <text x="535" y="100" class="t-xs t-mono">%99,0</text>
-  <rect x="520" y="86" width="136" height="18" rx="3" class="box"/>
-  <text x="664" y="100" class="t-xs t-mono">%84,7</text>
+  <path d="M8,118 H752" class="ln-thin"/>
+  <text x="8" y="138" class="t-xs t-muted t-b">ÖLÇÜM · 480 SENTETİK MESAJ · 360 TCKN · 540 TCKN OLMAYAN ON BİR HANELİ DİZİ</text>
+  <text x="8" y="160" class="t-xs t-muted">kural</text>
+  <text x="196" y="160" class="t-xs t-muted">kaçan TCKN (360'tan)</text>
+  <text x="396" y="160" class="t-xs t-muted">gereksiz maske (540'tan)</text>
+  <text x="604" y="160" class="t-xs t-muted">precision · recall</text>
 
-  <text x="8" y="144" class="t-xs t-b">+ bağlam kelimesi</text>
-  <rect x="210" y="132" width="320" height="18" rx="3" class="box"/>
-  <text x="538" y="146" class="t-xs t-mono">%100</text>
-  <rect x="520" y="132" width="80" height="18" rx="3" class="box"/>
-  <text x="608" y="146" class="t-xs t-mono">%50,0</text>
+  <text x="8" y="188" class="t-sm t-b">yalnızca örüntü</text>
+  <text x="196" y="188" class="t-sm t-mono">0</text>
+  <rect x="396" y="177" width="162" height="14" rx="2" class="box-rose"/>
+  <text x="564" y="188" class="t-sm t-mono">540</text>
+  <text x="604" y="188" class="t-sm t-mono">%40,0 · %100</text>
 
-  <text x="8" y="190" class="t-xs t-b t-accent">ikisinin birleşimi</text>
-  <rect x="210" y="178" width="317" height="18" rx="3" class="box-accent"/>
-  <text x="535" y="192" class="t-xs t-mono">%99,1</text>
-  <rect x="520" y="178" width="150" height="18" rx="3" class="box-accent"/>
-  <text x="678" y="192" class="t-xs t-mono">%93,6</text>
+  <text x="8" y="224" class="t-sm t-b">+ sağlama toplamı</text>
+  <rect x="196" y="213" width="16.5" height="14" rx="2" class="ln ln-dash"/>
+  <text x="218" y="224" class="t-sm t-mono">55</text>
+  <rect x="396" y="213" width="2" height="14" class="box-rose"/>
+  <text x="404" y="224" class="t-sm t-mono">3</text>
+  <text x="604" y="224" class="t-sm t-mono">%99,0 · %84,7</text>
 
-  <path d="M8,216 H752" class="ln-thin"/>
-  <text x="8" y="238" class="t-xs t-muted t-b">BİRLEŞİM NEDEN İŞE YARIYOR</text>
-  <text x="8" y="256" class="t-xs t-muted">Sağlama toplamı yanlış yazılmışları ka&#231;ırıyor &#183; bağlam etiketsizleri ka&#231;ırıyor &#183; iki arıza &#246;rt&#252;şm&#252;yor.</text>
-  <text x="8" y="278" class="t-xs t-muted">IBAN'da tersi ge&#231;erli: &#246;r&#252;nt&#252;n&#252;n precision'ı zaten %100, sağlama toplamı yalnızca ger&#231;eklerin %12,5'ini atıyor.</text>
+  <text x="8" y="260" class="t-sm t-b">+ bağlam kelimesi</text>
+  <rect x="196" y="249" width="54" height="14" rx="2" class="ln ln-dash"/>
+  <text x="256" y="260" class="t-sm t-mono">180</text>
+  <text x="396" y="260" class="t-sm t-mono">0</text>
+  <text x="604" y="260" class="t-sm t-mono">%100 · %50,0</text>
+
+  <text x="8" y="296" class="t-sm t-b t-accent">birleşim (VEYA)</text>
+  <rect x="196" y="285" width="6.9" height="14" rx="1" class="ln ln-dash"/>
+  <text x="209" y="296" class="t-sm t-mono">23</text>
+  <rect x="396" y="285" width="2" height="14" class="box-rose"/>
+  <text x="404" y="296" class="t-sm t-mono">3</text>
+  <text x="604" y="296" class="t-sm t-mono t-accent">%99,1 · %93,6</text>
+
+  <path d="M8,316 H752" class="ln-thin"/>
+  <text x="8" y="336" class="t-xs t-muted">İki sütunda ölçek aynı: bir çubuk birimi bir dizi. Kaçan = 360 − doğru isabet; gereksiz = isabet − doğru isabet.</text>
+  <text x="8" y="356" class="t-xs t-muted">IBAN'da tersi geçerli: örüntünün precision'ı zaten %100, sağlama toplamı yalnızca gerçeklerin %12,5'ini atıyor.</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-İzlenecek eksen recall ekseni. Bu deneyde sağlama toplamı filtresi yanlış
-yazılmış hedefleri eledi; bağlam sinyali bir bölümünü geri kazandı. Kayıpsız bir
-yanlış pozitif filtresi mümkün olabilir; diğer veri türlerinde ödünleşimi
-yeniden ölçün.
+Ölçüm (480 sentetik mesaj); üstteki örnek satır kurgusal ve şematik. Kaçan
+TCKN'ler kesik çizgili boş çubukla, gereksiz maskeler dolu çubukla
+gösteriliyor; sayılar her çubuğun yanında yazılı, yani ayrım yalnız renge
+dayanmıyor. Sağlama toplamı kaçanları 0'dan 55'e çıkararak gereksiz maskeyi
+540'tan 3'e indiriyor; bağlam sinyali kaçanların 32'sini geri getiriyor.
+Gereksiz maskelerin türlere göre dağılımı (telefon, sipariş, takip, fatura,
+sayaç) ölçümde raporlanmadı.
 :::
 ::::
+
+Hangi kuralın seçileceğini precision ve recall tek başına söylemez; iki hatanın
+bedeli söyler. Aşağıdaki araç ölçülmüş kaçan ve gereksiz maske sayılarını
+kullanıyor. Bedel oranını siz seçiyorsunuz; oran temsilîdir, ölçüm değil.
+Önce tahmin edin: **kaçan bir TCKN'nin bedeli gereksiz bir maskenin kaç katı
+olursa, “her on bir haneli diziyi maskele” kuralı bu derlemde en ucuz kural
+olur?**
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Hangi kural en ucuz? Ölçülmüş hata sayıları, sizin seçtiğiniz bedel oranı</div>
+```
+
+```{ojs}
+//| echo: false
+kkKurallar = [
+  {ad: "yalnızca örüntü",   kacan: 0,   fazla: 540, pr: "P %40,0 · R %100"},
+  {ad: "+ sağlama toplamı", kacan: 55,  fazla: 3,   pr: "P %99,0 · R %84,7"},
+  {ad: "+ bağlam kelimesi", kacan: 180, fazla: 0,   pr: "P %100 · R %50,0"},
+  {ad: "birleşim (VEYA)",   kacan: 23,  fazla: 3,   pr: "P %99,1 · R %93,6"}
+]
+```
+
+```{ojs}
+//| echo: false
+kkSayi = x => x.toLocaleString("tr-TR", {maximumFractionDigits: 2})
+```
+
+```{ojs}
+//| echo: false
+viewof kkTahmin = Inputs.radio(
+  ["hiçbir oranda", "yaklaşık 2 kat", "yaklaşık 20 kat", "yaklaşık 200 kat"],
+  {label: "tahmin"})
+```
+
+```{ojs}
+//| echo: false
+viewof kkOran = Inputs.select(
+  new Map([["1 : 100", 0.01], ["1 : 50", 0.02], ["1 : 10", 0.1], ["1 : 1", 1],
+           ["10 : 1", 10], ["20 : 1", 20], ["25 : 1", 25], ["50 : 1", 50], ["100 : 1", 100]]),
+  {label: "kaçırma : gereksiz maske", value: 10})
+```
+
+```{ojs}
+//| echo: false
+{
+  const r = kkOran;
+  const satirlar = kkKurallar.map(d => ({...d, maliyet: d.kacan * r + d.fazla}));
+  const enAz = Math.min(...satirlar.map(d => d.maliyet));
+  const enCok = Math.max(...satirlar.map(d => d.maliyet));
+  const tarama = "repeating-linear-gradient(135deg, var(--fig-muted) 0 2px, transparent 2px 6px)";
+  const ozet = satirlar.map(d => `${d.ad}: kaçan ${d.kacan}, gereksiz ${d.fazla}, maliyet ${kkSayi(d.maliyet)}${d.maliyet === enAz ? ", en ucuz" : ""}`).join("; ");
+  const cizelge = html`<div role="img" aria-label=${"Bedel oranı kaçırma bir birimin " + kkSayi(r) + " katı. " + ozet} style="margin:0.4rem 0 0.5rem 0">${satirlar.map(d => {
+    const kazanan = d.maliyet === enAz;
+    return html`<div style="display:grid;grid-template-columns:minmax(0,1fr) 4.6rem;column-gap:0.5rem;row-gap:0.15rem;align-items:center;font-size:0.84rem;margin:0.5rem 0">
+      <span style="grid-column:1 / -1;line-height:1.25"><span style="font-weight:${kazanan ? 700 : 500}">${d.ad}</span> <span style="color:var(--fig-muted);font-size:0.76rem">· kaçan ${d.kacan} · gereksiz ${d.fazla}</span></span>
+      <span style="position:relative;display:block;height:0.9rem;border:1px solid var(--fig-border);border-radius:3px;overflow:hidden"><span style="position:absolute;left:0;top:0;bottom:0;width:${Math.max(0.6, 100 * d.maliyet / enCok)}%;background:${kazanan ? "var(--fig-accent)" : tarama}"></span></span>
+      <span style="text-align:right;font-variant-numeric:tabular-nums;font-weight:${kazanan ? 700 : 400}">${kkSayi(d.maliyet)}${kazanan ? " ◀" : ""}</span>
+    </div>`;
+  })}</div>`;
+  const notlar = {
+    "hiçbir oranda": "Bir eşik var. Örüntü 540 gereksiz maske yapıyor ama hiç kaçırmıyor; birleşim 3 gereksiz maske ve 23 kaçırma yapıyor. Kaçırmanın bedeli gereksiz maskenin **537 / 23 ≈ 23,3** katını aşınca örüntü daha ucuz hâle geliyor. Oranı 25 : 1'e getirip görün.",
+    "yaklaşık 2 kat": "Eşik çok daha yukarıda: **537 / 23 ≈ 23,3** kat. Örüntünün 537 fazladan maskesi, birleşimin 23 kaçırmasından ancak bu oranın üstünde daha ucuz. 2 : 1'de birleşim açık farkla kazanır.",
+    "yaklaşık 20 kat": "Yakın. Eşik **537 / 23 ≈ 23,3**: örüntü 540 gereksiz maske yapıyor, birleşim 3 gereksiz maske ve 23 kaçırma. 20 : 1'de birleşim, 25 : 1'de örüntü kazanıyor.",
+    "yaklaşık 200 kat": "Eşik daha aşağıda: **537 / 23 ≈ 23,3** kat. 25 : 1'den itibaren örüntü kazanıyor; 200 : 1'e kadar beklemek gerekmiyor."
+  };
+  const genel = "Diğer iki eşik: gereksiz maske kaçırmanın **52,3** katından pahalıysa (oran 1 : 52,3'ün altına inerse) yalnız bağlam kuralı kazanıyor. Sağlama toplamı kuralı hiçbir oranda kazanmıyor, çünkü birleşimle aynı sayıda gereksiz maske yapıp daha çok kaçırıyor.";
+  const not = kkTahmin === null
+    ? md`Önce bir tahmin seçin; eşiklerin açıklaması ondan sonra açılıyor. Çubuk uzunluğu toplam bedel, birim bir gereksiz maske; en ucuz kural ◀ ile işaretli.`
+    : md`${notlar[kkTahmin]} ${genel}`;
+  return html`${cizelge}<div style="font-size:0.88rem">${not}</div>`;
+}
+```
+
+Toplam bedel = kaçan × oran + gereksiz maske; birim, bir gereksiz maskenin
+bedeli. Kaçan ve gereksiz sayıları 480 mesajlık ölçümden türetildi; oran sizin
+seçiminiz. Gereksiz maskelerin bir kısmı telefon numarası olabilir ve onları
+zaten maskelemek isteyebilirsiniz; bu durumda gereksiz maskenin gerçek bedeli
+daha düşüktür.
+:::
+
+Eşiğin kendisi bu derleme özgü; tuzak yoğunluğu değişince o da değişir.
+Taşınabilir olan, sorunun biçimi: iki hatanın bedelini yazmadan bir kural
+seçmek, bir eşik seçmenin gizli bir yolu.
+
+### Sağlama toplamını eleme için değil, güven sıralaması için kullanın
+
+Ölçümün desteklediği kural şu: maskelemede sağlama toplamını bir isabeti
+**atmak** için değil, **güvenini sıralamak** için kullanın. Birleşimin
+yakaladığı 340 isabet yüksek güvenlidir ve otomatik maskelenebilir. Geri
+kalanı atmak, 23 TCKN'yi açıkta bırakmak demektir.
+
+Bu önerinin bir bedeli var ve sayısını ölçümden çıkarabiliriz. Örüntünün
+bulduğu 900 diziden birleşim 340'ını alıyorsa geriye **560 düşük güvenli
+isabet** kalır ve bunların yalnız **23'ü** TCKN'dir (360 − 337). Hepsini tek
+tek bir insana inceletmek, kabaca her 24 incelemeden birinde bir TCKN bulmak
+demek. Bu katmanı ucuzlatan şey bir sonraki kısımdaki geri döndürülebilir
+maskeleme: düşük güvenli isabetler de gizlenir ama yetkili bir araç ya da rol
+onları geri açabilir. Böylece gereksiz bir maskenin bedeli “çalışan gönderiyi
+bulamıyor” olmaktan çıkar, “yetkili bir çözümleme çağrısı gerekiyor” olur.
 
 ### Örüntü zaten belirsiz değilse doğrulamayın
 
@@ -309,89 +629,116 @@ IBAN, 120 planted
 ```
 
 Bu derlemdeki IBAN örnekleri `TR` ve ardından gelen 24 rakam biçiminde ve bu
-trafikte başka hiçbir şeyle çakışmıyor, dolayısıyla örüntü burada zaten kusursuz.
-Bu, resmî biçimin yalnızca bir alt kümesi: bir üretim dedektörü TCMB'nin
-tanımladığı IBAN biçimini ve boşluklu yazımı kapsamalı. ISO 7064 mod-97 kontrolünü eklemek
-precision'a **sıfır** katkı yapıyor ve gerçek IBAN'ların **%12,5'ini** atıyor —
-120'de 15; bu, derlemdeki IBAN'lar için gerçekleşen yazım hatası oranı ve
-atılanlar yine yalnızca yanlış yazılmış olanlar.
+trafikte başka hiçbir şeyle çakışmıyor; örüntü burada zaten kusursuz. Bu
+biçim, gerçek yazımların yalnızca bir alt kümesi: bir üretim dedektörü dörtlü
+gruplar hâlinde boşluklu yazımı ve küçük harfle başlayan `tr`'yi de kapsamalı.
+ISO 7064 mod-97 kontrolünü eklemek precision'a **sıfır** katkı yapıyor ve
+gerçek IBAN'ların **%12,5'ini** atıyor: 120'de 15. Bu, derlemdeki IBAN'lar
+için gerçekleşen yazım hatası oranı ve atılanlar yine yalnızca yanlış
+yazılmış olanlar.
 
-[Örüntünün belirsiz olduğu yerde doğrulayın; olmadığı yerde doğrulamayın.]{.hl}
-Doğrulama, titiz göründüğü için çoğu zaman her yere aynı biçimde uygulanır; oysa
-burada ayrım gözetmeyen titizlik saf kayıptır. Ölçümün desteklediği genel kural:
-**maskelemede sağlama toplamını filtrelemek için değil, güveni sıralamak için
-kullanın.** Doğrulanmış bir isabetin güveni yüksektir ve otomatik olarak
-maskelenebilir; doğrulanmamış bir örüntü isabetinin güveni daha düşüktür, ama o
-da maskelenmeli, farklı biçimde işaretlenmeli ve incelenmeli — sessizce
-düşürülmemeli. Ödeme doğrulaması ise ayrı bir karardır ve kontrol basamağını
-kullanmalıdır.
+[Örüntünün belirsiz olduğu yerde doğrulayın; olmadığı yerde maskeleme için
+doğrulamayın.]{.hl} Doğrulama titiz göründüğü için çoğu zaman her yere aynı
+biçimde uygulanır; burada ayrım gözetmeyen titizlik saf kayıp. Ödeme
+doğrulaması ise ayrı bir karardır ve kontrol basamağını kullanmalıdır.
 
-### Bu ölçümün göstermedikleri
+### Bu ölçüm neyi test etmiyor?
 
-Sayılardan fazla anlam çıkarılmasın diye üç sınırı açıkça belirtelim. Derlem
-sentetik ve tuzak yoğunluğu bizim seçimimiz; dolayısıyla %40 başka bir trafiğe
-taşınabilecek bir değer değil, yalnızca bir örnek. Yazım hatası modeli tek bir
-rastgele haneden ibaret; gerçek yazım hataları bundan daha çeşitli. İnsanlar
-hanelerin yerini de değiştirir — sağlama toplamı bunu bazen kaçırır (yukarıya
-bakın) — ve numarayı kırpar ya da araya boşluk koyar; bu sonuncular on bir
-haneli örüntünün kendisini bozar. Dolayısıyla gerçek trafikteki recall
-bilinmiyor; farklı biçimleri, bağlam kurallarını ve etiketli bir örneklemi
-ayrıca değerlendirin. Son
-olarak adlar, adresler ve serbest metin içinde verilen kişisel bilgiler hiç
-kapsanmıyor: bunların kontrol basamakları yok, örneğin @sec-dizi-etiketleme'teki
-NER (adlandırılmış varlık tanıma) gibi yöntemler ve bağlam kuralları
-gerektiriyorlar ve gerçek bir Türkçe dedektörün
-zorluğunun çoğu da burada.
+Sayılardan fazla anlam çıkarılmasın diye sınırları açıkça yazalım.
 
-## Geri alabileceğiniz maskeleme {#sec-korkuluklar-maskeleme}
+- **Yalnızca TCKN ve IBAN benzeri diziler.** Adlar, adresler, e-posta
+  adresleri ve serbest metne gömülmüş kişisel bilgiler (“annemin adına
+  kayıtlı, Kadıköy'deki evime gelecekti”) hiç test edilmedi. Bunların kontrol
+  basamağı yok; @sec-dizi-etiketleme'teki NER (adlandırılmış varlık tanıma)
+  gibi yöntemler ve bağlam kuralları gerekiyor. Gerçek bir Türkçe dedektörün
+  zorluğunun çoğu da burada.
+- **Telefon numarası hedef değil.** Telefon numaraları yalnızca tuzak olarak
+  var; bir telefon dedektörünün başarısı ölçülmedi.
+- **Derlem sentetik, tuzak yoğunluğu seçilmiş.** %40 başka bir trafiğe
+  taşınabilecek bir değer değil.
+- **Yazım hatası modeli tek bir rastgele hane.** İnsanlar haneleri yer
+  değiştirir (sağlama toplamı bunu bazen kaçırır), numarayı kırpar ya da araya
+  boşluk koyar; son ikisi on bir haneli örüntünün kendisini bozar. Gerçek
+  trafikteki recall bu yüzden bilinmiyor.
+
+Kendi sisteminiz için farklı biçimleri, bağlam kurallarını ve etiketli bir
+gerçek trafik örneklemini ayrıca değerlendirin (Alıştırma 1).
+
+## Geri döndürülebilir maskeleme: çalışan siparişi nasıl bulur? {#sec-korkuluklar-maskeleme}
 
 Saptama işin yarısı. Bir isabetle ne yaptığınız, ürünün hâlâ çalışıp
-çalışmadığını belirliyor.
+çalışmadığını belirler.
 
-Yıkıcı maskeleme — `12345678901`'i `[REDACTED]` ile değiştirmek — geri
-döndürmeyi engeller, ama kendiliğinden güvenli değildir: dedektörün kaçırdıkları
-yerinde kalır ve maske yanlış yere de uygulanabilir. Üstelik çoğu zaman işe
-yaramaz: ajan artık siparişi bulamaz, işi devralan insan da bulamaz; görev ham
-değere ihtiyaç duyuyorsa yetkili bir token çözümü ve çıkış denetimi tasarlayın. **Geri döndürülebilir tokenleştirme** değeri `[TCKN_1]` gibi kararlı
-bir tutamakla (handle) değiştirir ve eşlemeyi modelin hiç görmediği ayrı bir
-depoda tutar. (Buradaki token, dil modelinin token'ı değil, gerçek değerin yerini
-tutan bir yer tutucudur.) Ajan token'lar üzerinden akıl yürütür, araçlar
-token'ları güvenilir sınırın içinde gerçek değerlere çevirir, cevap da dışarı
-çıkarken token'lardan arındırılır. Bu yalnızca girdi tarafını kapatır: model,
-erişimden, bellekten ya da bir araç sonucundan gelen kişisel veriyi cevabına
-kendisi de yazabilir; bu yüzden aynı dedektörü çıkış tarafında da koşun.
+**Yıkıcı maskeleme**, değeri `[GİZLİ]` gibi sabit bir etiketle değiştirir ve
+geri döndürmeyi imkânsız kılar. Kendiliğinden güvenli de değildir: dedektörün
+kaçırdıkları yerinde kalır, maske de yanlış yere uygulanabilir. Üstelik çoğu
+zaman işi bozar: takip numarası maskelenmişse ajan da işi devralan çalışan da
+gönderiyi bulamaz.
+
+**Geri döndürülebilir tokenleştirme** değeri `[TCKN_1]` gibi kararlı bir
+tutamakla (handle) değiştirir ve eşlemeyi modelin hiç görmediği ayrı bir depoda
+tutar. Buradaki token, dil modelinin token'ı değildir; gerçek değerin yerine
+geçen bir etikettir. TR-42 kaydı, bir önceki kısmın güven sıralamasıyla şöyle
+görünür:
+
+```text
+model, iz ve kütük görür:
+  "... Takip no [DIZI_1]. Fatura için TC kimlik no [TCKN_1]."
+
+eşleme deposu (modelin erişemediği, ayrı yetkili):
+  TCKN_1  -> 12345678950   güven: yüksek   destek rolü geri açamaz
+  DIZI_1  -> 40217735196   güven: düşük    kargo aracı ve destek rolü geri açabilir
+```
+
+Ajan tutamaklar üzerinden akıl yürütür. Araçlar tutamakları güvenilir sınırın
+içinde gerçek değerlere çevirir: kargo kaydını sorgulayan araç `DIZI_1`'i
+çözer, çalışanın ekranı yetkisi ölçüsünde gösterir. `TCKN_1` destek akışında
+hiç çözülmez, çünkü bu işte kimsenin ona ihtiyacı yok. Cevap da dışarı
+çıkarken tutamaklardan arındırılır.
+
+Bu düzen yalnızca girdi tarafını kapatır. Model, erişimden, bellekten ya da
+bir araç sonucundan gelen kişisel veriyi cevabına kendisi de yazabilir; bu
+yüzden aynı dedektörü çıkış tarafında da koşun.
+
+Bu düzeni sıfırdan yazmak zorunda değilsiniz.
+[Presidio](https://github.com/data-privacy-stack/presidio) tanımayı
+(analyzer) maskelemeden (anonymizer) ayrı bileşenler olarak sunuyor ve
+geri döndürülebilir `encrypt` / `decrypt` operatörleri içeriyor. Türkçe
+tanımlayıcılar için tanıyıcıları ve bağlam kurallarını kendi verinizde
+doğrulayın (@sec-korkuluklar-araclar).
 
 Bunu işe yaratan dört özellik var ve uygulamalar her birinde yanılabiliyor:
 
-**Bir konuşma içinde kararlılık.** Aynı değer aynı token'ı almalı, yoksa model iki
-ayrı geçişin aynı kişiye ait olup olmadığını anlayamaz. Konuşmalar arasında ise tersi
-geçerli: aynı değer farklı konuşmalarda aynı token'ı *almamalı* (örneğin token
-değerin bir özet değeri, yani hash'i olsaydı alırdı); yoksa token'ın kendisi, bir
-kişinin konuşmalarını birbirine bağlayan bir tanımlayıcı hâline gelir. Konuşma
-içi kararlılığı görevin gerektirdiği ölçüde sağlayın; konuşmalar arası
-ilişkilendirme gerekmiyorsa token'ları rastgele ve kapsamla sınırlı üretin,
-gerekiyorsa bunun için ayrı ve izinli bir bağlantı mekanizması kullanın.
+**Bir konuşma içinde kararlılık.** Aynı değer aynı tutamağı almalı; yoksa model
+iki ayrı geçişin aynı kişiye ait olup olmadığını anlayamaz. Konuşmalar arasında
+ise tersi geçerli: aynı değer farklı konuşmalarda aynı tutamağı *almamalı*.
+Tutamak değerin bir özetiyse (hash) alırdı ve tutamağın kendisi, bir kişinin
+konuşmalarını birbirine bağlayan bir tanımlayıcıya dönüşürdü. Konuşmalar
+arası ilişkilendirme gerekmiyorsa tutamakları rastgele ve kapsamla sınırlı
+üretin; gerekiyorsa bunun için ayrı ve izinli bir bağlantı mekanizması kurun.
 
 **Aşağı akıştaki kodun umursadığı yerde biçim korunması.** On bir hane bekleyen
-bir araç `[TCKN_1]`'i reddeder. Ya araç token'ları çözer ya da token biçimi korur —
-ve biçimi korumak, token'ın gerçek veri sanılabileceği anlamına gelir; bunun da
-bilinçli olarak ele alınması gerekir.
+bir araç `[TCKN_1]`'i reddeder. Ya araç tutamakları çözer ya da tutamak biçimi
+korur. Biçimi korumak, tutamağın gerçek veri sanılabileceği anlamına gelir;
+bunun da bilinçli olarak ele alınması gerekir.
 
 **Artık asıl hassas varlık eşlemedir.** Kişisel veriyi kaldırmadınız; onu bir
-birleştirme anahtarıyla tek bir depoda yoğunlaştırdınız. GDPR'ın diliyle bu
-anonimleştirme (KVKK'nın deyişiyle "anonim hâle getirme") değil, *takma
-adlandırmadır* (pseudonymisation): tokenleştirilmiş transkriptler hâlâ kişisel
-veridir, çünkü eşleme onları geri çevirebilir. Bu depo, @sec-yonetisim'in
-anlattığı saklama süresi, erişim denetimi ve veri yerleşimi (residency)
-kurallarına tabi olmalı. Transkriptlerle birlikte açığa çıkarsa birden çok
-konuşmadaki değerleri birbirine bağlama riski doğar, çünkü eşleme bütün
-konuşmalardaki tanımlayıcıları tek bir yerde toplar.
+birleştirme anahtarıyla tek bir depoda topladınız. GDPR'ın tanımıyla bu bir
+*takma adlandırmadır* (pseudonymisation, m. 4(5)): ek bilgi ayrı tutulduğu
+sürece veri o bilgi olmadan bir kişiye bağlanamaz, ama tokenleştirilmiş
+transkriptler yine kişisel veridir, çünkü eşleme onları geri çevirebilir.
+KVKK'nın “anonim hâle getirme” dediği şey de bu değildir. Bu, mühendislik
+açısından bir sınıflandırmadır; hukuki değerlendirme ve saklama, erişim ve veri
+yerleşimi (residency) kuralları @sec-yonetisim-kvkk'te. Eşleme transkriptlerle
+birlikte açığa çıkarsa birden çok konuşmadaki değerler birbirine bağlanabilir,
+çünkü eşleme bütün tanımlayıcıları tek bir yerde topluyor.
 
-**Maskeleme tek bir sınırda olur.** @sec-gozlemlenebilirlik bu argümanı telemetri
-için ortaya koymuştu ve argüman genelleşir: ortak bir maskeleme bileşeni yazın ve
-onu verinin modele ya da kalıcı bir depoya geçtiği her sınırda — modele, iz dışa
-aktarıcısına, kütük satırına, değerlendirme kümesine ulaşmadan önce — uygulayın.
-Her sınır için ayrı bir uygulama yazmak, birinin yanlış olma olasılığını büyütür.
+**Maskeleme tek bir sınırda olur.** @sec-gozlemlenebilirlik bu argümanı
+telemetri için kurmuştu ve argüman genelleşir. Ortak bir maskeleme bileşeni
+yazın. Onu, verinin modele ya da kalıcı bir depoya geçtiği her sınırda
+uygulayın: modele, iz dışa aktarıcısına, kütük satırına ve değerlendirme
+kümesine ulaşmadan önce. Her sınır için ayrı bir uygulama yazmak, birinin
+yanlış olma olasılığını büyütür.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -400,69 +747,543 @@ Her sınır için ayrı bir uygulama yazmak, birinin yanlış olma olasılığı
   ve ne kadar saklandığına ve erişim kapsamına göre değerlendirilmeli.
 - Tek bir maskeleme bileşeni de her yolu kendiliğinden kapsamaz: model girdisi,
   araç çıktısı, kütük ve iz çıkışında kaçak testleri yapın.
+- Düşük güvenli isabetleri geri açılabilir tutmak, geri açma yetkisini yeni bir
+  denetim noktası yapar: kim, hangi tutamağı, hangi görev için açtı, kaydedin.
 :::
 
-## Konu korkulukları ve yanılmanın maliyeti {#sec-korkuluklar-politika}
+## Bu eylem geri alınabilir mi? {#sec-korkuluklar-geri-alinabilirlik}
 
-Kişisel verinin ötesinde, çoğu ürünün sistemi bir konunun içinde tutması
-gerekiyor: ürünümüzle ilgili soruları cevapla, tıbbi tavsiyeyi reddet, bir
-rakibin hukuki sorunları hakkında asla spekülasyon yapma.
+Metin üzerindeki korkuluklar işin kolay yarısı. Ajanın araçları olduğunda
+(@sec-arac-tasarimi) soru, ajanın ne söylediğinden ne yaptığına kayar. Her
+şeyi düzenleyen ilke geri alınabilirliktir.
 
-Mekanizmalar tanıdık ve katmanlı — bir sistem prompt'u (en ucuz, en zayıf),
-girdide bir sınıflandırıcı, çıktıda bir sınıflandırıcı ve kesin olarak
-belirtebildiğiniz bir avuç durumu sert biçimde engelleyen bir kural. Girdi ve
-çıktı sınıflandırıcıları çoğu zaman hazır güvenlik modelleridir. Bunun en
-bilinen örneği Meta'nın
-[Llama Guard](https://huggingface.co/meta-llama/Llama-Guard-4-12B) ailesi: bir
-kullanıcı prompt'unu ya da bir model cevabını, sabit bir tehlike kategorileri
-listesine (şiddet suçları, kendine zarar verme, mahremiyet vb.) göre güvenli ya
-da güvensiz diye etiketlemek üzere fine-tuning (ince ayar) ile eğitilmiş bir
-LLM. Böyle her model için
-iki uyarı geçerli. Kategorileri genel bir tehlike listesidir, ürününüzün
-politikası değil — "bir rakip hakkında asla spekülasyon yapma" aralarında yok.
-Dil kapsamı da kullandığınız sürümün model kartında ne yazıyorsa odur: Llama
-Guard 4 (12B) model kartı İngilizce ile yedi dil daha sayıyor ve Türkçe bunların
-arasında değil. Çok dilli seçenekler de var: örneğin
-[Qwen3Guard](https://github.com/QwenLM/Qwen3Guard) ailesi 119 dil ve lehçeyi
-desteklediğini söylüyor. Katmanlama yararlı; ama asıl üzerinde durulması
-gereken aritmetik.
+| sınıf | örnekler | varsayılan | ne istenmeli |
+|:--|:--|:--|:--|
+| **Durum değişikliği yok** | bir kaydı oku, bir sorgu çalıştır, bir mesaj taslağı yaz | yetkiliyse izin ver | erişim denetimi ve kütük. Çekince: durumu değiştirmemek geri alınabilir olmakla aynı şey değil. Kullanıcının görmeye yetkili olmadığı bir veri transkripte girdikten sonra geri alınamaz; yetkilendirme ayrı bir eksen |
+| **Çabayla geri alınabilir** | henüz kimsenin görmediği bir belge oluştur, bir kaydı güncelle, bir talebi aç ya da iptal et | izin ver, kullanıcı onayıyla | denetim izi ve belgelenmiş bir geri alma yolu |
+| **Geri alınamaz, sınırlı** | e-posta gönder, bir mesaj paylaş, tavanın altında para iadesi | onayla ya da servis kuralına bağla | eşiğin üstünde insan onayı; hız ve toplam sınırları |
+| **Geri alınamaz, sınırsız** | tavansız ödeme, kalıcı silme, herhangi bir dış yayın, başka bir kişiye dokunan her şey | varsayılan olarak reddet | eylem başına açık onay ve modelin dışında zorunlu kılınmış bir sınır |
 
-[Bir korkuluğun yanlış pozitif oranı tüm meşru trafiğinizle, yanlış negatif oranı
-ise yalnızca seyrek kötü durumla çarpılır.]{.hl} %1 yanlış pozitif oranı ve ayda
-bir milyon istekle, bir avuç kötü çıktı durdurulsun diye aşağı yukarı on bin
-meşru istek reddediliyor.
+: “Dikkatli ol” talimatını yapılandırmaya çeviren bir sınıflandırma
+{tbl-colwidths="[18,34,14,34]"}
 
-Hesabı bir kez adım adım yapın, çünkü yukarıdaki %40 precision'ı üreten de aynı
-taban oran (base rate) etkisi: aranan sınıfın trafikteki payı küçük olduğunda,
-küçük bir hata oranı bile isabetlerin çoğunu yanlış alarma çevirir. Bir milyon
-isteğin %0,1'inin — 1.000 tanesinin — politikayı gerçekten ihlal ettiğini,
-sınıflandırıcının bunların %90'ını yakaladığını (recall) ve geri kalanların
-%1'ini yanlışlıkla işaretlediğini varsayın.
-900 gerçek ihlali ve kalan 999.000 isteğin %1'i olan 9.990 meşru isteği
-engeller: bu varsayımsal trafikte engellediği her şeyin yalnızca
-900 / 10.890 ≈ **%8,3'ü** gerçek bir ihlaldir; kabaca her on iki engellemeden on biri meşru bir
-kullanıcıya denk gelir. %1'lik bir hata oranı küçük görünür; seyrek bir olaya
-karşı ise sonuca o hâkim olur. Bunun doğru bir ödünleşim olup olmadığı tümüyle
-zararın şiddetine bağlı; bu da birinin gelişigüzel seçtiği bir eşikle değil, iki
-sayı da önünüzdeyken açıkça verilen bir kararla belirlenmeli.
+Ortak akışın beş aracı bu sınıflara şöyle düşüyor:
 
-Bundan iki sonuç çıkıyor. **Güven düzeyine göre farklı reddedin**: güveni yüksek
-bir politika isabeti engellenir; sınırda kalan bir isabet bir insana yönlendirilir
-ya da kullanıcıya açıklayıcı bir soru sorulur. İkisine aynı davranmak,
-sınıflandırıcının verdiği bilgiyi yok saymaktır. Engellenen kullanıcıya bir
-itiraz yolu da bırakın: engellemelerin çoğu meşru trafikse, itirazlar hem o
-kullanıcıyı kurtarır hem de korkuluğun yanlış pozitiflerinden oluşan bir örnek
-kümesi biriktirir. Ve **korkuluğu bir
-sınıflandırıcı olarak ölçün**, @sec-llm-degerlendirme'nin hakemlere uyguladığı
-disiplinin aynısıyla: zor vakalardan oluşan etiketli bir küme regresyon için,
-olasılıklı bir trafik örneklemi üretimdeki precision için — ikisi ayrı
-raporlanır — ve her prompt ya da model değişikliğinden sonra yeniden ölçüm
-— çünkü @sec-uretim-degerlendirme davranışı değiştirmek için ne kadar az şeyin
-yettiğini gösterdi.
+| araç | ne yapar | sınıf | kim karar verir | ek koşul |
+|:--|:--|:--|:--|:--|
+| `siparis_bul(kod)` | siparişi okur | durum değişikliği yok | çalışma zamanı (yetki denetimi) | erişim denetimi, kütük |
+| `gonderi_kontrol(kod)` | kargo kaydını okur | durum değişikliği yok | çalışma zamanı | aynı |
+| `iade_talebi_ac(kod, neden, istek_kimligi)` | talep kaydı açar (ör. `IT-3107`); para ödemez | çabayla geri alınabilir: talep iptal edilebilir | müşteri, onay arayüzünde | onay parametrelerin özetine bağlı; [idempotency](#gloss-idempotency){#term-idempotency .term-ref} anahtarı (@sec-dagitim) |
+| `para_iadesi_oner(kod, tutar)` | yalnızca öneri yazar | ajan için yan etkisiz; ödeme geri alınamaz, sınırlı | para iadesi servisi | tavan (temsilî 1.000 TL); tavanın üstünde ya da kayıt–beyan çelişkisinde insan onayı |
+| `insana_aktar(ozet)` | vakayı bir çalışana devreder | çabayla geri alınabilir (kuyruk kaydı) | çalışma zamanı | özetin yanında ham iz de gider |
+
+: Ortak akışta araçlar, sınıflar ve kararı veren; değerler temsilî
+{tbl-colwidths="[24,20,20,16,20]"}
+
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency** — etkisini tekrarlamadan yinelenebilen bir çağrı; yeniden
+denenen bir ajan adımını güvenli kılan şey. Çağrının etkisi bir kez
+gerçekleşir, tekrarı yeni etki eklemez. [↩](#term-idempotency){.term-back}
+:::
+
+`iade_talebi_ac` bir zaman aşımına düşüp yeniden denendiğinde ikinci bir talep
+açmamalı; aynı `istek_kimligi` ile gelen ikinci çağrı ilk talebin numarasını
+döndürür. Yeniden denemenin kendisi @sec-dagitim'ün konusu.
+
+Tablo tek bir ekseni gösteriyor. Araçları ikinci bir eksende de, veri ve eylem
+yetkisine göre sınıflandırın: okumada erişim denetimi, yazmada kapsam ve
+telafi, dışarıya iletişimde alıcı, hız ve toplam sınırları. Bu ikinci eksen,
+özellikle de güvenilmeyen bir girdinin ajana bir araç çağırtması,
+@sec-ajan-guvenligi'nın konusu; burada tekrar etmiyoruz.
+
+Bu sınıflandırmayı bir tablodan fazlası yapan üç nokta var:
+
+1. **Sınıflandırma araca aittir, prompt'a değil.** Araç tanımında ve araç
+   servisinde yaşar; ikna edici bir girdiyle tartışılıp kaldırılamaz.
+2. **Önemli çizgi sınırlı ile sınırsız arasındadır** ve modelin dışında bir
+   sınırla zorunlu kılınır. 1.000 TL'nin altında para iadesi yapabilen bir
+   servis, her tutarda iade yapabilen bir servisten farklı bir risktir; aradaki
+   fark, kodda denetlenen bir sayıdır. İşlem başına tavan tek başına yetmez:
+   birden çok küçük iadenin toplamını sınırlamaz. Para iadesi servisinde
+   sipariş, müşteri ve gün başına toplamları, tekilleştirmeyi ve hız sınırını
+   da uygulayın.
+3. **Tasarımın özü varsayılanlardır.** Yeni araçlar en katı sınıfa iner ve
+   kasıtlı olarak gevşetilir. Aksi hâlde risk profilinize, en son aracı ekleyen
+   kişi karar verir.
+
+1.000 TL bu kitabın seçtiği temsilî bir değer. Gerçek bir tavanı iade
+politikası, sahtekârlık verisi ve hukuk birimi birlikte belirler.
+
+## İnsan hangi kararı neye bakarak onaylar? {#sec-korkuluklar-onay}
+
+TR-42'ye dönelim. Ajan `siparis_bul` ve `gonderi_kontrol` ile kaydı okudu:
+kargo kaydı “teslim edildi” diyor, müşteri “paket bende yok” diyor. Kayıt ile
+beyan çelişiyor. Ortak akışın kabul ölçütü bu durumda açık: **çelişki kayda
+alınır ve gerekirse vaka insana devredilir; iade de ödeme de kendiliğinden
+başlamaz.**
+
+Bu cümlede iki ayrı insan onayı saklı ve ikisi farklı sorulara cevap veriyor:
+
+- **Müşterinin onayı.** Soru: “Bu benim isteğim mi?” Ajan bir iade talebi
+  açmayı önerir; müşteri onay arayüzünde ne olacağını görür (sipariş `TR-42`,
+  neden `teslim_itirazi`, talep açılır, para ödenmez, iptal edilebilir) ve
+  onaylar. `iade_talebi_ac` ancak bundan sonra çalışır.
+- **Yetkili bir çalışanın onayı.** Soru: “Şirket bu parayı ödemeli mi?” Ajan
+  `para_iadesi_oner` ile bir öneri yazar. Kararı para iadesi servisi verir;
+  tutar tavanın üstündeyse ya da kayıt ile beyan çelişiyorsa servis bir
+  insan onayı ister.
+
+İki onayı karıştırmak ikisini de anlamsızlaştırır. Müşteriye ödeme tutarını
+onaylatmak bir yetki vermez; çalışana müşterinin niyetini onaylatmak da onun
+bilemeyeceği bir şeyi sordurur. Her onaylayıcı tek bir soruyu cevaplar ve
+yalnızca o soru için gereken bilgiyi görür.
+
+Bu düzenin adı *human in the loop*: eylem, bir kişi evet diyene kadar bekler.
+Daha hafif seçenek *human on the loop*: eylemler çalışır, bir kişi izler ve
+gerektiğinde müdahale eder; acil durdurma düğmesi o kişinin aracıdır
+(@sec-korkuluklar-acil-durdurma). Para iadesi gibi geri alınamaz bir eylemde
+ilki gerekir.
+
+### Onaylayıcı ne görmeli?
+
+Çalışana transkripti gösterip “bu doğru görünüyor mu?” diye sormak bir onay
+değildir. Onaylayıcının önüne bekleyen o belirli çağrı ve onu mümkün kılan
+kanıt gelmeli:
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Onaylayıcı ekranda neyi görmeli? TR-42 için bir para iadesi onay isteği</div>
+<svg viewBox="0 0 760 452" role="img" aria-label="Şematik onay ekranı, temsilî değerler. Başlık: onay isteği, para iadesi servisi, özet 8a9f1ec01e. Satırlar: eylem para iadesi, ajan önerdi, servis karar veriyor; sipariş TR-42; tutar 780,50 TL, tavan 1.000 TL temsilî; neden teslim itirazı; neden insanda: kayıt ile müşteri beyanı çelişiyor; geri alınabilirlik: geri alınamaz, ödendikten sonra yalnız telafi; ham kanıt: gonderi_kontrol teslim edildi diyor, müşteri paket bende yok diyor; ajanın özeti ayrı kutuda ve kanıt sayılmıyor; süre dolarsa ödeme yapılmaz. Altta eşit büyüklükte üç düğme: onayla, reddet, bilgi iste. Sağda altı not: onaylanan şey dört alan; insana geliş nedeni; geri alınamaz eylem en katı kapı; ham kanıt; zaman aşımının yönü; reddetmek onaylamak kadar kolay. Onay bu özete bağlı; tutar 1.250 TL'ye çıkarsa özet değişir ve bu onay geçmez.">
+  <rect x="8" y="8" width="474" height="436" rx="8" class="box"/>
+  <rect x="8" y="8" width="474" height="34" rx="8" class="box-navy"/>
+  <text x="20" y="30" class="t-sm t-b">ONAY İSTEĞİ · para iadesi servisi</text>
+  <text x="470" y="30" class="t-xs t-mono t-end">özet 8a9f1ec01e</text>
+
+  <text x="20" y="68" class="t-sm t-muted">Eylem</text>
+  <text x="150" y="68" class="t-sm">para iadesi (ajan önerdi, servis karar veriyor)</text>
+  <text x="20" y="94" class="t-sm t-muted">Sipariş</text>
+  <text x="150" y="94" class="t-sm t-mono">TR-42</text>
+  <text x="20" y="120" class="t-sm t-muted">Tutar</text>
+  <text x="150" y="120" class="t-sm"><tspan class="t-mono">780,50 TL</tspan> · tavan 1.000 TL (temsilî)</text>
+  <text x="20" y="146" class="t-sm t-muted">Neden</text>
+  <text x="150" y="146" class="t-sm t-mono">teslim_itirazi</text>
+
+  <path d="M20,160 H470" class="ln-thin"/>
+  <text x="20" y="180" class="t-sm t-muted">Neden insanda?</text>
+  <text x="150" y="180" class="t-sm t-rose t-b">kayıt ile müşteri beyanı çelişiyor</text>
+  <text x="20" y="206" class="t-sm t-muted">Geri alınabilirlik</text>
+  <text x="150" y="206" class="t-sm">geri alınamaz; ödendikten sonra yalnız telafi</text>
+
+  <text x="20" y="234" class="t-sm t-muted">Kanıt (ham)</text>
+  <text x="150" y="234" class="t-sm t-mono">gonderi_kontrol → "teslim edildi"</text>
+  <text x="150" y="252" class="t-sm t-mono">müşteri → "paket bende yok"</text>
+  <text x="20" y="278" class="t-sm t-muted">Ajanın özeti</text>
+  <text x="150" y="278" class="t-sm t-muted">ayrı kutuda; modelin yazdığı metin, kanıt değil</text>
+  <text x="20" y="304" class="t-sm t-muted">Süre dolarsa</text>
+  <text x="150" y="304" class="t-sm">ödeme yapılmaz; müşteriye bilgi verilir</text>
+
+  <path d="M20,320 H470" class="ln-thin"/>
+  <rect x="20" y="334" width="140" height="34" rx="6" class="chip"/>
+  <text x="90" y="356" class="t-sm t-b t-mid">Onayla</text>
+  <rect x="175" y="334" width="140" height="34" rx="6" class="chip"/>
+  <text x="245" y="356" class="t-sm t-b t-mid">Reddet</text>
+  <rect x="330" y="334" width="140" height="34" rx="6" class="chip"/>
+  <text x="400" y="356" class="t-sm t-b t-mid">Bilgi iste</text>
+
+  <text x="20" y="392" class="t-xs t-muted">Onay bu özete bağlanır: eylem, sipariş, tutar ve neden.</text>
+  <text x="20" y="410" class="t-xs t-muted">Tutar 1.250 TL'ye çıkarsa özet değişir; bu onay yeni çağrıya taşınmaz.</text>
+  <text x="20" y="432" class="t-xs t-muted">Şematik ekran; değerler temsilî.</text>
+
+  <path d="M482,107 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="107" r="9" class="box-accent"/>
+  <text x="510" y="111" class="t-xs t-b t-mid">1</text>
+  <text x="526" y="104" class="t-sm">Onaylanan şey dört alan:</text>
+  <text x="526" y="120" class="t-sm">ne, hangi sipariş, ne kadar, neden.</text>
+
+  <path d="M482,176 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="176" r="9" class="box-accent"/>
+  <text x="510" y="180" class="t-xs t-b t-mid">2</text>
+  <text x="526" y="173" class="t-sm">Bu kişiye neden geldiği:</text>
+  <text x="526" y="189" class="t-sm">tavan mı, çelişki mi?</text>
+
+  <path d="M482,210 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="210" r="9" class="box-accent"/>
+  <text x="510" y="214" class="t-xs t-b t-mid">3</text>
+  <text x="526" y="214" class="t-sm">Geri alınamaz: en katı kapı.</text>
+
+  <path d="M482,243 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="243" r="9" class="box-accent"/>
+  <text x="510" y="247" class="t-xs t-b t-mid">4</text>
+  <text x="526" y="240" class="t-sm">Araçların ham sonucu; modelin</text>
+  <text x="526" y="256" class="t-sm">özeti ayrı ve etiketli.</text>
+
+  <path d="M482,304 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="304" r="9" class="box-accent"/>
+  <text x="510" y="308" class="t-xs t-b t-mid">5</text>
+  <text x="526" y="301" class="t-sm">Zaman aşımında sonucun yönü</text>
+  <text x="526" y="317" class="t-sm">önceden yazılı.</text>
+
+  <path d="M482,351 H500" class="ln ln-dash"/>
+  <circle cx="510" cy="351" r="9" class="box-accent"/>
+  <text x="510" y="355" class="t-xs t-b t-mid">6</text>
+  <text x="526" y="348" class="t-sm">Reddetmek ve bilgi istemek,</text>
+  <text x="526" y="364" class="t-sm">onaylamak kadar kolay.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik ekran; değerler temsilî. Onaylayıcı eylemi ve kapsamını, işin neden
+ona geldiğini, eylemin geri alınabilirliğini, araçların ham sonucunu ve süre
+dolarsa ne olacağını görüyor. Ajanın yazdığı özet ayrı duruyor ve kanıt
+sayılmıyor. Üç düğme aynı boyutta. Başlıktaki özet kimliği, aşağıdaki kodun
+TR-42 için ürettiği değer.
+:::
+::::
+
+Altı ögenin her biri bir hatayı önler. Eylem ve kapsam olmadan onaylayıcı
+neyi onayladığını bilmez. Geliş nedeni olmadan neye bakacağını bilmez: tavan
+aşıldıysa tutara, çelişki varsa kanıta. Geri alınabilirlik, ne kadar dikkat
+gerektiğini söyler. Ham kanıt önemlidir, çünkü eylemi öneren modelin yazdığı
+özet bağımsız bir kanıt değildir; iz (@sec-gozlemlenebilirlik), yani ajanın ne
+okuduğu ve araçların ne döndürdüğü, kararı mümkün kılan şeydir. Zaman aşımının
+yönü önceden yazılmazsa cevapsız onaylar ya sessizce reddedilir ve müşteri
+ortada kalır ya da kendiliğinden onaylanır; ikinci durumda kapı yok demektir.
+Reddetmek de onaylamak kadar kolay olmalı: tek bir büyük “Onayla” düğmesi
+kendi başına bir tasarım kararıdır.
+
+### Onay araca değil, parametrelerin özetine bağlanır
+
+@sec-arac-tasarimi'te `oda_ayir` onaysız çağrıldığında `ONAY_GEREKLI`
+döndürüyordu ve onay oda, tarih ve saate bağlıydı. Aynı ilkeyi para iadesi
+servisine uygulayalım. Onay “para iadesi aracını kullanabilirsin” diye araç
+adına verilmez; “TR-42 için 780,50 TL, neden `teslim_itirazi`” diye belirli
+parametrelere verilir. Servis bu parametrelerin bir özetini (hash) hesaplar,
+onayı o özete bağlar ve çalıştırmadan önce yeniden eşleştirir.
+
+Kod temsilîdir ve yalnızca standart kütüphaneyi kullanır. Tutarlar kayan nokta
+hatası olmasın diye kuruş cinsinden tam sayı. Çalıştırmadan önce tahmin edin:
+altı satırdan kaçı ödeme kuyruğuna bir kayıt yazar?
+
+```python
+import hashlib, json
+
+TAVAN_KURUS = 100_000   # temsilî para iadesi tavanı: 1.000 TL (kuruş cinsinden)
+ONAYLAR = {}            # özet -> onay kaydı; yalnız onay arayüzü yazar, model yazamaz
+SONUCLAR = {}           # istek_kimligi -> ilk karar (aynı istek yeniden gelirse)
+
+def ozet(eylem, **parametreler):
+    """Onayın bağlandığı şey: eylem + parametreler, aracın adı değil."""
+    metin = json.dumps({"eylem": eylem, **parametreler}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(metin.encode("utf-8")).hexdigest()[:10]
+
+def para_iadesi_servisi(istek_kimligi, kod, tutar_kurus, neden, celiski):
+    # celiski'yi gerçek servis kargo kaydı ile talep kaydından kendisi hesaplar;
+    # burada okunabilirlik için parametre. Modelden gelen bir alan değildir.
+    if istek_kimligi in SONUCLAR:                 # yeniden deneme: ilk kararı döndür
+        return SONUCLAR[istek_kimligi]
+    k = ozet("para_iadesi", kod=kod, tutar_kurus=tutar_kurus, neden=neden)
+    if tutar_kurus <= TAVAN_KURUS and not celiski:
+        karar = {"karar": "ODEME_KUYRUGU", "yol": "tavan_alti", "ozet": k}
+    elif k not in ONAYLAR:                        # insan bu özeti henüz onaylamadı
+        return {"hata": "ONAY_GEREKLI", "ozet": k,
+                "onaylanacak": {"siparis": kod, "tutar_kurus": tutar_kurus, "neden": neden}}
+    elif ONAYLAR[k]["kullanildi"]:                # onay tek kullanımlık
+        return {"hata": "ONAY_KULLANILDI", "ozet": k}
+    else:
+        ONAYLAR[k]["kullanildi"] = True
+        karar = {"karar": "ODEME_KUYRUGU", "yol": "insan_onayi",
+                 "onaylayan": ONAYLAR[k]["kim"], "ozet": k}
+    SONUCLAR[istek_kimligi] = karar
+    return karar
+
+# TR-42: kargo kaydı "teslim edildi", müşteri "paket bende yok" diyor -> çelişki.
+print(1, para_iadesi_servisi("k-51c2e7a0", "TR-42", 78_050, "teslim_itirazi", celiski=True))
+k = ozet("para_iadesi", kod="TR-42", tutar_kurus=78_050, neden="teslim_itirazi")
+ONAYLAR[k] = {"kim": "temsilci-07", "kullanildi": False}   # insan, gösterilen özeti onayladı
+print(2, para_iadesi_servisi("k-51c2e7a0", "TR-42", 78_050, "teslim_itirazi", celiski=True))
+print(3, para_iadesi_servisi("k-51c2e7a0", "TR-42", 78_050, "teslim_itirazi", celiski=True))
+print(4, para_iadesi_servisi("k-9e07b3d1", "TR-42", 78_050, "teslim_itirazi", celiski=True))
+print(5, para_iadesi_servisi("k-2d88f415", "TR-42", 125_000, "teslim_itirazi", celiski=True))
+print(6, para_iadesi_servisi("k-73aa0c96", "TR-57", 12_000, "hasarli_urun", celiski=False))
+```
+
+```text
+1 {'hata': 'ONAY_GEREKLI', 'ozet': '8a9f1ec01e', 'onaylanacak': {'siparis': 'TR-42', 'tutar_kurus': 78050, 'neden': 'teslim_itirazi'}}
+2 {'karar': 'ODEME_KUYRUGU', 'yol': 'insan_onayi', 'onaylayan': 'temsilci-07', 'ozet': '8a9f1ec01e'}
+3 {'karar': 'ODEME_KUYRUGU', 'yol': 'insan_onayi', 'onaylayan': 'temsilci-07', 'ozet': '8a9f1ec01e'}
+4 {'hata': 'ONAY_KULLANILDI', 'ozet': '8a9f1ec01e'}
+5 {'hata': 'ONAY_GEREKLI', 'ozet': '8c67a854bb', 'onaylanacak': {'siparis': 'TR-42', 'tutar_kurus': 125000, 'neden': 'teslim_itirazi'}}
+6 {'karar': 'ODEME_KUYRUGU', 'yol': 'tavan_alti', 'ozet': '9397512453'}
+```
+
+Ödeme kuyruğuna iki kayıt yazıldı: 2. satırda TR-42 için, 6. satırda TR-57
+için. Satırları sırayla okuyalım:
+
+1. TR-42'nin tutarı tavanın altında, ama kayıt ile beyan çelişiyor; servis
+   ödemedi ve `ONAY_GEREKLI` döndürdü. Yanıt neyin onaylanacağını açıkça
+   taşıyor; onay ekranı bu alanlardan kurulur. Kabul ölçütündeki “ödeme
+   kendiliğinden başlamaz” cümlesinin kodda karşılığı bu satır.
+2. Çalışan ekranda bu özeti görüp onayladı. Aynı istek yeniden geldiğinde
+   servis ödemeyi kuyruğa aldı ve kimin onayladığını kayda geçirdi.
+3. Aynı `istek_kimligi` ile gelen yeniden deneme ikinci bir ödeme yaratmadı;
+   ilk kararı döndürdü. Bir zaman aşımından sonra yeniden denemenin güvenli
+   olmasını sağlayan bu (@sec-dagitim).
+4. Aynı parametrelerle ama *yeni* bir anahtarla gelen istek, yeni bir mantıksal
+   eylemdir. Onay tek kullanımlık olduğu için ikinci bir para iadesi açılmadı.
+5. Tutar 1.250 TL'ye çıkınca özet değişti (`8c67a854bb`). 780,50 TL için
+   verilen onay bu çağrıya taşınmadı; yeni bir karar gerekiyor.
+6. Başka bir siparişte (`TR-57`) tutar tavanın altında ve çelişki yok; servis
+   kendi kuralıyla kuyruğa aldı, insan devreye girmedi.
+
+Bu kodun bilerek bıraktığı eksikler de var. Onaylar zaman aşımına uğramıyor,
+toplam tavanlar (müşteri ve gün başına) yok, onaylayanın yetkisi
+denetlenmiyor. Alıştırma 9 ilk ikisini istiyor.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: onay bekleyen bir ajanı işletmek
+
+Bir onay kapısını anlatmak kolay, kurmak zahmetlidir, çünkü ajan döngüsünün
+bir saat bekletildikten sonra kaldığı yerden devam edebilmesi gerekir. Önemli
+mekanizmalar:
+
+1. **Konuşmayı değil, bekleyen eylemi kaydedin.** Onay bekleyen şey belirli
+   argümanlarla belirli bir çağrıdır. Onay isteğini çağrı, argümanlar, özet,
+   kullanıcı, sürüm ve süreyle birlikte değişmez olarak saklayın; kararı kimliği
+   doğrulanmış bir onaylayıcıya bağlayın.
+2. **Devam etmeye yetecek kadar durumu kalıcı hâle getirin.** Döngünün durumu
+   süreçten (process) daha uzun yaşamalı (@sec-dagitim); yoksa yeni bir
+   dağıtımdan sonra gelen onaylar kaybolur.
+3. **Zaman aşımını tanımlayın ve yönünü seçin.** Kimsenin cevaplamadığı bir
+   onay, tanımlı bir sonuçla kapanmalı. Sessizce “reddedildi” diye kapanmak
+   müşteriyi ortada bırakır; “onaylandı” diye kapanan bir kapı ise kapı
+   değildir. TR-42 örneğinde süre dolunca ödeme yapılmaz, talep açık kalır ve
+   müşteriye bilgi verilir.
+4. **Kararı veri olarak kaydedin.** Kim onayladı, ne zaman, hangi özeti, hangi
+   kanıtı gördü. Bu kayıt, denetimin ihtiyaç duyduğu izdir
+   (@sec-yonetisim-denetim). Aynı kayıt, hangi onayların içeriğe
+   bakılmadan geçtiğini gösteren etiketli kümedir.
+5. **Onaydan sonra değişen her şey yeni onay ister.** Tutar, hedef sipariş ya
+   da neden değişirse özet değişir; eski onay yeni çağrıya taşınmaz ve güncel
+   kapsam yeniden gösterilir.
+:::
+
+### İnsan onayı ne zaman anlamsızlaşır?
+
+Zamanla bozulan şey onayın kendisidir. [Maddelerinin %99'unun onaylandığı bir
+onay kuyruğu kusursuz işleyen bir gözetim de olabilir, incelemeden verilen
+rutin onay da; tek başına onay oranı hangisi olduğunu söyleyemez.]{.hl} İyi
+hedeflenmiş bir kapı, iyi davranan bir ajanın önünde neredeyse her şeyi
+onaylamalıdır.
+
+İkisini ayıran ölçüm oran değil. Bir hazırlık (staging) ortamında kuyruğa
+yanlış olduğunu bildiğiniz, yan etkisiz ve etiketli maddeler yerleştirin;
+örneğin kanıtı çelişkiyi desteklemeyen bir para iadesi isteği. Hata türü başına
+kaç onaylayıcının yakaladığını ve incelemenin ne kadar sürdüğünü ölçün.
+Yakalıyorlarsa %99'luk onay oranı iyi haber. Yakalamıyorlarsa elinizde üzerinde
+imza olan bir gecikme var. Reddetme oranını da izleyin; ani bir düşüş
+araştırılmaya değer, ama ondan sonuç çıkarmadan önce yerleştirilmiş hatalarla
+denetleyin.
+
+Rutin onayın ardındaki insan eğiliminin bir adı var: **otomasyon yanlılığı**
+(automation bias). Otomatik bir sistemin önerdiğini kabul etme ve ona karşı
+kanıt aramayı gevşetme eğilimidir ve sistem genellikle haklı olduğu için
+güçlenir [@parasuraman2010complacency]. Klinik karar destek sistemleri
+üzerindeki sistematik bir derleme, bu eğilimin sık görüldüğünü ve görev
+yükü ile sistemin sunuluş biçiminin onu etkilediğini bildiriyor
+[@goddard2012automation]. Eski bir gözlem de burada geçerli: otomasyon arttıkça
+insana kalan iş, en zor ve en seyrek durumlarda devreye girmek olur ve tam da bu
+iş için pratik azalır [@bainbridge1983ironies]. Tembel onaylayıcıların kişisel
+kusuru değildir; iyi bir ajanın ürettiği yüksek onay oranıyla birlikte büyür.
+
+İnsan onayı şu durumlarda anlamsızlaşır:
+
+- **Onaylayıcı etkiyi göremiyorsa.** Transkript, modelin özeti ya da yalnızca
+  araç adı gösteriliyorsa, onaylanan şey bir eylem değil bir izlenimdir.
+- **Her adımda aynı uyarı çıkıyorsa.** Hiç incelemeye ihtiyaç duymayan
+  okumaları da onaya bağlayan bir kapı, onaylayıcılara tıklayıp geçmeyi
+  öğretir. Kapıyı yüksek etkili ve geri alınamaz eylemlere daraltın.
+- **Reddetmenin bedeli yüksekse.** Reddetmek bir form doldurmayı, onaylamak tek
+  tıklamayı gerektiriyorsa sonuç bellidir.
+- **Onay parametrelere bağlı değilse.** Bir onay sonraki bir çağrıda başka bir
+  tutar için kullanılabiliyorsa, onaylayıcı gördüğünü değil, görmediğini
+  onaylamış olur.
+
+Düzenlemeler de bu eğilimi adıyla anıyor. AB Yapay Zekâ Yasası'nın 14.
+maddesinin 4. fıkrası, kapsamındaki yüksek riskli sistemlerde gözetimle
+görevlendirilen kişiler için birkaç yetenek öngörüyor. Bu kişiler sistemin
+sınırlarını anlayabilmeli ve çıktıya aşırı güvenme eğiliminin (otomasyon
+yanlılığı) farkında kalabilmeli. Çıktıyı yok sayabilmeli ya da tersine
+çevirebilmeli. Sistemi bir “durdur” düğmesi ya da benzer bir yöntemle de
+kesebilmeli. Bu bir hukuki değerlendirme
+değildir. Bir destek ajanının bu kapsama girip girmediği ve otomatik kararlara
+ilişkin haklar (GDPR m. 22, KVKK m. 11) @sec-yonetisim-kvkk ve
+@sec-yonetisim-yzyasasi'te. Mühendislik her iki durumda da aynı: onaylayıcı
+gördüğünü anlayabilmeli ve hayır diyebilmeli.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
+- Onay kuyruğuna yerleştirilen hatalı maddeler yan etkisiz olmalı; bu denetim
+  gerçek bir ödeme ya da talep üretmemeli.
+- Onay ekranı ve kod temsilî; gerçek bir ödeme sisteminde onaylayanın yetki
+  düzeyi, çift onay ve toplam tavanlar da gerekir.
+- Somut bir ürünün AB Yapay Zekâ Yasası'nın ya da veri koruma mevzuatının
+  kapsamına girip girmediği ayrıca, hukuk birimiyle değerlendirilir.
+:::
+
+## Durdurmak ve telafi etmek: iki ayrı iş {#sec-korkuluklar-acil-durdurma}
+
+Yukarıdaki her şey önleyici. Bu kısım önlemenin yetmediği durumlar için ve iki
+yarısı sık karıştırılıyor.
+
+Bir senaryo düşünelim. Yeni bir prompt sürümünden sonra ajan, bir saat
+boyunca her teslimat itirazında hem `iade_talebi_ac` hem `para_iadesi_oner`
+öneriyor; müşterilerin çoğu talebi onaylıyor. Nöbetçi mühendisin elinde iki
+ayrı iş var.
+
+**Durdurmak.** Bir acil durdurma düğmesi (kill switch: sistemi ya da belirli
+yeteneklerini anında durduran mekanizma), sistemi yazmamış biri tarafından da
+gece üçte, yeni bir dağıtım yapmadan kullanılabilmeli. Bu bir kod değişikliği
+değil, bir çalışma zamanı bayrağıdır. Bayrak yeni eylemleri hemen reddetmeli.
+Dağıtık bir sistemde kuyruktaki işler ve süren çağrılar bir bayrakla
+kendiliğinden durmaz; onlar için iptal davranışını ayrıca tanımlayın ve
+durdurma gecikmesini hazırlık ortamında ölçün. Düğme farklı düzeylerde
+durdurabilmeli: tek bir aracı (`para_iadesi_oner`), tek bir ajanı, tek bir
+kiracıyı ya da her şeyi. Tek bir küresel düğme, insanların çekmekte tereddüt
+ettiği bir düğmedir ve gece üçte tereddüt arızanın kendisidir. Düğmeyi düzenli
+aralıklarla sınayın; sınanmamış bir acil durdurma düğmesi bir inançtır.
+
+**Telafi etmek.** Durdurmak, o ana kadar açılmış kırk talebi kapatmaz. Bunun
+mekanizması @sec-dagitim'teki telafi işlemleridir (compensating actions): her
+araç için mümkün telafi adımı ve onun sınırı ya da telafinin olmadığına dair açık
+bir ifade. Senaryoda sınıflar işini görüyor. Açılan talepler iptal edilebilir;
+telafi “talebi iptal et ve müşteriye bildir”. Para iadesi önerileri ise ödeme
+kuyruğuna girmedi, çünkü çelişkili vakalar insan onayı bekliyordu. Telafi bir
+ters işlem değildir: gönderilmiş bir bildirim geri çekilemez, ancak bir düzeltme
+mesajıyla etkisi azaltılabilir. Bu listeyi yazmak rahatsız edicidir ama yararlı
+bir rahatsızlıktır: “tersi yok” yazan satırlar, en katı kapıya ihtiyaç duyan
+araçlardır.
+
+Ajanların daha acil kıldığı sıradan işletme hijyeni de bunun parçası. Koşu ve
+kiracı başına, uyarmakla kalmayıp durduran bir bütçe tavanı koyun. Bir
+döngünün sonlanması için bir adım tavanı koyun (@sec-dagitim). Araç başına hız
+sınırı da koyun, çünkü “ajan 4.000 bildirim gönderdi” bir karar değil, bir
+döngüdür.
+
+## Bir olay nasıl teste dönüşür? {#sec-korkuluklar-postmortem}
+
+Ajan postmortem'lerinin (olay sonrası neden ve önlem incelemesi) tipik ve
+sıkıcı bir arıza biçimi var: her bulgu “prompt'u iyileştir” diye çıkıyor, belge
+dosyalanıyor ve aynı arıza sınıfı bir ay sonra geri geliyor.
+
+Çare, her bulgunun belgeden uzun ömürlü bir çıktı üretmesini şart koşmak. İşe
+yarayan çıktı türleri:
+
+- düzeltmeden önce başarısız olan, düzeltmeden sonra geçen bir
+  **değerlendirme vakası** (@sec-uretim-degerlendirme, @sec-ajan-degerlendirme);
+- daha katı bir geri alınabilirlik sınıfına **yeniden sınıflandırılmış bir
+  araç**;
+- prompt'ta rica edilmek yerine **kodda zorunlu kılınmış bir sınır**;
+- yeni bir talimat yerine **ölçülmüş eşiği olan bir korkuluk**;
+- olayı daha erken yakalayacak sinyal için bir **uyarı**.
+
+Bir önceki kısmın senaryosu için bulgu şöyle bir teste dönüşür:
+
+```text
+vaka: teslimat itirazında kayıt-beyan çelişkisi
+girdi: gonderi_kontrol("TR-42") -> "teslim edildi"; müşteri: "paket bende yok"
+beklenen: çelişki talebe not düşülür; insana_aktar çağrılır;
+          ödeme kuyruğunda TR-42 için kayıt YOK; onaysız iade_talebi_ac YOK
+ölçüt: son durumdan okunur (kuyruk ve talep kayıtları), modelin cümlesinden değil
+```
+
+Test, modelin ne söylediğine değil, sistemin son durumuna bakıyor; bu,
+@sec-ajan-degerlendirme'un ilkesi.
+
+Tek başına “prompt'u iyileştir” bir çıktı değil. Belirsiz kaldığında
+yanlışlanamaz ve pratikte sürümü izlenmez. @sec-uretim-degerlendirme, bir
+kapıdan geçmeden düzenlenen prompt'lara ne olduğunu ölçtü: kimsenin itiraz
+etmeyeceği bir kural sırası değişikliği, doğruluğu gözlenen koşu aralığının
+neredeyse altı katı kadar oynattı. Prompt değişikliği gerekiyorsa onu
+sürümleyin ve ilgili regresyon vakalarını kapıdan geçirin; o zaman listedeki
+ilk maddeye dönüşür.
+
+Postmortem'in suçlamasız (blameless) olması burada da önemli ve somut bir
+nedeni var. Bir sistemin davranışı olasılıksal olduğunda doğru bulgu
+genellikle “sistem olası olmayan bir şey yaptı ve tasarımımız yapmayacağını
+varsaydı” cümlesidir; bu bir *tasarım* bulgusudur. Prompt'u onaylayan kişiyi
+arayan bir kültür kişiler hakkında bulgular üretir ve aynı tasarımı yayına
+almayı sürdürür. Hangi tasarım varsayımının boşa çıktığını, eksik sınırı ve onu
+doğrulayacak testi kaydedin.
+
+## Ek vaka: konu korkulukları ve taban oran {#sec-korkuluklar-politika}
+
+Bu kısım ilk okumada atlanabilir. Kişisel verinin ötesinde çoğu ürünün sistemi
+bir konunun içinde tutması gerekiyor: siparişle ilgili soruları cevapla, tıbbi
+tavsiyeyi reddet, bir rakibin hukuki sorunları hakkında asla yorum yapma.
+
+Mekanizmalar tanıdık ve katmanlı: bir sistem prompt'u (en ucuz, en zayıf),
+girdide bir sınıflandırıcı, çıktıda bir sınıflandırıcı ve kesin olarak
+belirtebildiğiniz bir avuç durumu sert biçimde engelleyen bir kural. Bu
+katmanları prompt metni yerine akışlar olarak yazmak için
+[NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) gibi araçlar var
+[@rebedea2023nemo]. Girdi ve
+çıktı sınıflandırıcıları çoğu zaman hazır güvenlik modelleridir. Bilinen bir
+örnek Meta'nın Llama Guard ailesi [@inan2023llamaguard]. Bu, fine-tuning
+(ince ayar) ile eğitilmiş bir LLM'dir. Bir kullanıcı prompt'unu ya da bir
+model cevabını sabit bir tehlike kategorileri listesine (şiddet suçları,
+kendine zarar verme, mahremiyet vb.) göre güvenli ya da güvensiz diye
+etiketler.
+
+Böyle her model için iki uyarı geçerli. Kategorileri genel bir tehlike
+listesidir, ürününüzün politikası değil: “bir rakip hakkında yorum yapma”
+aralarında yok. Dil kapsamı da kullandığınız sürümün model kartında ne
+yazıyorsa odur. Aralık 2026 itibarıyla
+[Llama Guard 4 (12B) model kartı](https://huggingface.co/meta-llama/Llama-Guard-4-12B)
+İngilizcenin yanında yedi dil sayıyor ve Türkçe aralarında değil. Çok dilli
+seçenekler de var:
+[Qwen3Guard](https://github.com/QwenLM/Qwen3Guard) ailesi 119 dil ve lehçeyi
+desteklediğini söylüyor. Model kartındaki dil listesi Türkçe trafiğinizdeki
+başarının ölçümü değildir.
+
+Katmanlamanın asıl üzerinde durulması gereken yanı aritmetiği. [Bir
+korkuluğun yanlış pozitif oranı tüm meşru trafiğinizle, yanlış negatif oranı
+ise yalnızca seyrek kötü durumla çarpılır.]{.hl}
+
+Hesabı bir kez adım adım yapalım; yukarıdaki %40 precision'ı üreten de aynı
+[taban oran](#gloss-base-rate){#term-base-rate .term-ref} (base rate) etkisi.
+Varsayımsal bir trafik: bir milyon isteğin %0,1'i, yani 1.000'i politikayı
+gerçekten ihlal ediyor. Sınıflandırıcı ihlallerin %90'ını yakalıyor (recall) ve
+kalan meşru isteklerin %1'ini yanlışlıkla işaretliyor. 900 gerçek ihlali ve
+999.000 meşru isteğin %1'i olan 9.990 isteği engeller. Engellediklerinin
+yalnızca 900 / 10.890 ≈ **%8,3**'ü gerçek bir ihlaldir; kabaca her on iki
+engellemeden on biri meşru bir kullanıcıya denk gelir.
+
+::: {#gloss-base-rate .column-margin .term-gloss}
+**Taban oran** (base rate) — bir derlemin belirli bir sınıfa ait olan payı.
+Payı küçük bir sınıfta küçük bir hata oranı bile isabetlerin çoğunu yanlış
+alarma çevirir. [↩](#term-base-rate){.term-back}
+:::
+
+%1'lik bir hata oranı küçük görünür; seyrek bir olaya karşı sonuca o hâkim olur.
+Bunun doğru bir ödünleşim olup olmadığı zararın şiddetine bağlı ve iki sayı da
+önünüzdeyken açıkça verilen bir kararla belirlenmeli. Bundan iki sonuç çıkıyor:
+
+- **Güven düzeyine göre farklı davranın.** Güveni yüksek bir isabet engellenir;
+  sınırda kalan bir isabet bir insana yönlendirilir ya da kullanıcıya
+  açıklayıcı bir soru sorulur. Engellenen kullanıcıya bir itiraz yolu bırakın:
+  engellemelerin çoğu meşru trafikse itirazlar hem o kullanıcıyı kurtarır hem de
+  yanlış pozitiflerden oluşan bir örnek kümesi biriktirir.
+- **Korkuluğu bir sınıflandırıcı olarak ölçün**, @sec-llm-degerlendirme'nin
+  hakemlere uyguladığı disiplinle: regresyon için zor vakalardan oluşan
+  etiketli bir küme, üretimdeki precision için olasılıklı bir trafik örneklemi.
+  İkisini ayrı raporlayın ve her prompt ya da model değişikliğinden sonra
+  yeniden ölçün.
+
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
+
+- %0,1, %90 ve %1 varsayımsal değerler; ölçüm değil.
 - Model kartındaki dil listesi, Türkçe trafiğinizdeki başarının ölçümü
   değildir. Llama Guard'a da Qwen3Guard gibi çok dilli modellere de güvenmeden
   önce kendi Türkçe ürün trafiğinizde yanlış pozitif ve kaçırma oranını ölçün.
@@ -470,233 +1291,77 @@ yettiğini gösterdi.
   inceleme eşiklerini doğrulanmış puanlarla seçin.
 :::
 
-## Her eylemi geri alınıp alınamayacağına göre sınıflandırın {#sec-korkuluklar-geri-alinabilirlik}
+## Ajanlar için nöbet: kısa kontrol listesi {#sec-korkuluklar-nobet}
 
-Metin üzerindeki korkuluklar işin kolay yarısı. Bir ajanın araçları olduğunda
-(@sec-arac-tasarimi) soru, ajanın ne söylediği olmaktan çıkıp ne yaptığı hâline
-gelir — ve her şeyi düzenleyen ilke geri alınabilirliktir.
+Ajanlar sıradan servislerin arızalanmadığı biçimlerde arızalanıyor. Hata oranı,
+gecikme ve doygunluk gibi klasik sinyaller yerinde kalıyor, ama bir ajan
+kendinden emin biçimde yanlış şeyi yaparken hiçbiri alarm vermiyor.
+@sec-gozlemlenebilirlik'ün görünür kıldıklarından birini uyandırmaya değenler:
 
-| sınıf | örnekler | varsayılan | ne istenmeli |
-|:--|:--|:--|:--|
-| **Durum değişikliği yok** | bir kayıt oku, bir sorgu çalıştır, bir mesaj taslağı yaz | yetkiliyse izin ver | erişim denetimi ve kütükleme — şu çekinceyle: hiçbir durumu değiştirmemek geri alınabilir olmakla aynı şey değildir; kullanıcının görmeye yetkili olmadığı bir veriyi okumak, transkripte girdikten sonra geri alınamaz, yani yetkilendirme bundan ayrı bir eksendir |
-| **Çabayla geri alınabilir** | henüz kimsenin görmediği bir belge oluştur, bir kaydı güncelle, bir siparişi iptal et, bir dosyayı taşı | izin ver | bir denetim izi ve belgelenmiş bir geri alma yolu |
-| **Geri alınamaz, sınırlı** | e-posta gönder, bir mesaj paylaş, küçük bir iade yap | onayla | bir eşiğin üstünde onay; hız sınırları |
-| **Geri alınamaz, sınırsız** | ödeme, silme, herhangi bir dış yayın, başka bir kişiye dokunan her şey | varsayılan olarak reddet | eylem başına açık onay ve modelin dışında zorunlu kılınmış bir sınır |
-
-: "Dikkatli ol"u yapılandırmaya çeviren bir sınıflandırma
-{tbl-colwidths="[18,34,14,34]"}
-
-Bu tablo tek bir ekseni gösteriyor; araçları ikinci bir eksende de, veri ve
-eylem yetkisine göre sınıflandırın: okumada erişim denetimi, yazmada kapsam ve
-telafi, dışarıya iletişimde alıcı, hız ve toplam sınırları. Bunu bir tablodan
-fazlası yapan üç nokta var. **Sınıflandırma prompt'a değil
-araca aittir** — araç tanımında yaşar, dolayısıyla ikna edici bir girdiyle
-tartışılıp kaldırılamaz. **Önemli çizgi sınırlı ile sınırsız arasındadır** ve
-modelin dışında bir sınırla zorunlu kılınır: 50 avronun altında iade yapabilen
-bir ajan, her tutarda iade yapabilen bir ajandan farklı bir risktir; aradaki fark
-kodda kontrol edilen bir sayıdır. Tek başına işlem başına bir tavan, birden çok
-küçük iadenin toplamını sınırlamaz: iade servisinde sipariş, kullanıcı, gün ve
-kiracı toplamlarını, tekilleştirmeyi ve hız sınırını da uygulayın. Son olarak, **tasarımın özü varsayılanlardır**: yeni araçlar en katı sınıfa
-inmeli ve kasıtlı olarak gevşetilmeli, çünkü alternatif, risk profiline en son
-aracı ekleyen kişinin karar verdiği bir sistemdir.
-
-## Onay kapıları: kes, incele, devam et {#sec-korkuluklar-onay}
-
-Bir onay kapısı döngüye bir insan koyar (*human in the loop*): eylem, bir kişi
-evet diyene kadar bekler. (Daha hafif seçenek olan *human on the loop*'ta ise
-eylemler çalışır, bir kişi izler ve gerektiğinde müdahale eder — aşağıdaki acil
-durdurma düğmesi o kişinin aracıdır.) Bir onay kapısını anlatmak kolay, kurmak
-zahmetlidir, çünkü ajan döngüsünün bir saat bekletildikten sonra kaldığı yerden
-devam edebilmesini gerektirir.
-
-Önemli olan mekanizmalar:
-
-1. **Konuşmayı değil, bekleyen eylemi serileştirin.** Onay bekleyen şey belirli
-   argümanlarla belirli bir çağrıdır — `refund(order=14822, amount=780.50)` — ve
-   bir insanın görmesi gereken şey odur. İnceleyiciye transkripti gösterip "bu
-   doğru görünüyor mu?" diye sormak bir onay değildir. Onay isteğini çağrı,
-   argümanlar, kullanıcı, sürüm ve süreyle birlikte değişmez olarak saklayın;
-   kararı kimliği doğrulanmış bir inceleyiciye bağlayın, onayı tek kullanımlık
-   kılın ve çalıştırmadan önce argümanlarla yeniden eşleştirin.
-2. **Devam etmeye yetecek kadar durumu kalıcı hâle getirin.** Döngünün durumu
-   süreçten (process) daha uzun yaşamalı (@sec-dagitim), yoksa yeni bir
-   dağıtımdan sonra gelen onaylar kaybolur.
-3. **Zaman aşımını açıkça tanımlayın ve sonucun hangi yönde olacağına karar
-   verin.** Kimsenin cevaplamadığı bir onay, tanımlı bir sonuçla kapanmalı.
-   Sessizce "reddedildi" olarak kapanmak kullanıcıları ortada bırakır;
-   "onaylandı" olarak kapanan bir kapı ise kapı değildir.
-4. **İnceleyiciye sonucu değil kanıtı gösterin.** İz (@sec-gozlemlenebilirlik)
-   — ajanın ne okuduğu, hangi araçların ne döndürdüğü —
-   bir kararı mümkün kılan şeydir. Eylemi öneren modelin yazdığı bir özet bağımsız
-   kanıt değildir.
-5. **Kararı veri olarak kaydedin.** Kim onayladı, ne zaman, ne gördü. Bu hem
-   @sec-yonetisim'in ihtiyaç duyduğu denetim izi hem de hangi onayların
-   rubber-stamping'le (içeriği incelemeden rutin onay verme) geçtiğini söyleyen
-   etiketli kümedir.
-
-Zamanla bozulan da bu sonuncusu. [Maddelerinin %99'unun onaylandığı bir onay kuyruğu
-kusursuz işleyen bir gözetim *de* olabilir, incelemeden verilen rutin onay *da*;
-tek başına onay oranı hangisi olduğunu söyleyemez.]{.hl} İyi hedeflenmiş bir kapı, iyi
-davranan bir ajanın önünde neredeyse her şeyi onaylamalıdır. İkisini ayıran ölçüm
-oran değil: bir hazırlık (staging) ortamında, kuyruğa yanlış olduğunu bildiğiniz
-etiketli maddeler yerleştirin ve hata türü başına kaç inceleyicinin
-yakaladığını ve incelemenin ne kadar sürdüğünü ölçün. Yakalıyorlarsa %99'luk onay oranı iyi haberdir;
-yakalamıyorlarsa elinizde üzerinde imza olan bir gecikme var. Reddetme oranını da
-izleyin — ani bir düşüş araştırılmaya değer — ama ondan bir sonuç çıkarmadan önce
-yerleştirilmiş hatalarla denetleyin.
-
-Rutin onayın ardındaki insan hatasının bir adı var: **otomasyon yanlılığı**
-(automation bias) — otomatik bir sistemin önerdiğini kabul etme ve ona karşı
-kanıt aramayı gevşetme eğilimi; üstelik tam da sistem genellikle haklı olduğu
-için. Bu, tembel inceleyicilerin kişisel kusuru değildir; iyi bir ajanın
-ürettiği yüksek onay oranıyla birlikte büyür. Yukarıdaki mekanizmaların —
-belirli çağrı, ham kanıt, yerleştirilmiş hatalar — önemli olmasının nedeni de,
-düzenlemelerin artık bu eğilimi adıyla anmasının nedeni de bu. AB Yapay Zekâ Yasası'nın 14. maddesi, kapsamındaki
-yüksek riskli sistemler için, gözetimle görevlendirilen kişilerin sistemin sınırlarını
-anlayabilmesini, çıktısına aşırı güvenme eğiliminin *farkında kalabilmesini*,
-bu çıktıyı yok sayabilmesini ya da tersine çevirebilmesini ve sistemi bir "durdur"
-düğmesi ya da benzeri bir yöntemle kesebilmesini öngörüyor. Sisteminizin
-yüksek riskli olup olmadığını ve bu yükümlülüklerin ne zaman uygulanacağını
-@sec-yonetisim ele alıyor; mühendislik her iki durumda da aynı.
-
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
-
-- Onay kuyruğuna yerleştirilen hatalı maddeler yan etkisiz olmalı; bu denetim
-  gerçek bir eylem üretmemeli.
-- Somut bir ürünün AB Yapay Zekâ Yasası'nın kapsamına girip girmediği ayrıca
-  değerlendirilir.
-:::
-
-## Acil durdurma düğmeleri ve olanı geri almak {#sec-korkuluklar-acil-durdurma}
-
-Yukarıdaki her şey önleyici. Bu kesim, önlemenin işe yaramadığı durumlar için;
-birbirine sık karıştırılan iki yarısı var.
-
-**Durdurmak.** Bir acil durdurma düğmesini (kill switch: sistemi ya da belirli
-yeteneklerini anında durduran mekanizma) sistemi yazmamış biri de gece üçte,
-yeni bir dağıtım yapmadan kullanabilmeli. Bu, bir kod değişikliği değil, bir
-çalışma zamanı bayrağı demek. Bayrak yeni eylemleri hemen reddetmeli; ama
-dağıtık bir sistemde kuyruktaki işler ve süren çağrılar bir bayrakla
-kendiliğinden durmaz, onlar için iptal davranışını ayrıca tanımlayın ve
-durdurma gecikmesini hazırlık ortamında ölçün. Düğme ayrıca farklı düzeylerde durdurabilmeli
-(granularity): tek bir aracı, tek bir ajanı, tek bir kiracıyı ya da her
-şeyi. Tek bir küresel düğme, insanların çekmekte
-tereddüt ettiği bir düğmedir ve gece üçte tereddüt arızanın kendisidir. Onu
-düzenli aralıklarla sınayın — sınanmamış bir acil durdurma düğmesi bir inançtır.
-
-**Geri almak.** Durdurmak, o ana kadar yapılmış kırk eylemi geri almaz; bunun
-mekanizması @sec-dagitim'teki telafi işlemleridir (compensating transactions):
-geri alınamaz her araç için mümkün telafi adımı ve onun sınırı, ya da telafinin
-olmadığına dair açık bir ifade. Telafi bir ters işlem değildir: gönderilmiş bir
-e-posta geri çekilemez; bir bildirim ya da hesabı kısıtlamak yalnızca etkisini
-azaltabilir. Bu listeyi yazmak rahatsız edicidir, ama yararlı bir
-rahatsızlıktır: "tersi yok" yazan satırlar, tam da en katı kapıya ihtiyaç duyan
-araçlardır.
-
-Sonra ajanların daha acil kıldığı sıradan işletme hijyeni: uyarmak yerine durduran,
-koşu başına ve kiracı başına bir bütçe tavanı; bir döngü sonlansın diye bir adım
-tavanı (@sec-dagitim); ve araç başına hız sınırları, çünkü "ajan 4.000 e-posta
-gönderdi" bir karar değil bir döngüdür.
-
-## Ajanlar için nöbet {#sec-korkuluklar-nobet}
-
-Ajanlar sıradan servislerin arızalanmadığı biçimlerde arızalanıyor ve uyarı
-kümesinin bunu yansıtması gerekiyor. Klasik sinyaller — hata oranı, gecikme,
-doygunluk — yerinde kalıyor; ama bir ajan kendinden emin biçimde yanlış şeyi
-yaparken hiçbiri alarm vermiyor.
-
-@sec-gozlemlenebilirlik'ün görünür kıldıklarından, birini uyandırmaya değenler:
-
-- bir tavanın üstünde, kiracı ve koşu başına **harcama hızı** — en hızlı
-  ilerleyen arıza ve saptanması en kolay olanı;
-- artan **adım tavanına takılmalar** — çoğu zaman bir döngüye işaret eder;
-- tek bir araçta **araç hata oranı** — sık görülen bir neden, haberiniz olmadan
-  bir bağımlılığın değişmesidir;
-- **onay kuyruğu derinliği**, çünkü durmuş bir kuyruk durmuş bir üründür;
-- iki yönde de oynayan **korkuluk tetiklenme oranı** — bir sıçrama bir saldırıya
-  ya da kötü bir dağıtıma, ani bir düşüş korkuluğun bozulduğuna işaret
-  edebilir;
-- **geri çevirme oranı** (refusal rate: modelin cevap vermeyi reddettiği
-  isteklerin payı; onay kuyruğundaki reddetme oranıyla karıştırmayın) — aynı
+- [ ] **Harcama hızı**, kiracı ve koşu başına, bir tavanın üstünde. En hızlı
+  ilerleyen arıza ve saptanması en kolay olanı.
+- [ ] **Adım tavanına takılmalarda artış.** Çoğu zaman bir döngüye işaret eder.
+- [ ] **Tek bir araçta hata oranı.** Sık bir neden, haberiniz olmadan bir
+  bağımlılığın değişmesi.
+- [ ] **Onay kuyruğu derinliği.** Durmuş bir kuyruk durmuş bir üründür.
+- [ ] **Korkuluk tetiklenme oranı, iki yönde.** Bir sıçrama bir saldırıya ya da
+  kötü bir dağıtıma, ani bir düşüş korkuluğun bozulduğuna işaret edebilir.
+- [ ] **Geri çevirme oranı** (refusal rate: modelin cevap vermeyi reddettiği
+  isteklerin payı; onay kuyruğundaki reddetme oranıyla karıştırmayın). Aynı
   sinyalin kullanıcı tarafından görünüşü.
 
-Bunlar anomali sinyalleri, tanı değil: nedenini trafik, sürüm, dağıtım ve
-örnek olaylarla karşılaştırarak araştırın.
+Bunlar anomali sinyalleri, tanı değil; nedeni trafik, sürüm, dağıtım ve örnek
+olaylarla karşılaştırarak arayın.
 
-Bir el kitabı, nöbetçi bir mühendisin ihtiyaç duyduğu sırayla dört soruyu
-cevaplamalı: nasıl durdururum, ne kadar kötü olduğunu nasıl anlarım, yaptığını
-nasıl geri alırım ve kime haber veririm. Sonuncusu bir formalite değil. Her
-ajan arızası bir kişisel veri ihlali değildir; el kitabı ihlal şüphesini kimin
-değerlendireceğini yazmalı. Ama bir ihlal söz konusuysa bildirim süreleri var
-ve süre, teşhis bitmeden işlemeye başlıyor. GDPR'ın 33. maddesine göre veri
-sorumlusu, ihlal kişilerin hakları için bir risk doğurmuyorsa bu yükümlülükten
-muaf olmak üzere, ihlali denetim makamına gereksiz gecikme olmaksızın ve
-mümkünse farkına varılmasından itibaren en geç 72 saat içinde bildirmeli; Kişisel Verileri Koruma Kurulunun 2019/10
-sayılı kararı da 6698 sayılı Kanun'un 12. maddesindeki "en kısa sürede"
-ifadesini, ihlalin öğrenilmesinden itibaren en geç 72 saat olarak yorumluyor.
-Somut bir olayın ihlal olup olmadığı ayrıca belirlenir. Haber verilecek tek yer makam da
-değil: GDPR'ın 34. maddesi, ihlal kişiler için yüksek risk doğuruyorsa ilgili
-kişilere de gecikmeden bildirim ister; Kurul kararı da etkilenen kişiler
-belirlendikten sonra onlara makul olan en kısa sürede bildirim yapılmasını
-öngörüyor. Daha geniş hukuki çerçeveyi @sec-yonetisim
-ele alıyor; el kitabı bu kararı kimin vereceğini adıyla yazmalı.
+Bir el kitabı (runbook), nöbetçi mühendisin ihtiyaç duyduğu sırayla dört soruyu
+cevaplamalı:
 
-## Test üreten postmortem'ler {#sec-korkuluklar-postmortem}
+1. **Nasıl durdururum?** Hangi bayrak, hangi düzeyde (araç, ajan, kiracı, her
+   şey), kim yetkili.
+2. **Ne kadar kötü?** Etkilenen konuşma, talep ve ödeme sayısını hangi sorgu
+   verir.
+3. **Yapılanı nasıl telafi ederim?** Araç başına telafi listesi, “tersi yok”
+   satırları dâhil.
+4. **Kime haber veririm?** Kişisel veri ihlali şüphesini kimin değerlendireceği,
+   adıyla.
 
-Ajan postmortem'lerinin (olay sonrası neden ve önlem incelemesi) tipik ve
-sıkıcı bir arıza kipi var: her bulgu
-"prompt'u iyileştir" olarak çıkıyor, belge dosyalanıyor ve aynı arıza sınıfı bir
-ay sonra geri geliyor.
+Sonuncusu bir formalite değil. Her ajan arızası bir kişisel veri ihlali
+değildir, ama bir ihlal söz konusuysa bildirim süreleri teşhis bitmeden
+işlemeye başlar. Yönlendirme için iki örnek (hukuki görüş değildir; 20 Aralık
+2026'da resmî metinlerden okundu):
 
-Çare, her bulgunun belgeden uzun ömürlü bir çıktı üretmesini şart koşmak;
-işe yarayan çıktı türleri birkaç tane:
+- GDPR'ın 33. maddesi, veri sorumlusunun ihlali denetim makamına gereksiz
+  gecikme olmaksızın ve mümkünse farkına varılmasından itibaren en geç 72 saat
+  içinde bildirmesini istiyor. İhlalin kişilerin hakları için bir risk
+  doğurmasının olası olmadığı durum bu yükümlülüğün dışında. 34. madde, ihlal kişiler için yüksek risk
+  doğuruyorsa ilgili kişilere de gecikmeden bildirim istiyor.
+- 6698 sayılı Kanun'un 12. maddesinin 5. fıkrası “en kısa sürede” bildirimi
+  öngörüyor. Kişisel Verileri Koruma Kurulu'nun 24.01.2019 tarihli ve 2019/10
+  sayılı kararı bunu, ihlalin öğrenilmesinden itibaren gecikmeksizin ve en geç
+  72 saat olarak yorumluyor; etkilenen kişilere de belirlenmelerinin ardından
+  makul olan en kısa sürede bildirim yapılmasını öngörüyor.
 
-- düzeltmeden önce başarısız olan, düzeltmeden sonra geçen bir **değerlendirme süiti vakası**
-  (@sec-uretim-degerlendirme, @sec-ajan-degerlendirme);
-- daha katı bir geri alınabilirlik sınıfına **yeniden sınıflandırılmış bir araç**;
-- bir prompt'ta rica edilen değil, **kodda zorunlu kılınmış bir sınır**;
-- yeni bir talimat değil, **ölçülmüş eşiği olan bir korkuluk**;
-- onu daha erken yakalayacak sinyal için bir **uyarı**.
-
-Tek başına "prompt'u iyileştir" bir çıktı değil: belirsiz kaldığında
-yanlışlanamaz ve pratikte sürüm takibi yapılmaz; @sec-uretim-degerlendirme, bir
-kapıdan geçmeden düzenlenen prompt'lara ne olduğunu ölçtü: kimsenin itiraz
-etmeyeceği bir sıra değişikliği, doğruluğu gözlenen koşu aralığının neredeyse
-altı katı kadar oynattı. Prompt değişikliği gerekiyorsa onu sürümleyin ve
-ilgili regresyon vakalarını kapıdan geçirin — o zaman bu listedeki ilk madde
-olur.
-
-Postmortem'in suçlamasız (blameless) olması burada da önemli ve somut bir
-nedeni var. Bir sistemin davranışı olasılıksal olduğunda doğru bulgu genellikle
-"sistem olası olmayan bir şey yaptı ve tasarımımız yapmayacağını varsaydı"dır — ve
-bu bir *tasarım* bulgusudur. Prompt'u onaylayan kişiyi arayan bir kültür bunun
-yerine kişiler hakkında bulgular elde eder ve aynı tasarımı yayına almayı
-sürdürür. Beklenmedik davranışı tek bir kişinin hatası olarak yazmayın; hangi
-tasarım varsayımının boşa çıktığını, eksik sınırı ve onu doğrulayacak testi
-kaydedin.
+Somut bir olayın ihlal olup olmadığı ayrıca belirlenir. Daha geniş hukuki
+çerçeve @sec-yonetisim'de; el kitabı bu kararı kimin vereceğini adıyla
+yazmalı.
 
 ## Sezgi kontrolleri {#sec-korkuluklar-sezgi}
 
-Her birini açmadan önce cevaplayın. Birincisi tüm bölümün dayandığı çerçeve;
-sonraki üçü ölçüme dayanıyor; son ikisi ise tüm panolar yeşil kalırken sessizce
-çürüyen gözetimle ilgili.
+Her kutuyu açmadan önce kararınızı bir cümleyle yazın. İlk dördü kişisel veri
+ölçümüne, sonraki üçü insan onayına, sonuncusu olaylardan öğrenmeye dayanıyor.
 
 ::: {.callout-note collapse="true"}
-## 1. Korkuluğunuz politika ihlallerinin %99'unu yakalıyor. Politika zorunlu kılınıyor mu?
+## 1. Korkuluğunuz politika ihlallerinin %99'unu yakalıyor. Politika zorunlu kılınmış olur mu?
 
-Bir sınır olarak hayır. %99 yakalama, sınanan örneklerdeki duyarlılıktır;
+Bir sınır olarak hayır. %99 yakalama, sınanan örneklerdeki recall'dur;
 uyarlamalı bir saldırgan karşısında bir izin kuralının yerine geçmez.
 
-Korkuluk kusurlu — genellikle olasılıksal — bir filtredir ve kasıtlı olarak
-geçmeye çalışan biri, çoğu
-zaman doğru olan bir bileşene karşı sınırsız deneme hakkı elde eder. Bu, kazara
-zararı azaltmak için iyidir — kullanıcıların yapıştırmaması gereken şeyler,
-modelin konudan sapması — ve bir sınır olarak işe yaramaz (@sec-ajan-guvenligi).
-
-Mimari sonuç: bir korkuluğun yeri bir izin sisteminin önüdür, asla yerine değil.
-Büyük bir iadeyi durduran tek şey genellikle fark eden bir sınıflandırıcıysa,
-sınır zorunlu kılınmıyordur. Onu kodda, modelin dışında zorunlu kılın.
+Korkuluk kusurlu ve genellikle olasılıksal bir filtredir; bilerek geçmeye
+çalışan biri çoğu zaman doğru olan bir bileşene karşı sınırsız deneme hakkı
+elde eder. Bu, kazara zararı azaltmak için yeterlidir, bir sınır olarak
+yetmez (@sec-ajan-guvenligi). Büyük bir para iadesini durduran tek şey onu
+genellikle fark eden bir sınıflandırıcıysa, tavan uygulanmıyordur. Tavanı
+para iadesi servisinin kodunda, modelin dışında zorunlu kılın.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -705,443 +1370,705 @@ sınır zorunlu kılınmıyordur. Onu kodda, modelin dışında zorunlu kılın.
 Bitmiş görünen sayı recall; dedektörün kullanılabilir olup olmadığına karar
 veren sayı precision.
 
-Bu sentetik derlemde on bir haneli bir düzenli ifade yerleştirilmiş 360 TC
-kimlik numarasının tamamını buldu — ve **900 isabetinin 540'ı (%60) TC kimlik
-numarası değildi**. Boşluksuz
-yazılmış Türk cep telefonu numaraları da on bir hane; sipariş
-referansları, takip kodları ve sayaç okumaları da öyle. İki tür yanlış pozitifi
-birbirinden ayırın, çünkü farklı şeylere mal oluyorlar. Bir *TC kimlik*
-dedektörünün yakaladığı bir telefon numarası yanlış türdür, ama genellikle yine
-de maskelemek isteyeceğiniz kişisel veridir. Bir sipariş referansı ise
-genellikle yakalamak istediğiniz şey değildir ve onu maskelemek destek akışını
-bozar. (Tanımlanabilir bir müşteriyle ilişkilendirilebilen bir referans kendisi
-de kişisel veri olabilir; dolayısıyla sentetik derlemin etiketleri gerçek trafik
-için bu soruyu karara bağlamaz.) Maskelemeyi bu dedektöre bağlarsanız destek
-çalışanının ihtiyaç duyduğu sipariş numarası da maskelenir; uyarıları ona
-bağlarsanız insanların zamanla görmezden gelebileceği bir uyarı elde
-edersiniz.
-
-%40'lık precision rakamı tuzak yoğunluğuna bağlı; tuzak yoğunluğu da sizin
-trafiğinizin bir özelliği. Yanlış pozitiflerin veri türünü ayrı etiketleyin ve
-yayına almadan önce kendi trafiğinizde kesinliği, duyarlılığı ve görev
+Bu sentetik derlemde on bir haneli bir düzenli ifade yerleştirilmiş 360 TCKN'nin
+tamamını buldu ve **900 isabetinin 540'ı (%60) TCKN değildi**. İki tür yanlış
+pozitifi ayırın, çünkü farklı şeylere mal oluyorlar. Bir *TCKN* dedektörünün
+yakaladığı telefon numarası yanlış türdür, ama genellikle yine de maskelemek
+isteyeceğiniz kişisel veridir. Bir takip numarası ise çoğu zaman maskelemek
+istemediğiniz şeydir ve onu maskelemek destek akışını bozar. (Belirli bir
+müşteriyle ilişkilendirilebilen bir referans kendisi de kişisel veri olabilir;
+sentetik derlemin etiketleri gerçek trafik için bu soruyu karara bağlamaz.)
+%40, tuzak yoğunluğuna bağlı ve tuzak yoğunluğu sizin trafiğinizin bir
+özelliği. Yayına almadan önce kendi trafiğinizde precision, recall ve görev
 başarısını birlikte ölçün.
 :::
 
 ::: {.callout-note collapse="true"}
 ## 3. Sağlama toplamını eklemek precision'ı %99'a çıkardı. Neye mal oldu?
 
-**15,3 puanlık recall'a — ve tam da en az kaybetmek isteyeceğiniz kayıtlara.**
+**15,3 puanlık recall'a ve tam da en az kaybetmek isteyeceğiniz kayıtlara.**
 
 Sağlama toplamı 360 yerleştirilmiş tanımlayıcının 305'ini buldu ve 305, yanlış
-yazılmamış olanların tam olarak sayısı. Recall kaybı yazım hatası oranına
-yaklaşık olarak değil, mekanik olarak eşit — çünkü buradaki her yazım hatası tek hanelik
-bir ikame ve bu sağlama toplamı onu her zaman yakalıyor; bu derlemde 55 hedef
-böyle bozulup elendi. Bir kişiye bağlı gerçek bir kayıtta yanlış yazılmış bir
-sayı da kişisel veri olabilir ve sıklıkla doğru numarayı içeren bir düzeltmeyle
-birlikte gelir; doğrulanmamış bir isabeti otomatik olarak düşürmeyin.
-
-Öyleyse doğrulamayı **filtrelemek için değil, güveni sıralamak için** kullanın.
-Doğrulanmış isabetler otomatik olarak maskelenir; doğrulanmamış örüntü
-isabetleri de maskelenir, güveni düşük olarak işaretlenir ve düşürülmek yerine
-incelenir. Bir bağlam kontrolü eklemek — sayının hemen önünde `TCKN` gibi bir
-etiket — kaybın çoğunu geri kazandırıyor, çünkü bu kontrol farklı kayıtlarda
-yanılıyor: birleşimde precision %99,1, recall %93,6.
+yazılmamış olanların tam sayısı. Buradaki her yazım hatası tek hanelik bir
+ikame ve sağlama toplamı onu her zaman yakalıyor; 55 hedef böyle elendi. Bir
+kişiye bağlı bir kayıtta yanlış yazılmış bir numara da kişisel veri olabilir ve
+çoğu zaman doğru numarayı içeren bir düzeltmeyle birlikte gelir. Doğrulamayı
+eleme için değil, güven sıralaması için kullanın; bir bağlam kontrolü eklemek
+kaybın çoğunu geri getiriyor (birleşim: precision %99,1, recall %93,6).
 :::
 
 ::: {.callout-note collapse="true"}
 ## 4. Aynı doğrulamayı her tanımlayıcı türüne uygulamalı mısınız?
 
-Hayır — ve kuralı somutlaştıran karşı örnek IBAN.
+Hayır. Kuralı somutlaştıran karşı örnek IBAN.
 
-Bu sentetik derlemde `TR` artı 24 rakam örüntüsü başka hiçbir şeyle
-çakışmadı ve 120 hedefin 120'sini buldu: **precision da recall da %100**.
-Bu, resmî IBAN biçiminin bir alt kümesi; gerçek trafikte örüntüyü yeniden
-değerlendirin. ISO 7064 mod-97
+Bu sentetik derlemde `TR` artı 24 rakam örüntüsü başka hiçbir şeyle çakışmadı
+ve 120 hedefin 120'sini buldu: precision da recall da %100. ISO 7064 mod-97
 kontrolünü eklemek precision'a **sıfır** katkı yaptı ve gerçek IBAN'ların
-**%12,5'ini** — hepsi yanlış yazılmış olanlar — attı.
-
-Örüntünün belirsiz olduğu yerde doğrulayın; olmadığı yerde doğrulamayın. Her
-yere aynı titizliği uygulamak ilkeli görünür ama burada saf kayıptır.
-Karşılaştırma için: rastgele on bir haneli bir rakam dizisi TCKN sağlama toplamını
-kabaca **100'de 1 kez** geçiyor.
+**%12,5'ini** attı; hepsi yanlış yazılmış olanlardı. Örüntünün belirsiz olduğu
+yerde doğrulayın, olmadığı yerde maskeleme için doğrulamayın. (Bu biçim resmî
+yazımın bir alt kümesi; gerçek trafikte örüntüyü yeniden değerlendirin.)
 :::
 
 ::: {.callout-note collapse="true"}
 ## 5. Onay kuyruğunuz kendisine ulaşanın %99'unu onaylıyor. Amaçlandığı gibi mi çalışıyor?
 
 Tek başına oran bunu söyleyemez. İyi hedeflenmiş bir kapı, iyi davranan bir
-ajanın önünde neredeyse her şeyi onaylamalıdır. Dolayısıyla %99 işleyen bir
-gözetim de olabilir, gözetim kılığına girmiş bir gecikme de.
+ajanın önünde neredeyse her şeyi onaylamalıdır; %99 işleyen bir gözetim de
+olabilir, gözetim kılığına girmiş bir gecikme de.
 
-Bir hazırlık kuyruğunda, yanlış olduğunu bildiğiniz yan etkisiz ve etiketli
-test çağrıları yerleştirin ve inceleyicilerin tür başına kaçını yakaladığını ve
-ne kadar sürdüğünü ölçün; üretimde sınarken gerçek eylemi engelleyen bir sınır
-kullanın. Kaçırıyorlarsa genellikle iki nedenden biri vardır. Ya
-kapı yanlış eylemlerin üzerindedir (hiç incelemeye ihtiyaç duymayan şeyleri
-onaylatır, bu da inceleyicilere tıklayıp geçmeyi öğretir — otomasyon yanlılığı)
-ya da inceleyicilerin
-bir şeyi reddetmek için ihtiyaç duydukları bilgi yoktur. İkincisi yaygın ve
-düzeltilebilir: onlara, ajanın gerçekte ne okuduğunun ve ne çağırdığının izi
-yerine, eylemi öneren modelin yazdığı bir özet gösteriliyor
-(@sec-gozlemlenebilirlik).
-
-Reddetme oranını temel bir metrik olarak izleyin, ama yerleştirdiğiniz
-hatalarla birlikte okuyun. Bu hatalar geçiyorsa kapının kapsamını düzeltin,
-sonuç yerine kanıt gösterin ve inceleyicilerin önüne bekleyen o belirli çağrıyı
-koyun — transkripti değil, `refund(order=14822, amount=780.50)`.
+Bir hazırlık kuyruğuna yanlış olduğunu bildiğiniz, yan etkisiz ve etiketli
+test çağrıları yerleştirin; onaylayıcıların tür başına kaçını yakaladığını ve
+ne kadar sürdüğünü ölçün. Kaçırıyorlarsa genellikle iki nedenden biri vardır:
+kapı yanlış eylemlerin üzerindedir ve onaylayıcılara tıklayıp geçmeyi öğretir
+ya da onaylayıcıların reddetmek için ihtiyaç duydukları bilgi yoktur. İkincisi
+yaygın ve düzeltilebilir: onlara ham iz yerine modelin yazdığı bir özet
+gösteriliyordur (@sec-gozlemlenebilirlik).
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Her postmortem bulgusu "prompt'u iyileştir" diyor. Sorun ne?
+## 6. Çalışan TR-42 için 780,50 TL'lik para iadesini onayladı. Ajan aynı sipariş için 1.250 TL önerirse onay geçerli mi?
 
-Belgeden hiçbir şey uzun yaşamıyor, dolayısıyla aynı arıza sınıfı geri geliyor.
+Hayır. Onay araç adına değil, parametrelerin özetine bağlı: eylem, sipariş,
+tutar ve neden. Tutar değişince özet değişir (kodda `8a9f1ec01e` →
+`8c67a854bb`) ve servis yeniden `ONAY_GEREKLI` döndürür. Güncel kapsam
+onaylayıcıya yeniden gösterilir ve yeni bir karar alınır. Eski onayı “aynı
+sipariş” diye yeni çağrıya taşımak, onaylayıcının görmediği bir şeyi
+onaylatmaktır.
+:::
 
-Her bulgunun kalıcı bir çıktı üretmesini şart koşun: düzeltmeden önce başarısız olan,
-düzeltmeden sonra geçen bir değerlendirme vakası, daha katı bir geri alınabilirlik sınıfına taşınmış
-bir araç, bir prompt'ta rica edilen değil kodda zorunlu kılınmış bir sınır,
-ölçülmüş eşiği olan bir korkuluk ya da onu daha erken yakalayacak sinyal için bir
-uyarı.
+::: {.callout-note collapse="true"}
+## 7. Kargo kaydı “teslim edildi”, müşteri “paket bende yok” diyor. Ajan ne yapmalı?
 
-Belirsiz bir "prompt'u iyileştir" yanlışlanamaz ve @sec-uretim-degerlendirme
-kapısız prompt düzenlemesinin neden riskli olduğunu da ölçtü: bir prompt'un kurallarını hiçbir şey ekleyip
-çıkarmadan yeniden sıralamak bile doğruluğu gürültü tabanının neredeyse altı
-katı kadar oynattı. Prompt düzenlemelerine bir belgeye yazılmış bir niyet değil,
-bir kapı gerekir: hangi hata örüntüsünün hangi metin değişikliğiyle
-düzeltileceğini, hangi regresyon vakasıyla ölçüleceğini ve kapı eşiğini yazın.
+Çelişkiyi kayda almalı ve gerekirse vakayı insana aktarmalı. Kendiliğinden
+iade ya da ödeme başlatmamalı.
+
+Ajan müşteriye bir iade talebi açmayı önerebilir; talep ancak müşteri
+parametreleri görüp onayladıktan sonra açılır ve iptal edilebilir. Para iadesi
+ise ajanın aracı değildir; ajan yalnızca öneri yazar. Para iadesi servisi
+çelişkiyi görür ve tutar tavanın altında olsa bile insan onayı ister. Hangi
+tarafın haklı olduğuna karar vermek ajanın işi değildir; işi, çelişkiyi
+kanıtıyla birlikte doğru kişiye taşımaktır.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Her postmortem bulgusu “prompt'u iyileştir” diyor. Sorun ne?
+
+Belgeden hiçbir şey uzun yaşamıyor; aynı arıza sınıfı geri geliyor.
+
+Her bulgunun kalıcı bir çıktı üretmesini şart koşun. Bu, düzeltmeden önce
+başarısız olan ve sonra geçen bir değerlendirme vakası olabilir. Daha katı bir
+sınıfa taşınmış bir araç, kodda zorunlu kılınmış bir sınır, ölçülmüş eşiği
+olan bir korkuluk ya da olayı daha erken yakalayacak bir uyarı da olabilir. Kapısız prompt
+düzenlemesinin neden riskli olduğunu @sec-uretim-degerlendirme ölçtü: kuralları
+hiçbir şey ekleyip çıkarmadan yeniden sıralamak bile doğruluğu gürültü
+tabanının neredeyse altı katı kadar oynattı. Prompt değişikliği de sürümlenip
+bir regresyon vakasıyla kapıdan geçmeli.
 :::
 
 ## Mülakat soruları {#sec-korkuluklar-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, çoğu ise bu bölümün sentetik ölçümü, insan gözetimi ve
-ilgili düzenlemeler üzerine yazıldı; hiçbiri belirli bir şirkete atfedilmiyor.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları @sec-metin-veri'de
+tanıtılan iki açık kaynakla (Chip Huyen'in *Introduction to Machine Learning
+Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+sentetik ölçümünden; TR-42 vakası temsilî.
+
+::: {.callout-note collapse="true"}
+## 1. Korkuluk ile güvenlik sınırı arasındaki fark nedir? Gündelik bir örnekle anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Kazara zararı kasıtlı saldırıdan ayırmak ve bunun
+mimarideki karşılığını söylemek.
+
+**İdeal cevap.** Bir apartmanın merdiven korkuluğu düşmeyi azaltır; kapıdaki
+kilit ise içeri girmeye çalışan birine karşıdır. Korkuluğa tırmanan biri
+düşebilir, korkuluk bunu engellemeyi vaat etmez. Yazılımda da korkuluk, normal
+davranan bir sistemden çıkan kazara zararı azaltan, genellikle olasılıksal bir
+filtredir: bir kişisel veri dedektörü, bir konu sınıflandırıcısı. Güvenlik
+sınırı ise model ne derse desin çalışma zamanının uyguladığı yetki kuralıdır:
+para iadesi servisindeki tavan. Korkuluk izin sisteminin önünde durur, yerini
+almaz. Dedektörün hata oranını ve sınırın kapsamını ayrı ayrı sınarım.
+
+**Sık yapılan hata.** “%99 yakalıyor” diye bir sınıflandırıcıyı yetki kontrolü
+yerine koymak.
+
+**Takip sorusu.** Belirlenimci bir kural (TCKN sağlama toplamı) sınır mıdır?
+*Beslediği karara bağlı. Maskeleme kararını besliyorsa korkuluktur; kesin
+olması da hatasız olduğu anlamına gelmez.*
+
+**Gerçek hayatta.** Güvenlik incelemesinde “bu kontrol neyi durdurur” sorusuna
+iki ayrı satırla cevap verilir: kaza için korkuluk, saldırı için yetki sınırı.
 :::
 
-### Katmanı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Türkçe destek mesajlarında TC kimlik numaralarını nasıl saptarsınız? · *Orta · uygulama*
 
-**S: Bir korkuluk ile bir güvenlik denetimi arasındaki fark nedir?**
+**Ölçülen yetkinlik.** Örüntü, doğrulama ve bağlamı birlikte düşünüp iki hata
+türünü ayrı ölçmek.
 
-Fark hasımda. Korkuluk, normal davranan bir sistemden çıkan zararı azaltır —
-alışılmadık girdiler, kayma, uç durumlar — ve kusurlu, genellikle olasılıksal
-bir filtredir;
-dolayısıyla onu kasıtlı olarak aşmaya çalışan biri, çoğu zaman doğru olan bir
-şeye karşı çoğu zaman tekrar tekrar deneme fırsatı bulur. Bir güvenlik denetimi,
-doğru uygulandığında buna karşı dayanır. Pratikteki karşılığı: korkuluklar izin
-sistemlerinin önüne gider, asla yerine değil; yüksek etkili eylemlerin iznini
-modelin dışındaki servis zorunlu kılar. Dedektörün hata oranını ve yetki
-sınırının kapsamını ayrı ayrı sınayın.
+**İdeal cevap.** Çakışmayla başlarım: boşluksuz yazılmış bir cep numarası da on
+bir hane. Bu bölümün sentetik derleminde yalnızca örüntüyle recall %100,
+precision %40'tı. Sağlama toplamını eklemek precision'ı %99'a çıkarıyor ama
+recall'u 15,3 puan düşürüyor; düşenler yanlış yazılmış ama hâlâ kişisel veri
+olan tanımlayıcılar. Bu yüzden sağlama toplamını güven sıralaması için
+kullanırım ve yakındaki bir etiketi arayan bir bağlam kontrolü eklerim; iki
+sinyal farklı kayıtlarda yanılıyor ve birleşim %93,6 recall'da %99,1
+precision veriyor. Sonra kapsamadıklarını söylerim: adların ve adreslerin
+kontrol basamağı yok, NER gibi yöntemler gerekir. Gerçek trafikte yeniden
+ölçerim.
 
-**S: Türkçe destek mesajlarında TC kimlik numaralarını nasıl saptardınız?**
+**Sık yapılan hata.** Yalnızca recall raporlamak ya da sağlama toplamını
+sessiz bir filtre olarak kullanmak.
 
-Çakışmayla başlayın: boşluksuz yazılmış bir Türk cep numarası on bir hane, bir
-TCKN de öyle; dolayısıyla bu sentetik derlemde yalnızca örüntüyle recall %100
-iken precision %40'tı — gerçek Türkçe trafikte ayrıca ölçün. Yayımlanmış sağlama toplamını ekleyin, precision %99'a çıkıyor — ama
-recall 15 puan düşüyor ve düşürülenler, hâlâ kişisel veri olan yanlış yazılmış
-tanımlayıcılar. Öyleyse sağlama toplamını filtrelemek için değil, sıralamak için
-kullanın ve yakındaki bir etiketi arayan bir bağlam kontrolü ekleyin; bu kontrol
-farklı kayıtlarda yanılır: birleşim %93,6 recall'da %99,1 precision'a ulaştı.
-Sonra hiçbirinin kapsamadığını belirtin — adların ve adreslerin kontrol basamağı
-yok, bunlar için NER gibi yöntemler gerekiyor.
+**Takip sorusu.** Birleşim kuralı precision'ı düşürebilir mi? *Evet. Birleşim
+recall'u düşüremez, ama iki dedektörün yanlış pozitiflerini birlikte devralır;
+precision iki yönde de değişebilir.*
 
-**S: Hangi ajan eylemlerinin insan onayı gerektirdiğine nasıl karar verirsiniz?**
+**Gerçek hayatta.** Dedektör yapılandırmaları tür bazında precision ve recall
+tablosuyla, yanlış pozitiflerin türlere göre dökümüyle birlikte incelenir.
+:::
 
-İki eksene göre: veri ve eylem yetkisi ile geri alınabilirlik; prompt'ta değil
-araç tanımında sınıflandırarak, böylece hiçbir girdi onu ikna yoluyla
-kaldıramaz. Hiçbir durumu değiştirmeyen eylemler
-kütüklenir; çabayla
-geri alınabilir eylemler belgelenmiş bir geri alma yolu gerektirir; geri
-alınamaz ama sınırlı eylemler bir eşiğin üstünde onaylanır; geri alınamaz ve
-sınırsız eylemler varsayılan olarak reddedilir. İşi yapan çizgi sınırlıya karşı
-sınırsız ve kodda kontrol edilen bir sayı — 50 avronun altında iade yapabilen bir
-ajan, her tutarda iade yapabilen bir ajandan farklı bir sistem.
+::: {.callout-note collapse="true"}
+## 3. Maskeleme ürünü bozdu: ajan ve çalışan siparişleri bulamıyor. Ne yaparsınız? · *Orta · hata ayıklama*
 
-### Bir tane işletip işletmediğinizi sınayanlar
+**Ölçülen yetkinlik.** Precision sorununu maskelemenin yıkıcılığından ayırmak.
 
-**S: Maskelemeniz ürünü bozdu — ajanlar artık siparişleri bulamıyor. Düzeltin.**
+**İdeal cevap.** İki sorunu ayırırım. Birincisi precision: maskelenenlerin ne
+kadarının gerçekten aradığımız tanımlayıcı olduğunu ölçerim; on bir haneli bir
+düzenli ifadede isabetlerin %60'ı TCKN değildi. Bunların bir kısmı (telefon
+numaraları) yine kişisel veri olabilir; neyin maskeleneceğine veri türüne ve
+bağlama göre karar veririm. İkincisi yıkıcılık: sabit etiket yerine geri
+döndürülebilir tokenleştirme koyarım; model `[DIZI_1]` görür, kargo aracı onu
+güvenilir sınırın içinde çözer. Sonra yeni riski söylerim: eşleme deposu artık
+asıl hassas varlık.
 
-Burada birbirinden ayrılması gereken iki problem var. Precision: maskelediğinizin ne kadarının
-yakalamak istediğiniz tanımlayıcı olmadığını ölçün — on bir haneli bir düzenli
-ifadede isabetlerin %60'ı TCKN değildi. Bunların bir kısmı, örneğin telefon
-numaraları, yine de kişisel veridir; neyin maskeleneceğine veri türüne ve
-bağlama göre karar verin. Ve yıkıcılık: maskelemenin yerine geri döndürülebilir tokenleştirme
-koyun; böylece model `[TCKN_1]` görürken araçlar token'ları güvenilir sınırın
-içinde değerlere çözsün. Sonra insanların gözden kaçırdığı şeyi söyleyin —
-artık asıl hassas varlık token eşlemesidir; ona uygun saklama ve erişim
-denetimleri gerekir ve transkriptlerle birlikte sızmasının etki kapsamını —
-birden çok konuşmayı birbirine bağlama riski dâhil — ayrıca değerlendirin.
+**Sık yapılan hata.** Dedektörü kapatmak. Precision'ı düzeltmek yerine
+korkuluğu tümden kaldırmak, kaçan her kimlik numarasını kütüğe bırakır.
 
-**S: Saat gece üç ve bir ajan döngüye girip bütçe yakıyor. Ne yaparsınız?**
+**Takip sorusu.** Hangi tutamaklar hiç çözülmemeli? *Görev için gerekmeyenler:
+destek akışında TCKN'ye kimsenin ihtiyacı yok, o tutamak destek rolü için hiç
+açılmaz.*
 
-Bir el kitabı sırayla dört soruyu cevaplar: nasıl durdurulur, ne kadar kötü,
-nasıl geri alınır ve kime söylenir. Durdurmak bir dağıtım değil bir çalışma
-zamanı bayrağıdır ve farklı düzeylerde durdurabilmelidir — bir araç, bir kiracı, her şey — çünkü tek
-bir küresel düğme insanların çekmekte tereddüt ettiği bir düğmedir. Yeni
-eylemler, sıradaki işler ve süren çağrılar için durdurma davranışını ayrı ayrı
-ölçün; bir bayrak süren işleri kendiliğinden durdurmayabilir. Geri almak,
-önceden yazılmış telafi işlemi listesidir; tersi olmadığını söyleyen satırlar
+**Gerçek hayatta.** Maskeleme değişikliği, görev başarısı (sipariş bulundu mu)
+ve kaçak testleriyle birlikte yayına alınır.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. Maskeleme geri alınabiliyorsa neyi korursunuz? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Takma adlandırmanın yarattığı yeni hassas varlığı ve
+denetim noktasını görmek.
+
+**İdeal cevap.** Eşleme tablosunu korurum. Ayrı bir depoda, ayrı yetkiyle
+tutarım; model ona erişemez. Geri açma işlemini rol ve görevle sınırlarım:
+kargo aracı takip numarasını açabilir, destek rolü kimlik numarasını açamaz.
+Her geri açmayı kim, hangi tutamak, hangi görev için diye kaydeder ve gereksiz
+geri açmaları denetlerim. Tutamakları konuşma kapsamında ve rastgele üretirim
+ki konuşmalar arasında bir kişiyi bağlayan bir anahtara dönüşmesinler. Saklama
+süresini ve silmeyi eşleme için de tanımlarım.
+
+**Sık yapılan hata.** Tokenleştirmeyi anonimleştirme sanmak; eşleme
+durdukça veri hâlâ kişisel veridir.
+
+**Takip sorusu.** Tutamağı değerin hash'i yapmak neden kötü? *Aynı değer her
+konuşmada aynı tutamağı alır; tutamak kişinin konuşmalarını birbirine bağlayan
+bir tanımlayıcı olur.*
+
+**Gerçek hayatta.** Bir silme talebi eşleme deposuna da ulaşmalıdır;
+@sec-yonetisim-kvkk bunu ilgili kişi hakları açısından ele alıyor.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Sınıflandırıcınızın yanlış pozitif oranı %1. Küçük görünüyor; neden olmayabilir? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Taban oran etkisini hesaplamak.
+
+**İdeal cevap.** Yanlış pozitif oranı bütün meşru trafikle çarpılır. Bir
+milyon isteğin %0,1'i ihlalse ve sınıflandırıcı %90 recall ile %1 yanlış
+pozitif oranına sahipse, 900 gerçek ihlale karşı 9.990 meşru isteği engeller.
+Engellenenlerin yalnızca %8,3'ü ihlal. Bu sayılar varsayımsal; ama aynı etki
+kişisel veri ölçümündeki %40 precision'ı da üretiyor. Kararı, iki sayıyı da
+görerek ve zararın şiddetine göre veririm: güveni yüksek isabeti engeller,
+sınırdakini insana ya da açıklayıcı bir soruya yönlendiririm.
+
+**Sık yapılan hata.** Yanlış pozitif oranını precision sanmak.
+
+**Takip sorusu.** İhlal oranı %10 olsaydı? *Aynı sınıflandırıcı 9.000 ihlale
+karşı 9.000 meşru isteği engeller; precision kabaca %50'ye çıkar.*
+
+**Gerçek hayatta.** Engelleme eşiği, ürün sahibinin önüne iki sayı birlikte
+konarak seçilir; itiraz yolu yanlış pozitif örneklerini biriktirir.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Hangi ajan eylemlerinin insan onayı gerektirdiğine nasıl karar verirsiniz? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Geri alınabilirliği ve yetkiyi araç düzeyinde
+sınıflandırmak.
+
+**İdeal cevap.** İki eksende: geri alınabilirlik ile veri ve eylem yetkisi.
+Sınıfı prompt'a değil araca yazarım. Durum değiştirmeyen okumalar
+(`siparis_bul`, `gonderi_kontrol`) yetki denetimi ve kütükle çalışır. Çabayla
+geri alınabilir yazmalar (`iade_talebi_ac`) kullanıcı onayı ve idempotency
+anahtarı ister. Geri alınamaz ama sınırlı eylemler (tavan altındaki para
+iadesi) servis kuralıyla, tavanın üstünde ya da çelişkide insan onayıyla
+yürür. Geri alınamaz ve sınırsız eylemler varsayılan olarak reddedilir. İşi
+yapan çizgi sınırlı ile sınırsız arası ve bu, kodda denetlenen bir sayı.
+
+**Sık yapılan hata.** Her yazma işlemini aynı onaya bağlamak; onaylayıcılar
+tıklayıp geçmeyi öğrenir.
+
+**Takip sorusu.** İşlem başına tavan yeter mi? *Hayır; birçok küçük iade
+toplamda tavanı aşar. Sipariş, müşteri ve gün başına toplam tavan ve
+tekilleştirme gerekir.*
+
+**Gerçek hayatta.** Yeni bir araç en katı sınıfla yayına girer; gevşetmek bir
+inceleme kararıdır.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. İnsan onayı ne zaman anlamsızlaşır? · *İleri · senaryo*
+
+**Ölçülen yetkinlik.** Gözetimin biçimsel olarak var olup işlevsel olarak
+çürüdüğü durumları tanımak.
+
+**İdeal cevap.** Onaylayıcı etkiyi göremiyorsa (transkript ya da modelin özeti
+gösteriliyorsa), her adımda aynı uyarıyla karşılaşıyorsa, reddetmek
+onaylamaktan zahmetliyse ve onay parametrelere bağlı değilse. Bunun bir adı
+var: otomasyon yanlılığı; ajan genellikle haklı olduğu için büyür. Kapıyı
+yüksek etkili ve değişen işlemlere daraltırım, ekrana eylemi, kapsamı, geri
+alınabilirliği ve ham kanıtı koyarım. Sonra kuyruğa yerleştirilmiş, yan
+etkisiz hatalı maddelerle onaylayıcıların neyi yakaladığını ölçerim; onay
+oranına tek başına bakmam.
+
+**Sık yapılan hata.** %99 onay oranını tek başına başarı ya da başarısızlık
+saymak.
+
+**Takip sorusu.** Yerleştirilmiş hatalar üretimde nasıl sınanır? *Gerçek
+eylemi engelleyen bir sınırla: test maddesi onaylansa da yürütülmez,
+yalnızca kaydedilir.*
+
+**Gerçek hayatta.** Onay kayıtları denetim kaydına yazılır ve periyodik olarak
+yerleştirilmiş maddelerle kalibre edilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Onay verildikten sonra hedef sipariş ya da tutar değişirse ne olmalı? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Onayı parametrelerin özetine bağlamak ve tek kullanımlık
+kılmak.
+
+**İdeal cevap.** Önceki onay yeni işleme taşınmaz. Onay, eylemin ve
+parametrelerin (sipariş, tutar, neden) özetine bağlıdır; biri değişirse özet
+değişir ve servis `ONAY_GEREKLI` döndürür. Güncel kapsam onaylayıcıya yeniden
+gösterilir, yeni karar alınır. Onay tek kullanımlıktır; aynı parametrelerle
+yeni bir istek ikinci ödemeyi açamaz. Aynı isteğin yeniden denemesi ise aynı
+`istek_kimligi` ile ilk kararı döndürür.
+
+**Sık yapılan hata.** Onayı araç adına ya da oturuma bağlamak (“bu konuşmada
+para iadesi onaylı”).
+
+**Takip sorusu.** Tutar kuruş cinsinden neden tam sayı? *Kayan nokta
+gösterimindeki küçük farklar aynı tutara farklı özet ürettirebilir.*
+
+**Gerçek hayatta.** Ödeme akışlarında onay ekranı parametreleri gösterir ve
+denetim kaydı hangi özetin kim tarafından onaylandığını tutar
+(@sec-yonetisim-denetim).
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Gece üç: bir ajan döngüye girip bütçe yakıyor. Ne yaparsınız? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Durdurma, etki ölçümü, telafi ve bildirimi sırayla
+yürütmek.
+
+**İdeal cevap.** El kitabı dört soruyu sırayla cevaplar: nasıl durdurulur, ne
+kadar kötü, nasıl telafi edilir, kime haber verilir. Durdurmak bir dağıtım
+değil, bir çalışma zamanı bayrağıdır ve farklı düzeylerde çalışır: bir araç,
+bir kiracı, her şey. Yeni eylemler, kuyruktaki işler ve süren çağrılar için
+durdurma davranışını ayrı ayrı bilirim; bir bayrak süren işi kendiliğinden
+durdurmayabilir. Telafi, önceden yazılmış listedir; “tersi yok” satırları
 dâhil. Haber vermek önemlidir, çünkü kişisel veri ihlallerinde bildirim süresi
 teşhis bitmeden işlemeye başlar.
 
-**S: Bir model yükseltmesinden sonra korkuluklarınızın hâlâ çalıştığını nasıl bilirsiniz?**
+**Sık yapılan hata.** Durdurmayı geri almak sanmak; durdurmak yapılmış kırk
+eylemi geri getirmez.
 
-Her birini, zor vakalardan oluşan etiketli bir kümesi olan bir sınıflandırıcı
-olarak ele alın ve tıpkı bir hakemi denetler gibi her model ya da prompt
-değişikliğinde precision ve recall'u yeniden ölçün. Sonra iki üretim sinyalini
-iki yönde de izleyin: korkuluk tetiklenme oranı ve geri çevirme oranı. Bir
-sıçrama bir saldırıya ya da kötü bir dağıtıma, ani bir düşüş ise korkuluğun
-sessizce devre dışı kaldığına işaret edebilir — bunu hiçbir hata oranı size
-göstermez; ama bir sonuca varmadan önce değişimi trafik ve sürüm
-değişiklikleriyle karşılaştırın.
+**Takip sorusu.** Tek bir küresel düğme neden kötü? *İnsanlar çekmekte
+tereddüt eder; gece üçte tereddüt arızanın kendisidir.*
 
-## 2026 alet çantası {#sec-korkuluklar-araclar}
+**Gerçek hayatta.** Düğme hazırlık ortamında düzenli olarak çekilir ve
+durdurma gecikmesi ölçülür.
+:::
 
-Ölçüm hiç üçüncü taraf kütüphane kullanmadı — amaç, zor kısımların sağlama
+::: {.callout-note collapse="true"}
+## 10. Bir model yükseltmesinden sonra korkuluklarınızın hâlâ çalıştığını nasıl bilirsiniz? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Korkuluğu bir sınıflandırıcı gibi sürekli ölçmek.
+
+**İdeal cevap.** Her korkuluğu, zor vakalardan oluşan etiketli bir kümesi olan
+bir sınıflandırıcı gibi ele alırım ve her model ya da prompt değişikliğinde
+precision ve recall'u yeniden ölçerim. Üretimde iki sinyali iki yönde izlerim:
+korkuluk tetiklenme oranı ve geri çevirme oranı. Bir sıçrama bir saldırıya ya
+da kötü bir dağıtıma, ani bir düşüş korkuluğun sessizce devre dışı kaldığına
+işaret edebilir; bunu hiçbir hata oranı göstermez. Sonuca varmadan önce
+değişimi trafik ve sürüm değişiklikleriyle karşılaştırırım.
+
+**Sık yapılan hata.** Tetiklenme oranındaki düşüşü iyi haber saymak.
+
+**Takip sorusu.** Korkuluk bir LLM hakemi ise ne değişir? *Hakemin kendisi de
+sürümlenir ve aynı etiketli kümeyle ölçülür (@sec-llm-degerlendirme).*
+
+**Gerçek hayatta.** Korkuluk regresyon kümesi değerlendirme kapısının parçası
+olur (@sec-uretim-degerlendirme).
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Kişisel veri maskelemesi için birleşim kuralını seçtiniz. Hangi karşı örnek kararınızı değiştirir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Bir kararı, onu tersine çevirecek koşulla birlikte
+savunmak.
+
+**İdeal cevap.** Seçimim iki hatanın bedel oranına dayanıyor. Bu derlemde
+birleşim 23 TCKN kaçırıp 3 gereksiz maske yapıyor; yalnızca örüntü hiç
+kaçırmıyor ama 540 gereksiz maske yapıyor. Kaçırmanın bedeli gereksiz maskenin
+537 / 23 ≈ 23,3 katını aşarsa örüntü daha ucuz olur. Üç karşı örnek kararımı
+değiştirir. Birincisi, kaçan bir kimlik numarasının sözleşme ya da mevzuat
+açısından çok pahalı olduğu bir kanal. İkincisi, maskeleme geri
+döndürülebilir olduğu için gereksiz maskenin bedelinin neredeyse sıfıra
+indiği bir düzen. Üçüncüsü, tuzakların çoğunun zaten maskelenmesi gereken
+telefon numarası olduğu bir trafik. Bunlardan biri varsa
+örüntü + geri döndürülebilir maskeleme + güven sıralamasına geçerim. Eşiği
+kendi trafiğimde yeniden hesaplarım.
+
+**Sık yapılan hata.** Precision ve recall'a bakıp kuralı bedel yazmadan
+seçmek.
+
+**Takip sorusu.** Gereksiz maske, kaçırmanın 60 katı pahalıysa? *Bu derlemde
+bağlam kuralı kazanır (eşik 52,3); ama 180 kaçan TCKN'yi kabul etmek
+gerekir.*
+
+**Gerçek hayatta.** Bedel oranı ürün, hukuk ve destek ekibiyle birlikte
+yazılır; eşik o orandan türetilir.
+:::
+
+## Bu uygulama için araç seçimi {#sec-korkuluklar-araclar}
+
+Ölçüm hiç üçüncü taraf kütüphane kullanmadı. Amaç, zor kısımların sağlama
 toplamı aritmetiği ile derlem tasarımı olduğunu ve ikisinin de standart
-kütüphaneyle yapılabildiğini göstermekti. İkinci tablo kişisel veri saptama ve maskelemeden (iki Presidio
-paketi) başlayıp genel tarayıcılar, güvenlik sınıflandırıcıları ve politika
-çerçevelerinden geçerek kırmızı takım çalışmasına (son satır) uzanıyor.
+kütüphaneyle yapılabildiğini göstermekti.
 
 | kütüphane | kullanılan sürüm | burada ne işe yarıyor |
 |:--|:--|:--|
-| Python standart kütüphanesi | 3.14.5 | `re`, `random` ve tam sayı aritmetiği; kişisel veri ölçümünün tamamı |
+| Python standart kütüphanesi | 3.14.5 (ölçüm), 3.13.13 (bu revizyondaki kodlar) | `re`, `random`, `hashlib`, `json` ve tam sayı aritmetiği; kişisel veri ölçümünün ve iki örnek kodun tamamı |
 
-: Bu sayıların geldiği yığın. Hiçbir üçüncü taraf bağımlılığı yok
-{tbl-colwidths="[30,16,54]"}
+: Bu sayıların geldiği yığın; üçüncü taraf bağımlılık yok
+{tbl-colwidths="[30,24,46]"}
 
-Yukarıda kullanılmayan ama bilinmesi yararlı araçlar:
+Bölümde kullanılmayan ama işleve göre başvurabileceğiniz paketler:
 
-| proje | sürüm | ne zaman başvurursunuz |
-|:--|:--|:--|
-| `presidio-analyzer` | 2.2.366 | Microsoft'un tanıyıcı, bağlam güçlendirme ve sağlama toplamı doğrulayıcısı bileşenleri sunan kişisel veri saptama çerçevesi; Türkçe tanımlayıcıları, bağlam kurallarını ve geri döndürülebilir işlemi seçtiğiniz sürümde ve kendi verinizde doğrulayın |
-| `presidio-anonymizer` | 2.2.366 | maskeleme yarısı, saptanan varlıkların geri döndürülebilir şifrelenmesi dâhil |
-| `llm-guard` | 0.3.16 | bir girdi ve çıktı tarayıcıları paketi — kişisel veri, prompt enjeksiyonu, toksisite, sırlar — bir çerçeve yerine bir başlangıç kümesi istediğinizde |
-| Llama Guard 4 | 12B | Meta'nın prompt'lar ve cevaplar için güvenlik sınıflandırıcısı (kütüphane değil, bir model); dil listesini kendi trafiğinizle karşılaştırın |
-| `nemoguardrails` | 0.24.1 | NVIDIA'nın programlanabilir rayları; prompt metni yerine akışlar olarak ifade edilmiş diyalog düzeyinde politika |
-| `guardrails-ai` | 0.11.0 | arıza hâlinde otomatik yeniden sormayla yapılandırılmış çıktı üzerinde doğrulayıcılar; @sec-cozumleme'le birlikte düşünülmeli |
-| `detoxify` | 0.5.4 | küçük bir toksisite sınıflandırıcısı; model çağrısı gerektirmeyen ucuz bir çıktı tarayıcısı olarak yararlı |
-| `pyrit` | 1.1.0 | Microsoft'un kırmızı takım aletleri; korkuluklarınızın neyi kaçırdığını başkasından önce böyle öğrenirsiniz (@sec-ajan-guvenligi) |
+| işlev | proje | sürüm | ne zaman başvurursunuz |
+|:--|:--|:--|:--|
+| kişisel veri saptama | `presidio-analyzer` | 2.2.366 | tanıyıcı, bağlam güçlendirme ve sağlama toplamı doğrulayıcısı bileşenleri olan çerçeve. Microsoft'ta başladı, Aralık 2026 itibarıyla `data-privacy-stack` altında sürdürülüyor. Türkçe tanımlayıcıları ve bağlam kurallarını kendi verinizde doğrulayın |
+| maskeleme | `presidio-anonymizer` | 2.2.366 | değiştirme, karartma, maskeleme ve geri döndürülebilir şifreleme (`encrypt` / `decrypt`) operatörleri |
+| girdi ve çıktı tarama | `llm-guard` | 0.3.16 | kişisel veri, prompt enjeksiyonu, toksisite ve sırlar için tarayıcı paketi; son sürüm Mayıs 2025, bakım durumunu kontrol edin |
+| politika sınıflandırıcı | Llama Guard 4 | 12B | prompt ve cevaplar için güvenlik sınıflandırıcısı (kütüphane değil, model); dil listesini kendi trafiğinizle karşılaştırın |
+| diyalog akışı politikası | `nemoguardrails` | 0.25.0 | prompt metni yerine akışlar olarak yazılan, programlanabilir “raylar” [@rebedea2023nemo] |
+| yapılandırılmış çıktı doğrulama | `guardrails-ai` | 0.11.0 | arıza hâlinde yeniden sormayla doğrulayıcılar; @sec-cozumleme ile birlikte düşünün |
+| ucuz toksisite taraması | `detoxify` | 0.5.4 | model çağrısı gerektirmeyen küçük bir sınıflandırıcı |
+| kırmızı takım | `pyrit` | 1.2.1 | korkuluklarınızın neyi kaçırdığını başkasından önce öğrenmek için saldırı otomasyonu (@sec-ajan-guvenligi) |
 
-: Daha geniş ekosistem; sürümler 3 Kasım 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,12,64]"}
+: İşleve göre ekosistem; sürümler 20 Aralık 2026'da PyPI'de kontrol edildi
+{tbl-colwidths="[18,20,10,52]"}
+
+Seçim için kısa bir kural: önce işlevi adlandırın (saptama mı, maskeleme mi,
+politika mı, doğrulama mı), sonra paketi seçin. Hiçbir paket Türkçe
+tanımlayıcılar için hazır bir precision ve recall vaat etmez; bu bölümdeki
+ölçümü kendi verinizde tekrarlamadan birine güvenmeyin.
 
 ## Lab: kişisel veri dedektörünün kaçırma ve gereksiz maskeleme maliyetini ölçün {#sec-korkuluklar-lab}
 
-### Adım 1 — yerleştirilmiş doğru cevabı olan bir derlem kurun
+### Adım 1 — doğru cevabı baştan bilinen kurgusal bir derlem kurun
 
-Kendi alanınızda iki yüz mesaj. Tanımlayıcıları mesajları üretirken siz
-yerleştirin; böylece hiç elle etiketleme yapmanız gerekmez. Trafiğinizde gerçekten görülen
-tuzakları ekleyin — Türkçe destek için bu, telefon numaraları, sipariş
-referansları ve takip kodları demek — ve gerçek tanımlayıcıların önceden
-belirlediğiniz bir oranını yanlış yazın. Şablon ya da beklenen etiketi üreten
-kod da hatalı olabilir: rastgele bir alt kümeyi bağımsız olarak kontrol edin ve
-tuzak oranını ve hata türlerini raporlayın.
+Kendi alanınızda iki yüz mesaj. **Gerçek kimlik numarası, IBAN, telefon ya da
+müşteri verisi kullanmayın.** Tanımlayıcıları mesajları üretirken kod
+yerleştirsin: geçerli biçimli TCKN'leri sağlama toplamı formülüyle, IBAN'ları
+mod-97 kontrol basamaklarıyla üretin ve “kurgusal” diye kaydedin. Böylece elle
+etiketleme gerekmez. Trafiğinizde gerçekten görülen tuzak türlerini (takip
+kodları, sipariş referansları, telefon biçimleri) de kurgusal değerlerle
+ekleyin ve gerçek tanımlayıcıların önceden belirlediğiniz bir oranını yanlış
+yazın. Şablonu ya da beklenen etiketi üreten kod da hatalı olabilir: rastgele
+bir alt kümeyi bağımsız olarak kontrol edin ve tuzak oranını ve hata türlerini
+raporlayın.
 
 ### Adım 2 — naif dedektörü ölçün
 
-Yalnızca örüntü. Yalnızca recall'u değil, precision'ı *da* raporlayın. Sonra
-rastgele seçilmiş yanlış pozitifleri türüne göre inceleyin ve her biri
-maskelenseydi bir destek çalışanının neyi kaybedeceğini yazın. Başka türden
-kişisel veri olanları (telefon numaraları gibi), görev için gerekli sipariş
-kodlarından ayrı raporlayın.
+Yalnızca örüntü. Recall'un yanında precision'ı *da* raporlayın. Sonra rastgele
+seçilmiş yanlış pozitifleri türüne göre inceleyin ve her biri maskelenseydi
+bir çalışanın neyi kaybedeceğini yazın. Başka türden kişisel veri olanları
+(telefon numaraları gibi), görev için gerekli sipariş ve takip kodlarından ayrı
+raporlayın.
 
 ### Adım 3 — doğrulama ekleyin ve neyi sildiğini ölçün
 
 Sağlama toplamını uygulayın. Precision kazancını ve recall kaybını raporlayın
-ve tek hane ikamesi için sağlama toplamının elediği hedefleri sayın. Bu eşitlik
-yalnızca tek hane ikamesi ve kesintisiz örüntü için beklenir; diğer hata
-türlerini ayrı ölçün ve recall kaybının yazım hatası sayısına eşitliğini genel
-bir kural saymayın.
+ve tek hane ikamesi için sağlama toplamının elediği hedefleri sayın. Recall
+kaybının yazım hatası sayısına eşitliği yalnızca tek hane ikamesi ve kesintisiz
+örüntü için beklenir; diğer hata türlerini ayrı ölçün.
 
 ### Adım 4 — ikinci bir sinyal ekleyin
 
-Bir bağlam kontrolü ya da bir NER modeli (@sec-dizi-etiketleme). Onu tek başına,
-sonra sağlama toplamıyla birleşim olarak ölçün. Bir birleşimin ne yapıp ne
-yapamayacağı konusunda açık olun: recall'u *düşüremez*, çünkü iki dedektörden
-biri tetiklendiğinde tetiklenir; ama precision'ı iki yönde de değişebilir,
-çünkü iki dedektörün yanlış pozitiflerini *ve* iki doğru pozitif kümesini birden
-devralır. İki sinyalin bağımsız olduğunu varsaymayın: doğru ve yanlış
-isabetlerini kayıt bazında karşılaştırıp hata örtüşmesini ölçün. A bir doğru
-bir yanlış isabet bulsun (%50); B, biri A'nın doğru isabetiyle aynı
-olan iki doğru isabet bulsun: birleşimde iki doğru bir yanlış vardır, %66,7 — A'nın üstünde.
-Dolayısıyla kontrol edilecek şey, eklediği recall'un precision üzerindeki
-etkisine değip değmediğidir — ve hiç recall eklemiyorsa iki sinyal aynı
-kayıtlarda yanılıyordur; farklı bir ikinci sinyale ihtiyacınız var.
+Bir bağlam kontrolü ya da bir NER modeli (@sec-dizi-etiketleme). Onu tek
+başına, sonra sağlama toplamıyla birleşim olarak ölçün. Birleşim recall'u
+*düşüremez*, çünkü iki dedektörden biri tetiklendiğinde tetiklenir; ama
+precision iki yönde de değişebilir, çünkü iki dedektörün yanlış pozitiflerini
+ve doğru pozitiflerini birlikte devralır. Küçük bir örnek: A bir doğru bir
+yanlış isabet bulsun (%50); B, biri A'nınkiyle aynı iki doğru isabet bulsun.
+Birleşimde iki doğru bir yanlış vardır: %66,7, A'nın üstünde. Kayıt bazında
+hata örtüşmesini ölçün; ikinci sinyal hiç recall eklemiyorsa iki sinyal aynı
+kayıtlarda yanılıyordur.
 
-### Adım 5 — maskelemeyi geri döndürülebilir kılın
+### Adım 5 — bedeli yazın ve kuralı seçin
 
-Maskelemenin yerine konuşma başına kararlı token'lar ve modelin hiç görmediği bir
-eşleme koyun. Ajanın bir sorgulama görevini (örneğin bir siparişi bulmayı) uçtan
-uca tamamlayabildiğini doğrulayın.
-Görevi tamamlamak veri güvenliğini kanıtlamaz: yetkili bir sipariş aramasını,
-yetkisiz bir token çözümünü, kütük ve iz kaçaklarını ve eşleme deposuna erişimi
-ayrı ayrı sınayın. Sonra eşlemenin nerede yaşadığını, kimin okuyabildiğini,
-ne kadar tutulduğunu ve nasıl silindiğini yazın.
+Kaçan bir tanımlayıcının ve gereksiz bir maskenin bedelini ekibinizle birlikte
+yazın. Dört kural için toplam bedeli hesaplayın ve seçilen kuralı tersine
+çevirecek bedel oranını (eşiği) raporlayın.
 
-### Adım 6 — araçlarınızı sınıflandırın ve bir sınırı kodda zorunlu kılın
+### Adım 6 — maskelemeyi geri döndürülebilir kılın
+
+Maskelemenin yerine konuşma başına kararlı tutamaklar ve modelin hiç görmediği
+bir eşleme koyun. Ajanın bir sorgulama görevini (bir siparişin gönderisini
+bulmak) uçtan uca tamamlayabildiğini doğrulayın. Görevi tamamlamak veri
+güvenliğini kanıtlamaz: yetkili bir sipariş aramasını, yetkisiz bir geri
+açmayı, kütük ve iz kaçaklarını ve eşleme deposuna erişimi ayrı ayrı sınayın.
+Eşlemenin nerede durduğunu, kimin okuyabildiğini, ne kadar tutulduğunu ve
+nasıl silindiğini yazın.
+
+### Adım 7 — araçlarınızı sınıflandırın, sınırı ve onayı kodda zorunlu kılın
 
 Her aracı dört sınıflı sınıflandırmaya koyun. En riskli olanı alın, modelin
 dışında zorunlu kılınan sayısal bir sınır ekleyin ve kibarca rica eden bir
-prompt'un onu aşamadığını bir testle doğrulayın. Tek bir prompt yetmez: sınırı
-tam sınırda, hemen üstünde, tekrarlı ve eşzamanlı çağrılarda sınayın ve her
-çağrıda kullanıcı yetkisini doğrulayın.
+prompt'un onu aşamadığını bir testle doğrulayın. Sınırı tam sınırda, hemen
+üstünde, tekrarlı ve eşzamanlı çağrılarda sınayın. Onayı parametrelerin
+özetine bağlayın ve onaydan sonra parametresi değişen bir çağrının
+`ONAY_GEREKLI` aldığını gösterin.
 
-### Adım 7 — kendi acil durdurma düğmenizi çekin
+### Adım 8 — kendi acil durdurma düğmenizi çekin
 
-Hazırlık ortamında, bir aracı çalışma zamanında ve dağıtım olmadan durdurun;
-durdurma gecikmesini yeni, kuyruktaki ve süren çağrılar için ayrı ayrı ölçün. Sonra o sırada sürmekte olan geri alınamaz eylemleri ve her birinin
-nasıl telafi edileceğini listeleyin. Tersi olmayan satırlar sizin
-bulgularınız; onlar için telafi ve bildirim adımlarını yazın.
+Hazırlık ortamında bir aracı çalışma zamanında ve dağıtım olmadan durdurun;
+durdurma gecikmesini yeni, kuyruktaki ve süren çağrılar için ayrı ayrı ölçün.
+O sırada süren geri alınamaz eylemleri ve her birinin nasıl telafi edileceğini
+listeleyin. Tersi olmayan satırlar sizin bulgularınız; onlar için telafi ve
+bildirim adımlarını yazın.
 
 ### Neyi teslim edeceksiniz
 
-Derlem bileşimi; kendi derleminizde dört dedektör yapılandırmasının tamamı için
-tür bazında precision ve recall; türüne göre incelenmiş yanlış pozitifler;
-geri döndürülebilir maskelemenin görev tamamlamayı koruduğuna dair kanıt ve
-token yetki ve kaçak testleri; kodda zorunlu kılınmış bir sınır ve sınır
-durumu testleriyle birlikte araç sınıflandırmanız; ve telafi eylemi
-listenizle birlikte ölçülmüş durdurma gecikmeleri.
+- derlem bileşimi ve kurgusal değer üretecinin kodu;
+- dört dedektör yapılandırması için tür bazında precision, recall, kaçan ve
+  gereksiz maske sayıları;
+- türüne göre incelenmiş yanlış pozitifler ve yazılı bedel oranıyla seçilen
+  kural;
+- geri döndürülebilir maskelemenin görev başarısını koruduğuna dair kanıt ve
+  geri açma, kaçak testleri;
+- kodda zorunlu kılınmış bir sınır, parametre özetine bağlı onay ve sınır
+  durumu testleriyle birlikte araç sınıflandırmanız;
+- telafi listenizle birlikte ölçülmüş durdurma gecikmeleri.
 
 ## Alıştırmalar {#sec-korkuluklar-alistirmalar}
+
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor. Kendi sisteminiz yoksa bu bölümdeki iki temsilî kodla
+başlayın.
 
 1. **Gerçek trafikte precision.** İnceleme yetkiniz olan, veri minimizasyonu
    uygulanmış bir trafik örneği üzerinde on bir haneli bir dedektör çalıştırın;
    ham kütükleri inceleme ortamının dışına çıkarmayın. Rastgele seçilmiş
-   isabetleri elle etiketleyin, precision'ı güven aralığıyla raporlayın (elli
-   isabet geniş bir aralık verir) ve burada sentetik tuzak yoğunluğunda ölçülen
-   %40 ile karşılaştırın.
-
-2. **Yazım hatası sorusu.** Test derleminizdeki tanımlayıcıların %15'ini yanlış
-   yazın; her birinde tam olarak bir haneyi farklı bir rakamla değiştirin. Sonra
-   doğrulayıcınızın recall kaybının o orana eşit olduğunu doğrulayın. (Bu
-   eşitlik yalnızca tek hane ikamesinde geçerlidir; bitişik iki hanenin yer
-   değiştirmesi kontrolden geçebilir.) Sisteminizin doğrulanmamış bir örüntü isabetiyle ne yapması
-   gerektiğine karar verin ve yazın.
-
+   isabetleri elle etiketleyin. **Teslim:** precision ve güven aralığı (elli
+   isabet geniş bir aralık verir), sentetik derlemdeki %40 ile karşılaştırma.
+   **Başarı ölçütü:** örneklem rastgele seçildi, etiketleyici dedektörün
+   kararını görmedi, hiçbir ham değer rapora girmedi.
+2. **Yazım hatası sorusu.** Kurgusal test derleminizdeki tanımlayıcıların
+   %15'ini, her birinde tam bir haneyi değiştirerek yanlış yazın; sonra bitişik
+   iki haneyi yer değiştiren ayrı bir hata türü ekleyin. **Teslim:** iki hata
+   türü için doğrulayıcının recall kaybı ve doğrulanmamış bir isabetle ne
+   yapılacağına dair yazılı karar. **Başarı ölçütü:** tek hane ikamesinde kayıp
+   hata oranına eşit; yer değiştirmede ölçülen kaçış oranı raporda.
 3. **Doğrulamanın anlamsız olduğu yer.** Alanınızda örüntüsü zaten belirsiz
-   olmayan bir tanımlayıcı türü bulun. Sağlama toplamının precision'a bir
-   katkısı olup olmadığını ölçün. Yoksa onu maskelemede bir eleme koşulu olarak
-   kaldırın ve geri kazandığınız recall'u raporlayın — güven derecelendirmesi
-   ya da ödeme doğrulaması gibi işlevlerini ayrı koruyun.
-
-4. **Geri döndürülebilir maskeleme, uçtan uca.** Tokenleştirmeyi uygulayın ve bir
-   ajanın, bir aracın içinden bir token çözmeyi gerektiren bir görevi
-   tamamlamasını sağlayın. Sonra eşleme deposu için tehdit modelini bir paragrafta
-   yazın.
-
-5. **Geri alınabilirlik denetimi.** İşlettiğiniz bir sistemdeki her aracı
-   sınıflandırın. Kaç tanesinin geri alınamaz ve sınırsız olduğunu ve bunların
-   kaçının modelin dışında zorunlu kılınmış bir sınırı olduğunu raporlayın.
-
-6. **Onay reddetme oranı.** Onay kapınıza ölçüm ekleyin ve taleplerin ne
-   kadarının reddedildiğini ölçün. Sonra bir hazırlık kuyruğunu doğru ve yanlış
-   olarak etiketlenmiş, yan etkisiz vakalarla sınayın: yanlış eylemlerin
-   yakalanma oranını, meşru eylemlerin reddedilme oranını ve inceleme süresini
-   birlikte raporlayın. Yüksek onay oranı tek başına kusur değildir, düşük
-   onay oranı da gereksiz engellemeyi gösterebilir; bir sorun varsa nedenini
-   teşhis edin ve onu düzeltin.
-
+   olmayan bir tanımlayıcı türü bulun ve sağlama toplamının precision'a katkısını
+   ölçün. **Teslim:** sağlama toplamlı ve sağlama toplamsız precision ve recall.
+   **Başarı ölçütü:** katkı yoksa sağlama toplamı maskelemede bir eleme koşulu
+   olmaktan çıkarıldı ve geri kazanılan recall raporlandı; güven sıralaması ya
+   da ödeme doğrulaması gibi işlevleri ayrı korundu.
+4. **Geri döndürülebilir maskeleme, uçtan uca.** Tokenleştirmeyi uygulayın ve
+   bir ajanın, bir aracın içinden bir tutamağı çözmeyi gerektiren bir görevi
+   tamamlamasını sağlayın. **Teslim:** çalışan akış ve eşleme deposu için bir
+   paragraflık tehdit modeli. **Başarı ölçütü:** görev tamamlandı; modelin
+   bağlamında, izde ve kütükte hiçbir ham değer yok; yetkisiz bir rolün geri
+   açma isteği reddedildi.
+5. **Geri alınabilirlik denetimi.** İşlettiğiniz (ya da bu bölümdeki ortak
+   akıştaki) her aracı sınıflandırın. **Teslim:** araç başına sınıf, karar
+   veren ve sınır tablosu. **Başarı ölçütü:** kaç aracın geri alınamaz ve
+   sınırsız olduğu ve bunların kaçının modelin dışında zorunlu kılınmış bir
+   sınırı olduğu raporda.
+6. **Onay kuyruğunu sınamak.** Onay kapınıza ölçüm ekleyin; sonra bir hazırlık
+   kuyruğunu doğru ve yanlış olarak etiketlenmiş, yan etkisiz vakalarla sınayın.
+   **Teslim:** yanlış eylemlerin yakalanma oranı, meşru eylemlerin reddedilme
+   oranı ve inceleme süresi. **Başarı ölçütü:** üç sayı birlikte raporlandı ve
+   bir sorun varsa nedeni (kapsam ya da gösterilen bilgi) adlandırıldı.
 7. **Korkuluk regresyonu.** Bir korkuluk sınıflandırıcısı alın, kırk zor vakadan
    oluşan etiketli bir küme kurun ve arkasındaki modeli değiştirdikten sonra
-   yeniden ölçün. Precision ve recall'daki değişimi raporlayın.
-
-8. **Gece üç el kitabı.** "Ajan döngüye girdi ve bütçe yakıyor" için el kitabını
-   yazın, sonra sistemi yazmamış bir meslektaşınız onu hazırlık ortamında
-   uygularken siz süre tutun. Size sormak zorunda kaldığı her soru bir boşluktur.
+   yeniden ölçün. **Teslim:** iki sürüm için precision ve recall. **Başarı
+   ölçütü:** küme model değişmeden önce donduruldu; değişen vakalar tek tek
+   listelendi.
+8. **Gece üç el kitabı.** “Ajan döngüye girdi ve bütçe yakıyor” için el
+   kitabını yazın; sistemi yazmamış bir meslektaşınız onu hazırlık ortamında
+   uygularken süre tutun. **Teslim:** el kitabı ve tatbikat notları. **Başarı
+   ölçütü:** meslektaşınız size soru sormadan durdurabildi; sormak zorunda
+   kaldığı her soru el kitabına eklendi.
+9. **Onaydan sonra değişen işlem.** Bu bölümdeki para iadesi kodunu genişletin:
+   onaylara bir geçerlilik süresi ve müşteri başına günlük toplam tavan ekleyin.
+   Sonra onay verildikten sonra tutarın ya da hedef siparişin değiştiği iki
+   test yazın. **Teslim:** kod ve test çıktıları. **Başarı ölçütü:** önceki onay
+   yeni işleme taşınmıyor; güncel kapsam `ONAY_GEREKLI` yanıtında yeniden
+   gösteriliyor ve yeni karar alınıyor; süresi geçmiş onay reddediliyor.
+   Denetim kaydının bu olayları hangi alanlarla tutması gerektiğini
+   @sec-yonetisim-denetim ile karşılaştırın.
 
 ## Daha derine {#sec-korkuluklar-derinlesme}
 
-Okumadan önce: varsa kişisel veri dedektörünüzü alın; precision'ını ve
-recall'unu, ardından kaçırmaların ve gereksiz maskelemenin görev üzerindeki
-etkisini ölçün. Takımınızın hangi sayıyı ezbere söyleyebildiği, hangisini
-eniyilediğinin iyi bir göstergesi. Aşağıdaki araçların Türkçe desteğini kendi
-verinizde doğrulayın.
+Okumaya başlamadan önce yapılacak iyi bir alıştırma: varsa kişisel veri
+dedektörünüzü alın; precision'ını ve recall'unu, ardından kaçırmaların ve
+gereksiz maskelerin görev üzerindeki etkisini ölçün. Ekibinizin hangi sayıyı
+ezbere söyleyebildiği, hangisini eniyilediğinin iyi bir göstergesi. Konunun
+hasımlı tarafı, yani korkulukların yetmediği yer, @sec-ajan-guvenligi'nın konusu
+ve kaynakları orada.
 
-Bu bölüm hiçbir makaleye atıf vermiyor, dolayısıyla alışıldık iki tablo yerine
-tek bir tablo var. Konunun hasımlı tarafı — korkulukların yetmediği yer —
-@sec-ajan-guvenligi'nın konusu; kaynakları da orada.
+**İlk önce bunlar**
 
-| kaynak | ne olduğu |
+- **[Presidio](https://github.com/data-privacy-stack/presidio)** ·
+  data-privacy-stack · kod deposu ve
+  [dokümantasyon](https://presidio.dataprivacystack.org/) · başlangıç. Tanıma
+  (analyzer) ile maskelemeyi (anonymizer) ayrı bileşenler olarak okuyun;
+  sağlama toplamı doğrulayıcılarını ve geri döndürülebilir `encrypt` /
+  `decrypt` operatörlerini bu bölümdeki güven sıralaması ve tutamak fikriyle
+  karşılaştırın. Belgenin “anonymization” dediği geri döndürülebilir işlem
+  hukuken takma adlandırmadır.
+- **[Postmortem Culture: Learning from Failure](https://sre.google/sre-book/postmortem-culture/)**
+  · Google SRE kitabı · kitap bölümü · başlangıç. Suçlamasız postmortem'in
+  nasıl yazıldığı; bu bölümdeki “her bulgu bir test üretsin” kuralını onun
+  önlem maddeleriyle birlikte okuyun.
+- **[LLM06:2025 Excessive Agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/)**
+  · OWASP GenAI Security Project · rehber · başlangıç. Ajana gereğinden fazla
+  işlev, izin ve özerklik vermenin riskleri; önlemler arasındaki insan onayı ve
+  araç düzeyinde yetki maddeleri, geri alınabilirlik sınıflarıyla doğrudan
+  örtüşüyor.
+
+**Uygulama yapmak isteyenler için**
+
+- **[NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails)** · NVIDIA ·
+  kod deposu · orta. Örnekleri denetledikleri aşamaya göre sınıflandırın:
+  girdi, diyalog akışı, erişim, araç çağrısı, çıktı. Hangisinin korkuluk,
+  hangisinin bir yetki kuralına bağlanması gereken şey olduğunu yazın.
+- **[Llama Guard 4 model kartı](https://huggingface.co/meta-llama/Llama-Guard-4-12B)**
+  · Meta · model kartı · orta. Tehlike kategorilerini ve dil listesini okuyun;
+  ürün politikanızın hangi maddelerinin bu listede olmadığını çıkarın.
+- **[PyRIT](https://github.com/Azure/PyRIT)** · Microsoft · kod deposu · orta.
+  Korkuluklarınıza otomatik saldırı denemeleri; ölçümü @sec-ajan-guvenligi'daki
+  temiz ve pozitif kontrollerle birlikte kurun.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Ironies of Automation](https://doi.org/10.1016/0005-1098(83)90046-8)** ·
+  Bainbridge · makale (1983) · başlangıç-orta. Otomasyon arttıkça insana
+  kalan işin neden zorlaştığını anlatan kısa bir klasik
+  [@bainbridge1983ironies]. “İnsan onayı ne zaman anlamsızlaşır” sorusunun
+  arka planı.
+- **[Complacency and Bias in Human Use of Automation](https://doi.org/10.1177/0018720810376055)**
+  · Parasuraman ve Manzey · makale (2010) · orta. Otomasyona aşırı güven ve
+  otomasyon yanlılığının dikkat temelli bir açıklaması
+  [@parasuraman2010complacency].
+- **[Automation bias: a systematic review](https://pmc.ncbi.nlm.nih.gov/articles/PMC3240751/)**
+  · Goddard ve arkadaşları · sistematik derleme (2012) · orta. Klinik karar
+  destek sistemlerinde otomasyon yanlılığının sıklığı, onu artıran ve azaltan
+  etkenler [@goddard2012automation]; onay ekranı tasarımı için azaltıcı
+  önlemler kısmına bakın.
+- **[Llama Guard](https://arxiv.org/abs/2312.06674)** · Inan ve arkadaşları ·
+  makale (2023) · orta. Bir LLM'in girdi ve çıktı sınıflandırıcısı olarak
+  eğitilmesi ve politika kategorileri [@inan2023llamaguard]; ek vakadaki taban
+  oran hesabını onların değerlendirme tablolarına uygulayın.
+
+Bölümün dayandığı diğer kaynaklar:
+
+| konu | kaynak |
 |:--|:--|
-| [`presidio`](https://github.com/microsoft/presidio) | bu bölümdeki ölçümün yapı taşlarını sunan bir çerçeve: tanıyıcılar, bağlam güçlendirme, sağlama toplamı doğrulayıcıları ve geri döndürülebilir maskeleme (Presidio buna "anonymization" diyor, ama geri döndürülebildiği için hukuken takma adlandırmadır), hepsi okunabilir |
-| [`llm-guard`](https://github.com/protectai/llm-guard) | bir girdi ve çıktı tarayıcıları paketi; çoğunlukla makul bir varsayılan kümenin ne içerdiğini okumak için yararlı |
-| [`NeMo-Guardrails`](https://github.com/NVIDIA/NeMo-Guardrails) | prompt metni yerine diyalog akışları olarak ifade edilen politika; gerçekten farklı bir tasarım yaklaşımı |
-| [`guardrails`](https://github.com/guardrails-ai/guardrails) | yeniden sormayla yapılandırılmış çıktı üzerinde doğrulayıcılar, @sec-cozumleme'in zorunlu kılma karşılığı |
-| [`PyRIT`](https://github.com/Azure/PyRIT) | kırmızı takım otomasyonu; korkuluklarınızın neyi kaçırdığını öğrenmenin en hızlı yolu ve @sec-ajan-guvenligi'ya köprü |
+| programlanabilir diyalog korkulukları | @rebedea2023nemo |
+| LLM tabanlı girdi ve çıktı sınıflandırıcısı | @inan2023llamaguard |
+| otomasyon yanlılığı ve aşırı güven | @parasuraman2010complacency, @goddard2012automation |
+| otomasyonun insana bıraktığı iş | @bainbridge1983ironies |
+| girdi ve çıktı tarayıcılarının varsayılan kümesi | [`llm-guard`](https://github.com/protectai/llm-guard) |
+| yapılandırılmış çıktı doğrulayıcıları | [`guardrails`](https://github.com/guardrails-ai/guardrails) |
 
-: Bu bölümün ötesi {tbl-colwidths="[26,74]"}
+: Bu bölümün ötesi {tbl-colwidths="[46,54]"}
 
 ## Akılda kalması gerekenler {#sec-korkuluklar-ozet}
 
-- **Korkuluk bir güvenlik sınırı değildir.** Normal davranan bir sistemden çıkan
-  zararı azaltır; çoğu zaman olasılıksal ve sessizce arızalanır ve bir izin
-  sınırını tek başına zorunlu kılamaz. [Korkuluklar izin sistemlerinin önüne
-  gider, asla yerine değil]{.hl} — yüksek etkili eylemlerin yetkisi modelin
-  dışındaki serviste uygulanır.
-
-- **Precision'ı *ve* recall'u raporlayın, iki hatanın da bedelini hesaplayın.**
-  Bu sentetik derlemde on bir haneli bir düzenli ifade yerleştirilmiş TC kimlik
-  numaralarının %100'ünü buldu ve **900 isabetinin 540'ı kimlik numarası
-  değildi**, çünkü boşluksuz yazılmış bir Türk cep numarası da on bir hane.
-  Kaçırılan bir kimlik numarası bir sızıntıdır; gereksiz bir maskeleme ise
-  sipariş numarasını göremeyen bir destek çalışanı demektir — telefon numarası
-  gibi bazı yanlış pozitifler ise yine de maskelenmesi gereken kişisel veri
-  olabilir.
-
-- **Doğrulama precision kazandırır ama kayıp da verdirir.** Bu derlemde TCKN
-  sağlama toplamı precision'ı **%40,0'tan %99,0'a**, recall'u %100'den
-  **%84,7'ye** taşıdı: 55 tek hane hatalı hedefin hepsi elendi. [Bir kişinin
-  kaydına bağlı yanlış yazılmış bir kimlik numarası hâlâ kişisel veri
-  olabilir;]{.hl} doğrulanmamış bir isabeti otomatik olarak düşürmeyin.
-
-- **Maskelemede sağlama toplamını filtrelemek için değil, güveni sıralamak için
-  kullanın.** Doğrulanmış isabetler otomatik olarak maskelenir; doğrulanmamış
-  örüntü isabetleri de maskelenir, güveni düşük olarak işaretlenir ve
-  düşürülmek yerine incelenir. Kontrolü geçmek bir atanma kanıtı değildir;
-  tekdüze örneklenmiş on bir haneli dizilerin kabaca **100'de 1'i** onu geçiyor.
-
-- **Farklı biçimlerde arızalanan sinyalleri birleştirin.** Bu derlemde sağlama
-  toplamı yanlış yazılmış tanımlayıcıları, bir bağlam kelimesi etiketsiz
-  olanları kaçırdı; birleşimleri **%93,6 recall'da %99,1 precision'a** ulaştı —
-  15,3 puanlık kaybın 8,9'u geri kazanıldı. Gerçek trafikte hata örtüşmesini
-  yeniden ölçün.
-
-- **Örüntünün belirsiz olmadığı yerde maskeleme için doğrulamayın.** Bu
-  derlemdeki `TR` + 24 rakam örüntüsünün precision'ı zaten **%100**'dü;
-  dolayısıyla IBAN sağlama toplamı hiçbir şey kazandırmadı ve hedeflerin
-  **%12,5'ini** attı. Bu örnek biçim resmî IBAN biçiminin yalnızca bir alt
-  kümesi; üretimde resmî biçimi kapsayın.
-
-- **Seyrek bir kötü duruma karşı yanlış pozitifler baskındır.** Varsayımsal
-  olarak %0,1 ihlal, %90 recall ve %1 yanlış pozitif oranıyla bir politika
-  sınıflandırıcısının engellediklerinin yalnızca 900 / 10.890 ≈ %8,3'ü gerçek
-  ihlaldir. Eşiği belirleyen kişinin önüne iki sayıyı da koyun.
-
-- **Geri döndürülebilir maskeleyin ve ne yarattığınızı bilin.** Konuşma başına
-  kararlı token'lar ürünü çalışır tutabilir — ama artık asıl hassas varlık
-  token eşlemesidir; transkriptlerle birlikte sızmasının etkisini ayrıca
-  değerlendirin. Ortak bir maskeleme bileşenini model, araç ve telemetri
-  çıkışında uygulayın ve kaçakları sınayın.
-
-- **Eylemleri prompt'ta değil araçta, iki eksende sınıflandırın:** veri ve
-  eylem yetkisi ile geri alınabilirlik. İşi yapan çizgi sınırlıya karşı
-  sınırsız; işlem başına ve toplam limitler kodda birlikte zorunlu kılınır.
-  Yeni araçlar en katı sınıfa iner ve kasıtlı olarak gevşetilir.
-
+- **Korkuluk hata azaltıcı bir kontroldür, güvenlik sınırı değildir.** Normal
+  davranan bir sistemden çıkan kazara zararı azaltır; çoğu zaman olasılıksal ve
+  sessizce arızalanır. [Korkuluklar izin sistemlerinin önünde durur, yerini
+  almaz]{.hl}; para iadesi tavanı para iadesi servisinin kodundadır.
+- **Bir dedektörün iki hatasını ayrı sayın.** Bu sentetik derlemde on bir
+  haneli bir düzenli ifade 360 TCKN'nin hepsini buldu ve **900 isabetinin 540'ı
+  TCKN değildi**. Kaçan bir kimlik numarası bir sızıntıdır; gereksiz bir maske,
+  gönderiyi bulamayan bir çalışandır.
+- **Doğrulama precision kazandırır, recall götürür.** TCKN sağlama toplamı
+  precision'ı **%40,0'tan %99,0'a**, recall'u %100'den **%84,7'ye** taşıdı;
+  tek hane hatalı 55 hedefin hepsi elendi. Yanlış yazılmış bir kimlik
+  numarası da kişisel veri olabilir.
+- **Farklı biçimlerde arızalanan sinyalleri birleştirin.** Bağlam kelimesiyle
+  birleşim **%93,6 recall'da %99,1 precision'a** ulaştı; 15,3 puanlık kaybın
+  8,9'u geri geldi. Geriye kalan 23 TCKN, 560 düşük güvenli isabetin içinde.
+- **Kuralı precision ve recall değil, hata bedelleri seçer.** Bu derlemde
+  kaçırmanın bedeli gereksiz maskenin yaklaşık 23 katını aşarsa naif örüntü en
+  ucuz kural oluyor. Bedel oranını yazmadan kural seçmek, eşiği gizlice
+  seçmektir.
+- **Örüntünün belirsiz olmadığı yerde maskeleme için doğrulamayın.** IBAN
+  örüntüsünün precision'ı zaten %100'dü; sağlama toplamı hiçbir şey
+  kazandırmadı ve hedeflerin **%12,5'ini** attı.
+- **Ölçümün kapsamını bilin.** Deney yalnızca TCKN ve IBAN benzeri dizileri
+  test ediyor; adlar, adresler ve serbest metindeki kişisel bilgiler test
+  edilmedi.
+- **Geri döndürülebilir maskeleyin ve ne yarattığınızı bilin.** Kararlı
+  tutamaklar ürünü çalışır tutar; ama artık asıl hassas varlık eşleme
+  deposudur. Ortak bir maskeleme bileşenini model, araç ve telemetri çıkışında
+  uygulayın ve kaçakları sınayın.
+- **Eylemleri araçta, iki eksende sınıflandırın:** geri alınabilirlik ile veri
+  ve eylem yetkisi. Okumalar yan etkisiz; `iade_talebi_ac` iptal edilebilir ve
+  onay ile idempotency ister; para iadesi ajan aracı değildir, kararı tavan ve
+  insan onayıyla servis verir.
+- **Her onaylayıcı tek bir soruyu cevaplar ve onu cevaplamak için gerekeni
+  görür:** eylem, kapsam, geri alınabilirlik, geliş nedeni, ham kanıt ve
+  eşit ağırlıkta bir reddetme seçeneği.
+- **Onay araç adına değil, parametrelerin özetine bağlanır ve tek
+  kullanımlıktır.** Tutar ya da hedef değişirse `ONAY_GEREKLI` döner ve yeni
+  karar gerekir. Kayıt ile beyan çelişince çelişki kayda alınır, vaka gerekirse
+  insana aktarılır; iade de ödeme de kendiliğinden başlamaz.
 - **Gözetim sessizce çürüyebilir.** [Kendisine ulaşanın %99'unu onaylayan bir
-  onay kuyruğu gözetim de olabilir, gecikme de]{.hl} — inceleyiciler, tam da
-  ajan genellikle haklı olduğu için otomasyon yanlılığına kayabilir. Onay
-  oranını doğru ve yanlış etiketlenmiş yan etkisiz vakalarla, inceleme süresiyle
-  ve gerçek olaylarla birlikte değerlendirin; inceleyicilere model tarafından
-  yazılmış bir özet yerine bekleyen çağrıyı ve izi gösterin; korkuluk tetiklenme
-  oranını iki yönde de izleyin ve değişimleri trafik ve sürüm değişiklikleriyle
-  karşılaştırın.
+  kuyruk gözetim de olabilir, gecikme de]{.hl}; ayırt etmek için yerleştirilmiş
+  hatalarla ölçün.
+- **Durdurmak telafi etmek değildir; her olay bir test üretmeli.** Belirsiz bir
+  “prompt'u iyileştir” bu listede yok; sürümlenip regresyon kapısında ölçülen
+  bir prompt değişikliği ise bir değerlendirme vakası olarak geçerli.
 
-- **Her postmortem bulgusu belgeden uzun yaşamalı.** Bir değerlendirme vakası,
-  yeniden sınıflandırılmış bir araç, kodda bir sınır, ölçülmüş bir eşik, bir
-  uyarı. Belirsiz bir "prompt'u iyileştir" bu listede yok — ama sürümlenip
-  regresyon kapısında ölçülen bir prompt değişikliği bir değerlendirme vakası
-  olarak geçerli; @sec-uretim-degerlendirme, kapısız bir sıra değişikliğinin
-  doğruluğu gözlenen koşu aralığının neredeyse altı katı kadar oynattığını
-  ölçtü.
+Bu bölümde TR-42 kaydının bir insanın önüne neyle ve neden geldiğini tasarladık:
+hangi değerin maskelendiğini, hangi eylemin hangi sınıfa girdiğini, kimin hangi
+özeti onayladığını. Bu kararların her biri bir kayıt bırakıyor ve bir bedeli
+var. Onaylayan çalışanın dakikaları, maskeleme servisinin çağrıları ve model
+token'ları aynı talebin faturasına yazılıyor; onay kaydı da bir gün bir
+denetçinin soracağı soruya cevap olacak. @sec-yonetisim bu iki soruyu birlikte
+ele alıyor: bu işlemenin hukuki çerçevesi ne, denetim kaydı hangi alanları
+taşımalı ve çözülen bir müşteri talebi gerçekte ne kadara mal oluyor?
+
+*Bu bölümün İngilizce sürümü: [Chapter 37 — Guardrails and Human Oversight](../../en/chapters/37-guardrails-oversight.html).*

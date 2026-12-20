@@ -748,6 +748,27 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - sandbox · sandbox (yalıtılmış ortam)
 - threat modeling · tehdit modelleme
 
+### 37 · Korkuluklar ve İnsan Gözetimi
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `sec-korkuluklar` | iki hatayı saymak; korkuluk = hata azaltıcı kontrol | TR-42 kaydı: takip no ile TCKN | guardrail ≠ security boundary | yok | — |
+| `-kisisel-veri` | kuralı hata bedeliyle seçmek | 3 kayıt × 4 kural kodu | ölçüm sayıları aynen; kapsam (ad/adres/serbest metin yok) | derlem kodu bulunursa tuzak türü dağılımı | iyileştirilmiş SVG; OJS maliyet aracı (eşik 23,3 / 52,3) |
+| `-kisisel-veri` güven sıralaması | eleme yerine güven katmanı | 560 düşük güvenli isabet, 23 TCKN | türetilmiş, yeni ölçüm değil | yok | — |
+| `-maskeleme` | geri döndürülebilir maskeleme = takma adlandırma | `[TCKN_1]` / `[DIZI_1]` eşlemesi | GDPR Art. 4(5); legal detail → Ch. 38 | yok | — |
+| `-geri-alinabilirlik` | araç başına sınıf ve karar veren | beş araç tablosu, 1.000 TL tavan | refund is not an agent tool | yok | tablo |
+| `-onay` | iki onay; onay parametre özetine bağlı ve tek kullanımlık | para iadesi servisi kodu, `ONAY_GEREKLI` | Ch. 24 link; conflict → human even under cap | yok | onay ekranı SVG; çalıştırılabilir kod |
+| `-onay` anlamsızlaşma | otomasyon yanlılığı | %99 kuyruğu | Bainbridge, Parasuraman & Manzey, Goddard; AI Act Art. 14(4) | yok | — |
+| `-nobet` | bildirim saatinin teşhisten önce işlemesi | GDPR 33/34, KVKK 12(5) ve 2019/10 | not legal advice | yok | — |
+
+**Sözlük önerileri.** - Bu bölümde sözlüğe yeni terim eklenmedi. Altı terim kutusu mevcut terimleri kullanıyor: korkuluk, precision, recall, sağlama toplamı, idempotency, taban oran.
+- Öneriler, yalnız not olarak:
+  - “approval gate” → “onay kapısı” (24 de önermişti);
+  - “automation bias” → “otomasyon yanlılığı”;
+  - “pseudonymisation” → “takma adlandırma”;
+  - “kill switch” → “acil durdurma düğmesi”;
+  - “handle (token)” → “tutamak”.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
