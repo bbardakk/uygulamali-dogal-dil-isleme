@@ -720,6 +720,32 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - cardinality → kardinalite
 - Resource (OTel) → Resource
 
+### 35 · Üretimde Değerlendirme
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış, `#sec-uretim-degerlendirme` | Değişmeyen bir sürümün oynaklığını sürüm etkisinden ayırmak | 92 → 90 (temsilî) | Önce gürültü tabanı, sonra karar | — | — |
+| `-gurultu` | İki paydayı ayrı raporlamak | 17 `day` hatası: 500'de 3,4, 100'de 9,2 puan | Alan doğruluğu ile tam eşleşme ayrı | Yok (özgün ölçüm) | Payda tablosu |
+| `-kapi`, “Bu eşik nereden geldi?” | Eşiğin ön kaydı olmadığını söylemek | 1 puan, sonuçlar elde varken seçildi | Dürüstlük notu EN'de de olmalı | — | — |
+| `-kapi`, “Kararı deneyden önce yazın” | Karar kuralını ön kayıtla sabitlemek | SHA-256'lı karar dosyası, eşleştirilmiş yeniden koşu | B/C etkisi kurulumlar arasında taşınmadı; mekanizma (`day` sızıntısı) taşındı | EN süitinde yeniden koşu önerilir | İki panelli SVG + OJS eşik aracı (tahmin önce) |
+| `-kapi`, kalibrasyon | `sd`'yi kendi kurulumunda ölçmek | `sd` 0,26 → 0,73; 1 puan ≈ 4 → 1,4 `sd` | Eşik `sd`'nin katı olarak, A/A ile | A/A koşuları | — |
+| `-cevrimici` | Örneklemle oran, kayıtla ihlal saymak | `TR-42`, `IT-3107`, ayda 40.000 (varsayım) | 385 konuşma ±3 puan; 0 ihlal ≠ ihlal yok | Varsayıma bağlı, yeniden hesaplanır | Python bloğu |
+| `-ab` | Olumsuz oyun yanıltıcı düşüşü | Üç kontrol | Oy verenlerin bileşimi | — | — |
+| Alıştırma 9 | Bileşim değişimini model değişiminden ayırmak | Yalnız soru türleri değişti | Dilim içi başarı, sabit bileşim | — | — |
+
+**Sözlük önerileri.** - noise floor → gürültü tabanı
+- golden set → altın küme
+- evaluation gate → değerlendirme kapısı
+- canary release → kanarya sürümü
+- shadow deployment → gölge dağıtım
+- A/B test → A/B testi
+- pre-registration → ön kayıt
+- minimum detectable effect (MDE) → saptanabilir en küçük etki
+- sample ratio mismatch (SRM) → örneklem oranı uyumsuzluğu
+- (isteğe bağlı) paired test → eşleştirilmiş test; flaky → kararsız (test)
+
+Bunların hiçbiri şu an `en/appendices/glossary.csv` içinde yok. Bölümde kenar sözlüğü olarak yalnız var olan yedi terim kullanıldı: temperature, llm-as-judge, decision-threshold, statistical-power, escalation, position-bias, drift.
+
 ### 36 · Araç Kullanan Ajanlar için Güvenlik
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

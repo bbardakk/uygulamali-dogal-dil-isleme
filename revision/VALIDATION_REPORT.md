@@ -854,6 +854,33 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Özgün ölçümün görev metinleri ve düzenek kodu repoda yok.
 - `gen_ai.server.*` metriklerinin belirli sunucularda (ollama, vLLM) uygulanıp uygulanmadığı kontrol edilmedi; metin bunu iddia etmiyor.
 
+### 35 · Üretimde Değerlendirme
+
+- **make check:** Bölüm 35'e ait satır yok.
+  - Geçenler: glossary, numbering, links (“1 uncited”, aşağıda), glossary-use, ojs (775 hücre, çakışma yok), themes, tables, markdown.
+  - check-suffixes yalnız şu satır yüzünden düşüyor: `tr/chapters/37-korkuluklar-gozetim.qmd:732: @sec-yonetisim-kvkk'te → 'de`. Bu satır 37. bölüme ait; `--fix` çalıştırılmadı.
+- **qa_chapter.py 35:**
+  - `lines=2385`, `status_box=False`, `method_note=True`, `short_path=True`, `goals=True`, `sezgi=True`, `mulakat_q=11`, `exercises=True`;
+  - `deeper_links=12`, `deeper_groups=3`, `takeaways=True`, `en_link=True`, `svg=1`;
+  - `domain_hits=0`, `todo=0`, `dash_per_1k=0.2`, `not_but_per_1k=0.9`.
+- **Sandbox render** (`sb-35-3Uh5`, depo kopyası):
+  - tam kitap `quarto render` başarılı; uyarı ve hata yok, çapraz referanslar çözülüyor;
+  - tek bölüm render'ında yalnız beklenen “Unable to resolve crossref” uyarıları çıktı.
+- **SVG XML ayrıştırma:** 1/1 `xml.dom.minidom` ile ayrıştı.
+- **Tarayıcı** (kendi sekmem, yerel sunucu):
+  - masaüstü ve 375 px, açık ve koyu tema (Quarto anahtarı ve `prefers-color-scheme`);
+  - OJS hatası ve konsol hatası yok;
+  - 375 px'te `scrollWidth` 375; araç SVG'si kutunun iç genişliğine sığıyor (279/284,6 px);
+  - tahmin → sonuç akışı doğru çalışıyor; özet satırları alt alta iniyor.
+  - Şekil daha önce `test-fig-light/dark` sayfalarında 375 px'te denetlendi.
+- **Temizlik:** sekmem kapatıldı, yerel sunucu durduruldu, sandbox silindi. Ana depoda render yapılmadı.
+
+**Bekleyen / doğrulanamayan.**
+
+- Özgün deneydeki B (`city` 100 → 29) ve C (toplam −3,4) regresyonlarının nedeni sınanamadı. Özgün şablonlar, prompt'lar ve eşleştirilmiş sonuçlar yayımlanmadı; bölüm bunu açıkça söylüyor.
+- A/A ayrışmasının nedeni bu veriden ayrılamadı (koşu sırası, sunucu durumu, seed kümesi ya da rastlantı). Daha çok A/A koşusu gerekiyor.
+- Özgün deneyin model digest'i kayıtlı değil. Yeniden koşudaki `qwen2.5:7b` aynı ağırlıklar olmayabilir.
+
 ### 36 · Araç Kullanan Ajanlar için Güvenlik
 
 - **make -k check:** bu dosyaya ait satır **yok** (ek, bağlantı, OJS, tablo, sözlük, markdown denetimleri). İlk turdaki 8 ek hatası düzeltildi.

@@ -608,6 +608,19 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **Bölüm 33 ve 31:** TR-42'de `iade_talebi_ac`'ın idempotansı 33'e (@sec-dagitim), TTFT ölçümü 31'e (@sec-servis) bırakıldı. Kullanılan adlar ortak akışla aynı: `siparis_bul`, `gonderi_kontrol`, `iade_talebi_ac`, `insana_aktar`, `teslimat_itirazi`, `IT-3107`.
 - **Bölüm 37:** maskeleme ölçümü `sec-korkuluklar-kisisel-veri` ve `sec-korkuluklar-maskeleme` çapalarına bağlandı.
 
+### 35 · Üretimde Değerlendirme
+
+- **Bölüm 39:** “kabaca 4 × `sd`” (satır 200 ve 673) ve “%4,3 yanlış engelleme” (satır 249) özgün deney için hâlâ doğru; bu bölümde de aynen duruyor.
+  - Ancak yeniden koşuda A'nın on koşusunun `sd`'si 0,73 çıktı; 1 puan orada ≈ 1,4 `sd`.
+  - 39. bölüm editörü bu dersi kullanmak isterse önerilen bağlam şu: “`sd` kurulumdan kuruluma değişir, kendi `sd`'nizi ölçün”.
+- **Bölüm 37:** satır 732'deki ek hatası (`@sec-yonetisim-kvkk'te` → `'de`) make check'i düşürüyor. Daha önce 37'de check-markdown sorunları da görülmüştü.
+- **Bölüm 36 ve 37:** alıştırma 10 her birine bir durdurma ölçütü taşıyor. 36 için kargo notuna gömülü talimatla yetki dışı araç çağrısı: tek olay yayını durdurur, kayıttan sayılır. 37 için insana aktarma payının inceleme kapasitesini iki hafta üst üste aşması. Özet de 36'ya geçiş yapıyor.
+- **Bölüm 22 (`@sec-llm-degerlendirme`):** güç ve küme boyutlandırma sayıları oradan alındı; o bölümdeki sayılar değişirse 35'teki yöntem notu ve 35.5 güncellenmeli.
+- **Bölüm 30:** %38 hüküm değiştirme (23/60) ve 22'nin %38'i aynen korundu.
+- **CROSS_CHAPTER_NOTES:**
+  - “boru hattı” → “işlem hattı” notu ve `@sec-llm-degerlendirme'deydi` notu (satır 9, 205, 291, 400, 413) artık çözüldü.
+  - 190. satırdaki “35 ekleri” bilgisi güncel değil.
+
 ### 36 · Araç Kullanan Ajanlar için Güvenlik
 
 **Ortak notlarda 36'yı anan maddelerin karşılanması**
