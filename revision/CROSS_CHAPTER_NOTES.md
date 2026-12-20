@@ -125,6 +125,32 @@ Beklenen davranış:
 - Bölüm numaraları değişti: karar ağacı 9.9 → 9.2, damıtma 9.7 → 9.8, unutma 9.10 → 9.7, lab 9.11 → 9.10; rlaif artık 9.6.7. Başka bölümlerde bu çapalara **ek** yazılırsa yeni etiketlere göre okunmalı (9.2 “iki”, 9.7 “yedi”, 9.8 “sekiz”, 9.9 “dokuz”, 9.10 “on”). Şu anki dış atıflar `check-suffixes`'ten geçiyor.
 - 10. bölüm için: 9. bölümün kapanışı, “model ne kadar uzun düşünürse kullanım anı bedeli o kadar büyür” cümlesiyle 10. bölüme devrediyor; 11. alıştırma 10. bölümde istek başına hesap maliyetine bağlanıyor.
 
+### 15 · Makine Çevirisi
+
+- **Numara değişti:**
+  - `sec-makine-cevirisi-degerlendirme` 15.3 → 15.1; `-dikkat` 15.1 → 15.2; `-cozumleme` 15.4 → 15.3.
+  - `-tarih` artık bir alt başlık (15.2.x).
+- **Bu değişikliklerin etkisi:**
+  - Ek B'deki `@sec-makine-cevirisi-cozumleme'te` 15.3 için de doğru, değişiklik gerekmiyor.
+  - Ek F'deki `-degerlendirme` atfı ek almıyor, sorun yok.
+  - `@sec-makine-cevirisi` (15) atıfları etkilenmedi.
+- **16. bölüm:**
+  - Kapanış paragrafı ve Alıştırma 2, 16. bölüme iki şey vaat ediyor: küçük harf anahtarının Türkçe *İ*'de neden bozulduğu (`sec-turkce-nlp-normalizasyon`, 16.1) ve iki dildeki biçim farkının aramaya etkisi.
+  - check-links, `sec-turkce-nlp-oruntu/-karar/-ekosistem` çapalarının şu anda bulunmadığını raporluyor. 16'yı düzenleyen editörün bunları bilmesi gerekir; 15 bu çapalara atıf yapmıyor.
+- **18. bölüm:** 15'teki ölçümlere atıf yapıyor. 30,17 / 14,34 / 15,83 ve beam sayıları değişmedi.
+- **Ortak `TR-42` vakası:** 15.5'te sipariş kodu olarak ve 5. mülakat sorusunda kullanıldı (*Sipariş TR-42*). 2. ve 19. bölümlerle tutarlı.
+- **Diğer bölümlere çapraz atıflar:** 15.7, @sec-siniflandirma'ya ve @sec-dizi-etiketleme'ye (span ofsetleri) atıf yapıyor. 15.2 ise @sec-egitim-sonrasi'ya (model hizalaması ayrımı).
+
+### 16 · Türkçe ve Morfolojik Olarak Zengin Diller
+
+- **Bölüm 02 ile çakışma (02 salt okundu):** 02 (`#sec-metin-veri-normallestirme`, L280–289), `"İSTANBUL".lower()` (9 kod noktası) ve `"IĞDIR".lower()` örneklerini ve bir küçük harf aracını zaten içeriyor. Bu bölüm çakışmayı azaltmak için ISPARTA/İZMİR ile açılıyor ve 16.1'in ilk cümlesinde 02'ye bağlanıyor. İSTANBUL bölünme bloğu (`\w+` → `['i','stanbul']`) iki bölümde de var. 02 editörü kendi aracını sadeleştirip ayrıntıyı 16.1'e bırakabilir; 02'nin L363 ve L444'teki 16 atıfları geçerli.
+- **Bölüm 08:** Bu bölüm `#sec-metin-veri-turkce` (8.3.3) ve `#sec-tokenizer-butcesi` (8.4) çapalarına bağlı; bu çapalar ve numaraları değişirse buradaki 'te ekleri de değişir. Açılış şeklindeki `cl100k_base` token sınırları (`' ev','ler','im','iz','den'`) 08'in ölçümünden alındı.
+- **Ek F:** “yazar” örneği ve araç sürümleri Ek F'deki ölçüm ve kayda dayanıyor.
+  - Atıflar: @sec-turkce-kaynaklar, -araclar, -modeller, -olcutler.
+  - Ek F'nin 16'ya atıfları (erisim'te, cozumleme'te, karar eksiz/'de/'deki, ekosistem) hâlâ geçerli.
+- **Bölüm 17:** Geçiş paragrafı @sec-promptlama'ya bağlanıyor; 2. alıştırma istem şablonunda küçültmeyi soruyor.
+- **Bölüm 13:** “13” için doğru ek 'te / 'ün; Yöntem notundaki yeni atıf buna göre yazıldı.
+
 ### 17 · Prompting ve Bağlam İçi Öğrenme
 
 - Bölüm 22 ve 33 bu bölümden 14,67, %30,7 ve seed bulgusunu aktarıyor; üçü de aynen korundu.

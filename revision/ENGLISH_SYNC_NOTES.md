@@ -191,6 +191,47 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - advantage (RL) · avantaj
 - Bölümün terim bütçesi 10/10 dolu olduğu için bunlar bölümde sözlük kutusu almadı; ilk geçtikleri yerde metin içinde tanımlandılar.
 
+### 15 · Makine Çevirisi
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| sec-machine-translation açılışı + değerlendirme | yüzey eşleşmesi ≠ anlam korunması | *The train will not stop in Ankara* → *duracak* / *durmadan geçecek* | kritik hatalı A, doğru B'den yüksek puan alıyor (BLEU 35,36 > 23,64; chrF 75,72 > 72,07) | EN'de hedef dil farklıysa (ör. EN→DE) yeniden hesapla | olumsuzluk SVG'si; difflib "Kendin dene" |
+| değerlendirme, ileri kutu | derlem BLEU'su tek cümleden tahmin edilemez | aynı hata 1/5/5 cümlelik derlemlerde | −64,64 / −6,40 / −7,64 | dil değişirse yeniden | kod + çıktı |
+| BLEU aracı (bleu* hücreleri) | hazır örnekler, exp yumuşatma, ✓/✗ işaretleri | 4 hazır örnek | sacrebleu ile birebir eşleşme | yok | JS çekirdeği EN'e aynen taşınabilir |
+| sec-...-attention | kelime hizalaması → darboğaz → attention | *not* → *-ma-* hizalama tablosu | önce somut hizalama, sonra mimari | yok | tablo |
+| sec-...-decoding | greedy ile ışın araması; arama model olasılığını hedefler | temsilî ağaç | 0,1485 / 0,324 | yok (temsilî) | stdlib kodu |
+| sec-...-turkish (başlık) | genellemeyi deneyle sınırla | bozma deneyi | BLEU/chrF oranı ≈4,9 ve ≈2,4 | yok | iyileştirilen SVG |
+| sec-...-llm | kod/sayı/olumsuzluk koruması | TR-42 destek mesajı | A/B/C denetim sonucu | yok | `re` kodu |
+| bölüm sonu | mülakat §9 (11 soru), 10 alıştırma, 8 sezgi kutusu, Daha derine 3 grup | — | — | — | — |
+
+**Sözlük önerileri.** - **Yeni terim önerileri:**
+  - word alignment = kelime hizalaması. Sözlükteki "alignment" (model hizalaması) ile karıştırılmamalı; bu yüzden bölümde kenar notu açılmadı.
+  - encoder–decoder = kodlayıcı–kod çözücü
+  - greedy decoding = greedy (açgözlü) kod çözme
+  - length penalty = uzunluk cezası
+  - quality estimation = kalite kestirimi
+  - MQM (Multidimensional Quality Metrics)
+  - critical error = kritik (anlam) hatası
+  - sentence-level vs corpus-level BLEU = cümle düzeyi / derlem düzeyi BLEU
+- **Bölümdeki 8 kenar notu** (bütçe 10): BLEU, chrF, COMET, beam search, benchmark contamination, back-translation, translate-train, translate-test. Hepsi glossary.csv'de var; `check-glossary-use` temiz.
+
+### 16 · Türkçe ve Morfolojik Olarak Zengin Diller
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 16 açılış, `#sec-turkish-nlp` | harf eşlemesini ek ve tokenizer sorunundan ayırmak | ISPARTA/İZMİR `lower()` | kelimede ek yokken bile arama kayboluyor | yok (deterministik çıktı) | üç katmanlı SVG; `ascii()` çıktısı |
+| normalizasyon | aramada tek kuralın herkesi bulmaması | şube araması, `katla`, *dış*/*diş* | birincil Türkçe kural + ikincil ı/i kanalı | yok (temsilî) | çalıştırılmış kod |
+| normalizasyon aracı | NFD girdisini görmek | `trCaseNfd` anahtarı | NFD'de `İ` = `I` + U+0307 | yok | OJS |
+| erisim | gövdeleme harf sorununu çözmez | `İstanbul'daki`/`Isparta'ya` çiftleri | küçültme gövdelemeden önce | yok (temsilî) | çalıştırılmış kod |
+| lab | olumsuzluğu metrik görmüyor | *edildi*/*edilmedi* ROUGE-1 0,67; *bugün* bölünmesi 0,75 | kusursuz tahmin testi yetmez | rouge-score sürümüyle | çalıştırılmış kod |
+| mülakat | §9 biçimi, 11 soru | kargo şubesi, e-ticaret indeks alanları | soru ve alanlar | yok | yok |
+
+**Sözlük önerileri.** - **locale** / yerel ayar: dil ve bölgeye bağlı biçim ve harf eşleme kuralları; `str.lower()` yerelden bağımsız.
+- **combining character** / birleşen işaret: kendi başına yer kaplamayan, önceki harfe eklenen işaret (U+0307).
+- **case folding** / büyük-küçük harf katlama: karşılaştırma için harf ayrımını kaldırma; `casefold()` yerele duyarlı değil.
+- **morphological disambiguation** / morfolojik belirsizlik giderme: olası çözümlemelerden bağlama uygun olanı seçmek.
+- **morphological analysis** / morfolojik çözümleme: glossary'de yok, eklenmesi önerilir.
+
 ### 17 · Prompting ve Bağlam İçi Öğrenme
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

@@ -1,181 +1,334 @@
 # Makine Çevirisi {#sec-makine-cevirisi}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 15. bölüm](../../en/chapters/15-machine-translation.html). Bu
-sayfadaki her sayı WMT16 newstest2016 Türkçe–İngilizce üzerinde ölçüldü (WMT,
-her yıl düzenlenen Makine Çevirisi Konferansıdır; newstest2016 onun 2016 haber
-test kümesi) — her yönde 3.000 profesyonelce çevrilmiş cümle çifti. Test kümesini `sacrebleu`'nun
-kendisi indirdi; böylece küme yalnızca tarif edilmiyor, adı ve sürümüyle kesin
-olarak belirleniyor. Bir tablo aksini söylemedikçe sistemler ilk 1.000 cümlede
-puanlandı. Örneklem büyüklüğü deneye göre değişiyor: kod çözme (decoding) taraması ilk 500
-cümleyi kullanıyor, morfolojik bozma deneyi alt kümelerini ilk 1.000 cümleden
-çekiyor, LLM ile birebir karşılaştırma ise ilk 400 cümleyi kullanıyor; çünkü
-bütçeyi cümle başına bir saniye harcayan 9B'lik bir model belirliyor. Her tablo
-kendi $n$ değerini belirtiyor; sonuçları yeniden üretmek için yönü, cümle
-seçimini, model sürümünü, üretim ayarlarını ve metrik imzasını birlikte
-kaydedin. @sec-makine-cevirisi-turkce, alanın varsayılan metriğinin Türkçeye
-İngilizceden neden daha sert davranabileceğini inceliyor; bunun için iki dilde
-ayrı birer bozmanın BLEU ve chrF sonuçlarını karşılaştıran keşifsel bir deney
-kullanıyor. Deney, iki dilde aynı hatanın cezasını nedensel olarak ölçmüyor.
-Yazılım: `sacrebleu` 2.6.0,
-`transformers` 5.15.1, PyTorch 2.13.0, Python 3.14.5; MT modeli Apple M serisi
-GPU'da, LLM ise `ollama` 0.24.0 üzerinden.
+Bir yolcu, istasyon panosundaki İngilizce duyuruyu telefonundaki çeviri
+uygulamasına okutuyor:
+
+```text
+kaynak   The train will not stop in Ankara.
+çeviri   Tren Ankara'da duracak.
+```
+
+Çeviri akıcı ve kelimelerin çoğu yerinde: tren, Ankara, durmak, hatta cümle
+sonundaki nokta. Kaybolan tek şey olumsuzluk. Bu çeviriye güvenip yolculuğunuzu
+Ankara'da inecek biçimde planlar mıydınız?
+
+Bir çeviriyi otomatik puanlamak için akla gelen ilk yol, onu iyi bir insan
+çevirisiyle karşılaştırıp ortak parçaları saymak. İnsan çevirisi *Tren
+Ankara'da durmayacak.* olsun. İki cümle arasında yalnız üç harf fark var ve
+dört kelimenin üçü birebir aynı. Parça sayan bir ölçüte göre bu, neredeyse
+kusursuz bir çeviri. Oysa cümlenin anlamı tersine dönmüş.
+
+Bu bölüm şu soru etrafında kuruluyor: **Bir çeviri puanı yüzeydeki eşleşmeyi
+mi ölçüyor, anlamın korunmasını mı? Türkçenin ekleri bu puanı nasıl
+etkiliyor?** Kısa cevap şu: alanın yaygın otomatik metrikleri yüzeydeki
+parçaları sayar, anlamın korunduğunu ise ayrıca sınamak gerekir. Türkçede bu
+ayrım daha da önemli. İngilizcede ayrı bir kelime olan *not*, Türkçede bir
+kelimenin ortasındaki iki harflik bir ek.
+
+Önce olumsuzluk örneğinde metriklerin neyi saydığına bakacak ve BLEU'yu elle
+hesaplayacağız. Sonra kaynak ile hedefin nasıl eşleştiğini (hizalama) ve bu
+ihtiyacın attention mekanizmasını nasıl doğurduğunu göreceğiz. Ardından çeviri
+için kod çözmeyi, Türkçedeki bozma deneyini, bir LLM ile özel bir çeviri
+modelinin karşılaştırmasını ve çeviriyi bir uygulamaya bağlamanın üç yolunu ele
+alacağız. Ölçümlerin çoğu WMT16 Türkçe–İngilizce test kümesinden geliyor;
+küçük öğretim örnekleri metinde "temsilî" diye ayrıca işaretlendi.
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir çeviri hatasını *yalnız yüzey farkı* ya da *kritik anlam farkı* olarak
+  sınıflandırmak ve karakter ya da kelime örtüşmesinin bu ayrımı neden
+  yapamadığını bir örnekle göstermek;
+- BLEU'yu küçük bir cümle çifti için elle hesaplamak, derlem BLEU'sunun cümle
+  puanlarının ortalaması olmadığını açıklamak ve bir puanı `sacrebleu`
+  imzasıyla raporlamak;
+- bir cümlede kaynak ve hedef parçaları arasındaki hizalamayı çizmek ve
+  kodlayıcı–kod çözücü (encoder–decoder) modellerde attention'ın (dikkat
+  mekanizması) hangi darboğazı hafiflettiğini anlatmak;
+- greedy (açgözlü) kod çözme, ışın araması ve örnekleme arasında görevine göre
+  seçim yapmak ve ışın aramasının neyi garanti etmediğini söylemek;
+- kelime düzeyindeki bir metriğin Türkçe ve İngilizcede farklı
+  davranabileceğini bu bölümün ölçümleriyle ve onların sınırlarını belirterek
+  tartışmak;
+- ölçülmüş kalite, gecikme ve hata türüne bakarak özel bir çeviri modeli ile
+  bir LLM arasında; translate-train, translate-test ve doğrudan çok dilli model
+  arasında karar vermek.
+
+::: {.callout-tip}
+## İlk okuma için kısa yol
+
+Bölümün ana fikrini şu sırayla okuyabilirsiniz:
+
+1. açılış, *Olumsuzluk örneğinde eşleşen parçalar* ve *BLEU'yu elle
+   hesaplamak* (formül kutusunu atlayabilirsiniz);
+2. *Kaynak ile hedef nasıl eşleşir?* başlığında hizalama tablosu ve *Tek
+   vektörden attention'a*;
+3. *Çeviri için kod çözme* başlığında iki adaylı oyuncak örnek ve *Örnekleme
+   burada puanın yarısına mal oluyor*;
+4. *Türkçe ekler çeviri puanını nasıl etkiliyor?* başlığında iki sayılık
+   mekanizma ve bozma deneyinin şekli;
+5. *Çevirmen olarak LLM'ler* başlığında karşılaştırma tablosu ve *Kod, sayı ve
+   olumsuzluk koruması*; ardından *Translate-train, translate-test ya da
+   hiçbiri*.
+
+"İleri ayrıntı" ve "Bu kısmın sınırları" kutuları, insan değerlendirmesi
+türleri, ışın genişliği ve uzunluk cezası tartışması, düşük kaynaklı çeviri ve
+araç seçimi ikinci okumaya kalabilir. Bir çeviri sistemini yayına alacaksanız
+*Kod, sayı ve olumsuzluk koruması* ile laboratuvarı atlamayın.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-- attention'ın (dikkat mekanizması) erken çeviri sistemlerindeki rolünü ve
-  hangi darboğazı hafiflettiğini açıklayabilirsiniz;
-- sohbete değil çeviriye uygun bir kod çözme stratejisi seçebilir ve aynı
-  ayarın neden birinde doğru, diğerinde yanlış olduğunu söyleyebilirsiniz;
-- BLEU'yu elle hesaplayabilir, neyi görüp neyi göremediğini açıkça
-  belirtebilir ve yanında daha fazlasını gören bir metrikle raporlayabilirsiniz;
-- kelime düzeyinde bir metriğin eklemeli bir dile İngilizceden neden daha sert
-  davranabileceğini bu derlemdeki ölçümlerle tartışabilirsiniz;
-- ölçülmüş kalite, gecikme ve maliyet üzerinden özel bir MT modeli ile bir LLM
-  arasında karar verebilirsiniz;
-- translate-train (çeviri ile eğitim: eğitim verisini çevirip modeli hedef
-  dilde eğitme), translate-test (çeviri ile test: girdiyi kullanım sırasında
-  modelin diline çevirme) ya da hiçbiri arasında seçim yapabilir ve her
-  birinde hataların nerede biriktiğini söyleyebilirsiniz.
-
-## Attention çeviriden çıktı {#sec-makine-cevirisi-dikkat}
-
-@sec-transformerlar attention'ı bir mekanizma olarak öğretti. Köken hikâyesinin
-önemli bir kısmı ise bu bölümde, çünkü Bahdanau ve arkadaşlarının attention'ı,
-sabit vektörlü çeviri encoder'ının uzun cümlelerdeki sınırlamasını gidermek için
-geliştirilen etkili erken uygulamalardan biriydi. (Benzer yumuşak adresleme ve
-seçici odaklanma fikirleri aynı yıllarda başka görevlerde de, örneğin el yazısı
-üretiminde, deneniyordu.)
-
-2014 mimarisi [@sutskever2014sequence] kaynak cümleyi okuyup **tek bir sabit
-uzunlukta vektöre** sıkıştıran bir encoder (kodlayıcı) RNN ile, çeviriyi yalnızca o
-vektörden üreten bir decoder (kod çözücü) RNN'den oluşuyordu.
-
-Zarif bir tasarımdı ve işe yaradı — ama yalnızca bir noktaya kadar ve o
-noktayı bulmak zor değildi. Decoder'ın kırk kelimelik bir cümle hakkında
-bileceği her şey, dört kelimelik bir cümle hakkında bileceği her şeyle aynı
-sayıda kayan noktalı sayıya (float) sığmak zorundaydı.
-
-Belirti açıktı: [erken encoder-decoder modellerde kaynak cümleler uzadıkça
-çeviri kalitesi düşüyordu]{.hl}. Tek bir sabit boyutlu temsil, uzun bir
-cümledeki bilgiyi decoder'a aktarmayı zorlaştıran olası darboğazlardan biriydi;
-kaybolan ayrıntılar da decoder'ın ilerleyen adımlarda ihtiyaç duyacağı
-ayrıntılar olabiliyordu.
-
-Bahdanau vd.'nin [-@bahdanau2015neural] modeli, her kaynak konumuna ait encoder
-durumlarını tutar ve decoder'ın her çıktı adımında bunların ağırlıklı
-ortalamasını — bir bağlam vektörü — almasına izin verir; ağırlıklar decoder'ın o
-anda üretmeye çalıştığı şeye bağlıdır. Böylece bütün kaynağı tek bir başlangıç
-vektöründe temsil etme zorunluluğu kalkar (her adımdaki bağlam vektörü de yine
-bir özet olsa da).
-
-İşte attention budur. Fikrin çeviriye bu kadar iyi uymasının bir nedeni şu:
-çeviride hedef öğeler çoğu zaman kaynak içeriğin belirli bölgelerine dayanır.
-Decoder *Istanbul* ürettiğinde işe yarar bilgi büyük ölçüde tek bir kaynak
-konumdadır ve ağırlığını oraya yoğunlaştırabilen bir ortalama, sabit bir
-özetten daha iyi bir arayüzdür. Ama bire bir eşleme kural değildir: ekler,
-deyimler ve yeniden sıralama çoklu ya da örtük karşılıklar üretir.
-
-::: {.column-margin}
-İlk attention makalelerinin kelime hizalamalarına benzeyen hizalama ısı
-haritaları yayımlayabilmesinin nedeni budur; transformer attention
-head'lerini (katman içinde paralel çalışan attention birimleri) açıklama
-olarak okuma girişimlerinin sonradan hayal kırıklığı yaratmasının nedeni de. Bir
-çeviri encoder-decoder'ında görevin yapısı, attention ağırlıklarının hizalamaya
-benzer örüntüler göstermesini beklenir kılar; ama bunları güvenilir bir kelime
-hizalaması ya da nedensel bir açıklama olarak kullanmak ayrı bir doğrulama
-ister. 24 katmanlı bir dil
-modelinde ise bu yorum bir hipotezdir; attention ağırlıklarının güvenilir bir
-açıklama olup olmadığı literatürde hâlâ tartışmalıdır ([Jain ve Wallace,
-2019](https://arxiv.org/abs/1902.10186); [Wiegreffe ve Pinter,
-2019](https://arxiv.org/abs/1908.04626)).
+- **Veri.** Ölçümler WMT16 newstest2016 Türkçe–İngilizce test kümesinde
+  yapıldı. WMT her yıl düzenlenen Makine Çevirisi Konferansı, newstest2016 ise
+  onun 2016 haber test kümesi: her yönde 3.000 profesyonelce çevrilmiş cümle
+  çifti. Test kümesini `sacrebleu`'nun kendisi indirdi; böylece küme yalnızca
+  tarif edilmiyor, adı ve sürümüyle kesin olarak belirleniyor.
+- **Örneklem.** Bir tablo aksini söylemedikçe sistemler ilk 1.000 cümlede
+  puanlandı. Kod çözme (decoding) taraması ilk 500 cümleyi kullanıyor.
+  Morfolojik bozma deneyi alt kümelerini ilk 1.000 cümleden çekiyor. LLM ile
+  birebir karşılaştırma ise ilk 400 cümleyi kullanıyor, çünkü bütçeyi cümle
+  başına bir saniye harcayan 9B'lik bir model belirledi. Her tablo kendi $n$
+  değerini belirtiyor.
+- **Metrik imzaları.** Her BLEU varsayılan ayarlarıyla `sacrebleu` 2.6.0 ile
+  hesaplandı (`nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0`).
+  Her chrF `chrF2` ile hesaplandı
+  (`nrefs:1|case:mixed|eff:yes|nc:6|nw:0|space:no|version:2.6.0`). Metin
+  bloklarındaki sayılar program çıktısındaki gibi İngilizce gösterimle duruyor
+  (ondalık ayırıcı nokta, binlik ayırıcı virgül).
+- **Yazılım ve donanım.** `sacrebleu` 2.6.0, `transformers` 5.15.1, PyTorch
+  2.13.0, Python 3.14.5. MT modeli Apple M serisi GPU'da (MPS arka ucu), LLM
+  ise `ollama` 0.24.0 üzerinden çalıştı.
+- **Yeniden üretim.** Sonuçları yeniden üretmek için yönü, cümle seçimini,
+  model sürümünü, üretim ayarlarını ve metrik imzasını birlikte kaydedin.
+- **Kapsam.** @sec-makine-cevirisi-turkce, kelime düzeyindeki metriğin
+  Türkçeye İngilizceden neden daha sert davranabileceğini, iki dilde ayrı
+  birer bozmanın BLEU ve chrF sonuçlarını karşılaştıran keşifsel bir deneyle
+  inceliyor. Deney, iki dilde aynı hatanın cezasını nedensel olarak ölçmüyor.
+- **Öğretim örnekleri.** Tren duyurusu, beş cümlelik küçük derlem, iki adaylı
+  kod çözme ağacı ve `TR-42` destek mesajı temsilî örneklerdir; WMT
+  ölçümlerinin yerine geçmez. Bunların kodu Aralık 2026'da Python 3.13.13 ve
+  `sacrebleu` 2.6.0 ile ayrıca çalıştırıldı; basılan çıktılar o
+  çalıştırmadan alındı.
 :::
 
-İki yıl sonra @vaswani2017attention tekrarlayan (recurrent) yapıyı kaldırıp yalnızca attention'ı
-tuttu; Transformer öz-dikkati (self-attention), çok head'li yapıyı ve paralel
-hesaplamayı yeni bir mimaride birleştirdi — @sec-transformerlar'nin konusu bu.
-Soy zincirini akılda tutun: çeviri araştırması, bugün baskın olan mimarinin
-gelişmesinde önemli bir rol oynadı.
+## Çeviriyi puanlamak: eşleşen parçalar ve kaçan anlam {#sec-makine-cevirisi-degerlendirme}
 
-**Neye bakacağız.** Önce kısaca çeviri sistemlerinin üç dönemi, çünkü her biri
-bir sonrakine bir şey bıraktı. Sonra alanın dayandığı metrik: doğru bir çeviri
-olduğu hâlde 50 alan bir cümle üzerinde elle hesaplanmış hâliyle. Sonra
-kod çözme: sohbet yanıtını doğal gösteren ayarlar burada bir çevirinin BLEU
-puanını yarıya indiriyor. Sonra bu bölümün var olma nedeni olan ölçüm: kelime
-düzeyinde bir metrik Türkçeye İngilizceden daha sert davranabilir mi? Bunu
-Türkçe ve İngilizce çıktılarda ayrı birer bozma yapan keşifsel bir deneyle
-inceliyoruz. Son olarak bir LLM'i ondan yaklaşık kırk kat küçük bir modelle
-karşılaştırıyor ve her birinin nerede kullanılması gerektiğini tartışıyoruz.
+Çevirinin tek bir doğru cevabı yoktur. Bu yüzden referans tabanlı her otomatik
+metrik, çıktıyı bir ya da daha fazla insan çevirisiyle (referansla)
+karşılaştırır ve bir benzerlik puanı verir. Referanssız bir aile de var: kalite
+kestirimi (quality estimation, QE) metrikleri puanı yalnızca kaynağa ve çıktıya
+bakarak tahmin eder. Referans çevirinin bulunmadığı üretim ortamında
+kullanılabilecek otomatik sinyallerden biridir. Hangi sisteme inanacağınızı
+seçtiğiniz metrik belirlediği için her metriğin neyi saydığını bilmeniz gerekir.
+Önce açılıştaki duyuruyla başlayalım.
 
-## Üç dönem ve her birinin doğru yaptığı {#sec-makine-cevirisi-tarih}
+### Olumsuzluk örneğinde eşleşen parçalar
 
-Aynı probleme üç yanıt; her biri bir öncekinin yerini aldı ve her biri arkasında
-bir sonraki dönemin hâlâ ihtiyaç duyduğu bir şey bıraktı. (Üçünden önce, 1950'lerden
-itibaren *kural tabanlı* MT vardı: iki dilli sözlükler ve dilbilimcilerin elle
-yazdığı dilbilgisi kuralları. Kuralların kapsadığı yerde isabetliydi, geri
-kalan her yerde kırılgandı; bir dilin tamamına yetecek kadar kural yazmak da
-hiçbir zaman karşılanabilir bir maliyete inmedi.)
+Elimizde bir kaynak cümle, bir insan çevirisi ve iki aday var:
 
-**İstatistiksel MT** kelime tabanlı hizalama modelleriyle başladı
-[@brown1993mathematics] ve öbek tabanlı sistemlerle olgunlaştı
-[@koehn2003statistical]. Öbek tabanlı bir sistem bir öbek
-tablosu (*bu kaynak öbek şu hedef öbeğe şu olasılıkla eşlenir*), çıktıyı akıcı
-tutacak bir hedef dil modeli ve bir yeniden sıralama modeli öğreniyordu.
-Öbek tablosu ve yeniden sıralama bileşenleri ayrı ayrı incelenebiliyordu; bir
-çeviri yanlışsa ilgili öbek tablosu satırlarını bulup okuyabilirdiniz — gerçi bu
-da tek bir çıktının nedenini bütünüyle açıklamazdı.
+```text
+kaynak     The train will not stop in Ankara.
+referans   Tren Ankara'da durmayacak.
+aday A     Tren Ankara'da duracak.
+aday B     Tren Ankara'da durmadan geçecek.
+```
 
-[O dönemden bugüne taşınan önemli bir şey kelime hizalamasıdır.]{.hl}
-Terminoloji denetimi ve yerelleştirme kalite kontrolü hâlâ büyük ölçüde kelime
-hizalamasına dayanır. Hizalama ne eski sistemlerin bütün kararlarını eksiksiz
-açıklar ne de nöral sistemlerin denetlenmesini imkânsız kılar. (Çeviri bellekleri de yakın akrabasıdır:
-*cümle* düzeyinde hizalanmış çiftleri saklarlar.)
+Okumaya devam etmeden önce tahmin edin: Referansla ortak parçaları sayan bir
+metrik hangi adaya daha yüksek puan verir?
 
-Hangi kaynak kelimelerin hangi hedef kelimelere karşılık geldiğini gösteren bir
-hizalama, insan çevirmenin denetimini çok kolaylaştırır; düzenlemeye tabi
-yerelleştirmede bu tür bir denetim çoğu zaman bir gerekliliktir.
+A ile B'nin referanstan ayrılma biçimi farklı. Bu iki farkı ayrı adlandıralım:
 
-**Nöral MT** bu çok parçalı sistemin yerine tek bir eğitilmiş model koydu.
-Birçok koşulda akıcılıkta ve yeniden sıralamada önemli kazanımlar sağladı;
-istatistiksel çıktı çoğu zaman istatistiksel bir sistemden çıktığını ilk
-okuyuşta belli ediyordu. Bunun yanında öbek tablosunun
-üretemeyeceği hata biçimleri de getirdi: akıcı uydurmalar, atlanan yan
-cümleler ve nadir bir kelimeyi eğitimde gördüğü akla yatkın herhangi bir şeyle
-çevirme alışkanlığı. @koehn2017six bunları kataloglamıştır. Nadir kelime
-sorunu kalıcı bir miras da bıraktı: alt kelime bölme bu sorunların bazılarını
-hafifletti ve bugün yaygın yöntemlerden biri olan BPE alt kelime
-tokenization'ı, nöral MT'nin açık sözlük problemine çözüm olarak önerildi
-[@sennrich2016neural]; @sec-metin-veri-bpe onu ayrıntılı anlatıyor.
+- **Kritik anlam farkı.** Çeviri, kaynağın söylediğinden farklı bir şey
+  söylüyor. A'da olumsuzluk kayboldu; bu çeviriye güvenen yolcu yanlış
+  istasyonda bekler.
+- **Yalnız yüzey farkı.** Kelimeler ya da sıra değişti, anlam aynı kaldı. B,
+  *durmayacak* yerine *durmadan geçecek* diyor.
 
-**Genel amaçlı LLM'ler** çeviri için geliştirilmedi ama yine de çeviriyor,
-çünkü çok dilli bir web üzerinde eğitilmiş ve sonraki token'ı tahmin eden bir
-model aynı içeriği pek çok dilde görmüştür. Özel bir modele kıyasla ekledikleri
-şey *bağlamdır*: belge düzeyinde bir bakış, prompt'ta (istemde) bir sözlük, bir üslup
-talimatı. Belge düzeyinde ya da kısıtlı kod çözen özel MT sistemleri de bu
-gereksinimlerin bir kısmını karşılayabilir; seçimi aynı görevde kalite, hız ve
-maliyet ölçümü belirler. @sec-makine-cevirisi-llm bunları ölçüyor.
+:::: {.anlp-fig}
 
-## Değerlendirme ve BLEU'nun gerçekte nasıl çalıştığı {#sec-makine-cevirisi-degerlendirme}
+```{=html}
+<div class="fig-title">Üç harflik bir fark anlamı tersine çeviriyor; metrikler bu çeviriyi doğru bir çeviriden yüksek puanlıyor</div>
+<svg viewBox="0 0 740 420" style="max-width:740px" role="img"
+     aria-label="Şematik hizalama ve temsilî puanlar. Üstte İngilizce The train will not stop in Ankara cümlesindeki not kelimesi, Türkçe referans Tren Ankara'da durmayacak içindeki -ma- ekine bağlanıyor; aday A olan Tren Ankara'da duracak çevirisinde bu ek eksik ve anlam tersine dönüyor. Altta aynı referansa karşı cümle düzeyi puanlar: kritik hatalı A BLEU 35,36 ve chrF 75,72 alıyor, anlamı doğru B olan Tren Ankara'da durmadan geçecek BLEU 23,64 ve chrF 72,07 alıyor.">
 
-Çevirinin tek bir doğru yanıtı yoktur. Bu yüzden referans tabanlı her otomatik
-metrik, çıktıyı bir veya daha fazla insan çevirisiyle (referansla) karşılaştırır
-ve bir benzerlik puanı raporlar. Referanssız bir aile de var: kalite kestirimi
-(quality estimation, QE) metrikleri puanı yalnızca kaynağa ve çıktıya bakarak
-tahmin eder; referans çevirinin bulunmadığı üretim ortamında kullanılabilecek
-otomatik sinyallerden biridir. Üretimde onu terminoloji, biçim ve insan
-denetimleriyle birlikte kullanın; hiçbir tek puanı kaliteyle özdeşleştirmeyin. Hangi sistemlerin daha iyi olduğuna inanacağınızı
-seçtiğiniz metrik belirler; dolayısıyla her metriğin neyi saydığını bilmeniz
-gerekir.
+  <text x="16" y="16" class="t-xs t-muted">1 · HİZALAMA: İNGİLİZCEDEKİ NOT, TÜRKÇEDE BİR KELİMENİN ORTASINDA</text>
 
-### BLEU elle
+  <text x="16" y="46" class="t-xs t-muted">kaynak (EN)</text>
+  <rect x="98"  y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="170" y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="242" y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="314" y="30" width="60" height="24" rx="4" class="box-accent"/>
+  <rect x="386" y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="458" y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="530" y="30" width="60" height="24" rx="4" class="chip"/>
+  <rect x="602" y="30" width="60" height="24" rx="4" class="chip"/>
+  <text x="128" y="46" class="t-sm t-mono t-mid">The</text>
+  <text x="200" y="46" class="t-sm t-mono t-mid">train</text>
+  <text x="272" y="46" class="t-sm t-mono t-mid">will</text>
+  <text x="344" y="46" class="t-sm t-mono t-mid t-b">not</text>
+  <text x="416" y="46" class="t-sm t-mono t-mid">stop</text>
+  <text x="488" y="46" class="t-sm t-mono t-mid">in</text>
+  <text x="560" y="46" class="t-sm t-mono t-mid">Ankara</text>
+  <text x="632" y="46" class="t-sm t-mono t-mid">.</text>
+  <text x="128" y="70" class="t-xs t-muted t-mid">karşılığı yok</text>
 
-[BLEU](#gloss-bleu){#term-bleu .term-ref} [@papineni2002bleu], modified n-gram
-precision (kırpılmış n-gram kesinliği: her n-gram sayımı referanstaki sayımla
-sınırlanır) üzerine kuruludur. Bu precision n = 1..4 için hesaplanır, dört değerin geometrik
-ortalaması alınır ve sonuç bir kısalık cezasıyla çarpılır. Tanımın tamamı budur
-ve çözümlü bir örneğe sığar.
+  <path d="M200 56 L182 116" class="ln"/>
+  <path d="M272 56 L500 116" class="ln"/>
+  <path d="M416 56 L397 116" class="ln"/>
+  <path d="M488 56 L328 116" class="ln"/>
+  <path d="M560 56 L272 116" class="ln"/>
+  <path d="M632 56 L576 116" class="ln"/>
+  <path d="M344 56 L444 116" class="ln-accent"/>
+  <text x="604" y="92" class="t-xs t-accent t-b">not → -ma- : olumsuzluk</text>
+
+  <text x="16" y="135" class="t-xs t-muted">referans (TR)</text>
+  <rect x="150" y="118" width="64"  height="26" rx="4" class="chip"/>
+  <rect x="236" y="118" width="112" height="26" rx="4" class="chip"/>
+  <path d="M308 118 L308 144" class="ln-thin"/>
+  <rect x="372" y="118" width="162" height="26" rx="4" class="chip"/>
+  <rect x="422" y="118" width="44"  height="26" class="box-accent"/>
+  <path d="M422 118 L422 144 M466 118 L466 144" class="ln-thin"/>
+  <rect x="558" y="118" width="36"  height="26" rx="4" class="chip"/>
+  <text x="182" y="135" class="t-sm t-mono t-mid">Tren</text>
+  <text x="272" y="135" class="t-sm t-mono t-mid">Ankara</text>
+  <text x="328" y="135" class="t-sm t-mono t-mid">'da</text>
+  <text x="397" y="135" class="t-sm t-mono t-mid">dur</text>
+  <text x="444" y="135" class="t-sm t-mono t-mid t-b">ma</text>
+  <text x="500" y="135" class="t-sm t-mono t-mid">yacak</text>
+  <text x="576" y="135" class="t-sm t-mono t-mid">.</text>
+
+  <path d="M444 146 L444 174" class="ln-rose ln-dash"/>
+
+  <text x="16" y="193" class="t-xs t-muted">aday A (TR)</text>
+  <rect x="150" y="176" width="64"  height="26" rx="4" class="chip"/>
+  <rect x="236" y="176" width="112" height="26" rx="4" class="chip"/>
+  <path d="M308 176 L308 202" class="ln-thin"/>
+  <rect x="372" y="176" width="50"  height="26" rx="4" class="chip"/>
+  <rect x="424" y="176" width="40"  height="26" rx="4" class="box-rose ln-dash"/>
+  <rect x="466" y="176" width="68"  height="26" rx="4" class="chip"/>
+  <rect x="558" y="176" width="36"  height="26" rx="4" class="chip"/>
+  <text x="182" y="193" class="t-sm t-mono t-mid">Tren</text>
+  <text x="272" y="193" class="t-sm t-mono t-mid">Ankara</text>
+  <text x="328" y="193" class="t-sm t-mono t-mid">'da</text>
+  <text x="397" y="193" class="t-sm t-mono t-mid">dur</text>
+  <text x="444" y="193" class="t-sm t-mono t-mid t-rose">∅</text>
+  <text x="500" y="193" class="t-sm t-mono t-mid">acak</text>
+  <text x="576" y="193" class="t-sm t-mono t-mid">.</text>
+  <text x="604" y="184" class="t-xs t-rose t-b">✗ KRİTİK ANLAM FARKI</text>
+  <text x="604" y="198" class="t-xs">3 karakter eksik: m, a, y</text>
+  <text x="604" y="212" class="t-xs t-muted">anlam tersine döndü</text>
+
+  <path d="M14 232 L726 232" class="ln-thin"/>
+
+  <text x="16" y="252" class="t-xs t-muted">2 · AYNI REFERANSA KARŞI İKİ ADAY (TEMSİLÎ, TEK CÜMLE)</text>
+  <text x="16"  y="272" class="t-xs t-muted">cümle</text>
+  <text x="296" y="272" class="t-xs t-muted">fark türü</text>
+  <text x="470" y="272" class="t-xs t-muted">BLEU (0–100)</text>
+  <text x="600" y="272" class="t-xs t-muted">chrF (0–100)</text>
+
+  <rect x="16" y="282" width="268" height="24" rx="4" class="chip"/>
+  <text x="26" y="298" class="t-sm t-mono">Tren Ankara'da durmayacak.</text>
+  <text x="296" y="298" class="t-xs t-muted">referans</text>
+
+  <rect x="16" y="318" width="268" height="24" rx="4" class="box-rose"/>
+  <text x="26" y="334" class="t-sm t-mono">A · Tren Ankara'da duracak.</text>
+  <text x="296" y="328" class="t-xs t-rose t-b">✗ KRİTİK: anlam ters</text>
+  <text x="296" y="341" class="t-xs t-muted">3 karakter farklı</text>
+  <rect x="470" y="325" width="70" height="10" rx="2" class="chip"/>
+  <rect x="470" y="325" width="24.8" height="10" rx="2" class="box-rose"/>
+  <text x="546" y="334" class="t-xs t-mono">35,36</text>
+  <rect x="600" y="325" width="70" height="10" rx="2" class="chip"/>
+  <rect x="600" y="325" width="53.0" height="10" rx="2" class="box-rose"/>
+  <text x="676" y="334" class="t-xs t-mono">75,72</text>
+
+  <rect x="16" y="354" width="268" height="24" rx="4" class="box-accent ln-dash"/>
+  <text x="26" y="370" class="t-sm t-mono">B · Tren Ankara'da durmadan geçecek.</text>
+  <text x="296" y="364" class="t-xs t-accent t-b">≈ YALNIZ YÜZEY: anlam aynı</text>
+  <text x="296" y="377" class="t-xs t-muted">10 karakter farklı</text>
+  <rect x="470" y="361" width="70" height="10" rx="2" class="chip"/>
+  <rect x="470" y="361" width="16.5" height="10" rx="2" class="box-accent"/>
+  <text x="546" y="370" class="t-xs t-mono">23,64</text>
+  <rect x="600" y="361" width="70" height="10" rx="2" class="chip"/>
+  <rect x="600" y="361" width="50.4" height="10" rx="2" class="box-accent"/>
+  <text x="676" y="370" class="t-xs t-mono">72,07</text>
+
+  <text x="16" y="400" class="t-xs t-b">Kritik hatalı A, iki metrikte de anlamı doğru B'den yüksek puan alıyor.</text>
+  <text x="16" y="414" class="t-xs t-muted">Temsilî tek cümle; sacrebleu 2.6.0, cümle düzeyi BLEU (13a, exp) ve chrF2. Derlem ölçümü değildir.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Üst kısım şematik bir kelime hizalaması. İngilizcedeki üç kelime (*will not
+stop*) Türkçede tek kelimeye (*dur-ma-yacak*) toplanıyor ve *not*
+kelimesinin karşılığı bu kelimenin ortasındaki *-ma-* eki. Alt kısımdaki
+sayılar temsilî: bu tek cümle çifti için `sacrebleu` 2.6.0 ile hesaplandı
+(BLEU `nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0`, chrF2
+varsayılanları). Kritik hata ile yüzey farkı renk dışında etiketle (✗, ≈) ve
+çerçeveyle (düz, kesikli) de ayrılıyor.
+:::
+
+::::
+
+Şeklin üst yarısı İngilizce *not* kelimesinin Türkçede nereye düştüğünü
+gösteriyor: *dur-ma-yacak* kelimesinin ortasındaki *-ma-* ekine. A
+çevirisinde yalnız bu ek ve onu fiile bağlayan *y* harfi eksik. Alt yarıdaki
+puanlar iki yaygın metriğe ait: kelime parçalarını sayan BLEU ve karakter
+parçalarını sayan chrF. İkisini birazdan tanımlayacağız. Şimdilik sonuca
+bakın: iki metrik de kritik hatalı A'yı, anlamı doğru B'den yüksek puanlıyor.
+BLEU'da fark 35,36'ya karşı 23,64, chrF'te 75,72'ye karşı 72,07.
+
+**Karakter farkı anlamı puanlamaz.** A ile referans arasında 3 karakter, B ile
+referans arasında 10 karakter fark var. Farkın büyüklüğü anlamın ne kadar
+değiştiğini söylemez. Üç harf bir cümlenin anlamını tersine çevirebilir, on
+harf hiçbir şeyi değiştirmeyebilir. Parça sayan metrikler "kaç parça eşleşti?"
+sorusunu yanıtlar. "Hangi parça kayboldu?" ve "anlam korundu mu?" soruları ise
+ayrı bir denetim ister. Olumsuzluk, sayı, tarih ve özel ad hataları bu yüzden
+ayrıca ve doğrudan kontrol edilir (@sec-makine-cevirisi-llm).
+
+::: {.callout-tip}
+## Kendin dene: eksilen parçayı görün
+
+Python çalıştırmak bu bölümü anlamak için gerekmiyor; ama aşağıdaki üç satırı
+denemek isterseniz önce tahmin edin: A ile referans arasındaki karakter farkını
+Python'un `difflib` modülü nasıl listeler? B'nin farkı daha mı büyük, daha mı
+küçük?
+
+```python
+from difflib import ndiff
+
+a = "Tren Ankara'da durmayacak"
+b = "Tren Ankara'da duracak"           # olumsuzluk düştü
+c = "Tren Ankara'da durmadan geçecek"  # anlam aynı, kelimeler farklı
+
+print([x for x in ndiff(a, b) if x.startswith("- ")])
+print(sum(x[0] in "+-" for x in ndiff(a, b)), "karakter farkı (a → b)")
+print(sum(x[0] in "+-" for x in ndiff(a, c)), "karakter farkı (a → c)")
+```
+
+```text
+['- m', '- a', '- y']
+3 karakter farkı (a → b)
+10 karakter farkı (a → c)
+```
+
+`ndiff` iki metni karakter karakter hizalayıp farkları işaretler. A için silinen
+üç karakter, olumsuzluk ekinin iki harfi (*m*, *a*) ve kaynaştırma harfi *y*.
+B'nin farkı daha büyük, ama anlamı bozulan A, korunan B. Kod size farkın
+*nerede* olduğunu gösterir. Farkın *kritik* olup olmadığına bir insan notu ya
+da hedefe yönelik bir kontrol karar verir; olumsuzluk ekinin varlığını
+sınayan bir kural bunun en basit örneği. Bu tek çiftten bir derlem BLEU'su da
+tahmin etmeyin; nedeni bir sonraki alt başlıkta.
+:::
+
+### BLEU'yu elle hesaplamak
+
+[BLEU](#gloss-bleu){#term-bleu .term-ref} [@papineni2002bleu], adayla
+referansın ortak kelime parçalarını sayar. Parça, art arda gelen 1, 2, 3 ya da
+4 kelimedir; bunlara n-gram denir. BLEU her uzunluk için "adaydaki parçaların
+ne kadarı referansta da var?" diye sorar. Bu orana precision (kesinlik) denir.
+Ardından dört oranı tek sayıya indirir ve aday referanstan kısaysa puanı
+düşürür. Tanımın tamamı budur ve çözümlü bir örneğe sığar.
 
 ::: {#gloss-bleu .column-margin .term-gloss}
 **BLEU** — adayla referans arasındaki kırpılmış 1–4-gram precision'larının
@@ -185,34 +338,17 @@ eksik puanlayabilir ve anlama dair doğrudan bir hüküm vermez.
 [↩](#term-bleu){.term-back}
 :::
 
-Örneğe geçmeden önce tanımdaki iki kavramı açalım. *Modified* (kırpılmış)
-precision, adaydaki bir n-gram'ın referansta geçtiğinden daha fazla kez puan
-alamaması demektir. Kırpma olmasaydı *the the the the* adayı, *the cat sat on
-the mat* referansına karşı kusursuz bir unigram (tek kelimelik n-gram)
-precision değeri alırdı; kırpmayla
-yalnızca referanstaki iki *the* sayılır ve precision 2/4 olur. *Kısalık cezası*
-ise precision'ın tek başına az konuşmayı ödüllendirmesi yüzünden vardır: dört
-doğru kelimeden oluşan dört kelimelik bir aday, yirmi kelimelik bir referansa
-karşı bile kusursuz precision alır. $p_n$
-kırpılmış n-gram precision'ı, $c$ adayın uzunluğu, $r$ referansın uzunluğu
-olmak üzere:
+Örneğe geçmeden önce iki ayrıntı. Birincisi *kırpma*: adaydaki bir n-gram,
+referansta geçtiğinden daha fazla kez puan alamaz. Kırpma olmasaydı *the the
+the the* adayı, *the cat sat on the mat* referansına karşı kusursuz bir
+unigram (tek kelimelik n-gram) precision değeri alırdı. Kırpmayla yalnız
+referanstaki iki *the* sayılır ve precision 2/4 olur. Bu yüzden BLEU'nun
+kullandığı orana kırpılmış precision (modified n-gram precision) denir.
+İkincisi *kısalık cezası*: precision tek başına az konuşmayı ödüllendirir.
+Dört doğru kelimeden oluşan dört kelimelik bir aday, yirmi kelimelik bir
+referansa karşı bile kusursuz precision alır. Ceza bunu dengeler.
 
-$$
-\text{BLEU} = \text{BP}\cdot\exp\Big(\frac{1}{4}\sum_{n=1}^{4}\log p_n\Big),
-\qquad
-\text{BP} = \begin{cases} 1 & c > r \text{ ise} \\ e^{\,1 - r/c} & c \le r \text{ ise} \end{cases}
-$$
-
-Logaritmaların ortalamasının üsteli, dört precision değerinin geometrik ortalamasından
-başka bir şey değildir; sonuç genellikle 100 ile çarpılır. Formül, bütün $p_n$
-değerleri pozitif ve aday boş değilken ($c > 0$) doğrudan uygulanır. Bir test kümesinin
-tamamında BLEU, cümle puanlarının ortalaması **değildir**: eşleşen ve toplam
-n-gram sayıları ile $c$ ve $r$ uzunlukları önce bütün cümleler üzerinde
-toplanır, formül bir kez uygulanır. Bu bölümdeki her tablo bu *derlem düzeyi*
-BLEU'yu raporluyor. Aşağıdaki gibi tek cümlelik bir puan öğretim amaçlıdır ve
-herhangi bir n-gram derecesinde hiç eşleşme olmadığında smoothing (düzleştirme:
-sıfır sayımlara küçük bir pay verme) ya da etkin sıra tercihi gerektirir, çünkü
-$\log 0$ tanımsızdır; hangisini seçtiğinizi açıkça belirtin.
+Şimdi bir İngilizce çeviri örneği:
 
 ```text
 REF: In Istanbul , heavy rain caused flooding on Monday evening .   (11 tokens)
@@ -220,10 +356,8 @@ HYP: Heavy rain in Istanbul caused flooding on Monday evening .     (10 tokens)
 ```
 
 Aday *doğru bir çeviridir*. Yer belirten öbeği cümlenin ortasına taşımıştır;
-İngilizce buna izin verir ve bu taşıma anlamı hiç değiştirmez. BLEU'nun bundan
-çıkardığı sonuç aşağıda. Bu bölümün metin bloklarındaki sayılar, program
-çıktısında olduğu gibi İngilizce gösterimle yazıldı (ondalık ayırıcı nokta,
-binlik ayırıcı virgül):
+İngilizce buna izin verir ve bu taşıma anlamı değiştirmez. BLEU'nun bundan
+çıkardığı sonuç aşağıda:
 
 ```text
   1-gram precision   8/10 = 0.8000
@@ -237,30 +371,64 @@ binlik ayırıcı virgül):
   BLEU = 0.9048 x 0.5555 = 50.27
 ```
 
+Dört oranı tek sayıya indiren işlem geometrik ortalamadır: dört sayının
+çarpımının dördüncü kökü, burada
+$(0{,}8 \times 0{,}5556 \times 0{,}5 \times 0{,}4286)^{1/4} \approx 0{,}5555$.
+Aday referanstan bir token kısa olduğu için ceza 0,9048; sonuç 100 ile
+çarpılıp 50,27 olarak raporlanır.
+
+Aşağıdaki aracı açmadan önce iki tahmin yapın. Birincisi: *küçük harfe çevir*
+anahtarını açarsanız İstanbul örneğinin puanı ne kadar artar? İkincisi: *Hazır
+örnek* menüsünde iki tren adayını sırayla seçin. Hangisi daha yüksek puan alır
+ve *sıfır eşleşme* ayarını *yok* yaptığınızda ikisine ne olur?
+
 ::: {.anlp-widget}
 ```{=html}
 <div class="widget-title">Çeviriyi düzenleyin ve BLEU'nun hareketini izleyin</div>
-<p class="widget-note">Bu öğretim aracı yalnızca boşlukla ayrılmış token'ları
-kullanır ve sıfır precision için 1e-12 tabanı uygular; <code>sacrebleu</code>'nun
-13a/exp sonucunu taklit etmez. Gösterilen 50,27, aşağıdaki önceden ayrılmış
-örneğe aittir.</p>
+<p class="widget-note">Araç yalnızca boşlukla ayrılmış token'ları kullanır;
+<code>sacrebleu</code>'nun 13a tokenleştirmesini taklit etmez. Noktalamayı
+ayrı token saymak için önüne boşluk bırakın. <em>exp</em> seçiliyken sıfır
+eşleşmeyi <code>sacrebleu</code>'nun varsayılanı gibi yumuşatır; hazır
+örneklerde sonuç <code>sacrebleu</code> ile aynıdır.</p>
 ```
 
 ```{ojs}
 //| echo: false
-viewof bleuRef = Inputs.text({label: "referans",
-  value: "In Istanbul , heavy rain caused flooding on Monday evening .", width: 560})
+viewof bleuPreset = Inputs.select(new Map([
+  ["İstanbul: öbeği yer değiştiren doğru çeviri",
+   {ref: "In Istanbul , heavy rain caused flooding on Monday evening .",
+    hyp: "Heavy rain in Istanbul caused flooding on Monday evening ."}],
+  ["Tren A: olumsuzluğu düşen çeviri (kritik hata)",
+   {ref: "Tren Ankara'da durmayacak .", hyp: "Tren Ankara'da duracak ."}],
+  ["Tren B: kelimeleri farklı doğru çeviri",
+   {ref: "Tren Ankara'da durmayacak .", hyp: "Tren Ankara'da durmadan geçecek ."}],
+  ["Uç durum: tek kelimelik aday",
+   {ref: "In Istanbul , heavy rain caused flooding on Monday evening .",
+    hyp: "Istanbul"}]
+]), {label: "Hazır örnek"})
 ```
 
 ```{ojs}
 //| echo: false
-viewof bleuHyp = Inputs.text({label: "aday",
-  value: "Heavy rain in Istanbul caused flooding on Monday evening .", width: 560})
+viewof bleuRef = Inputs.text({label: "referans", value: bleuPreset.ref, width: 560})
+```
+
+```{ojs}
+//| echo: false
+viewof bleuHyp = Inputs.text({label: "aday", value: bleuPreset.hyp, width: 560})
 ```
 
 ```{ojs}
 //| echo: false
 viewof bleuLower = Inputs.toggle({label: "önce ikisini de küçük harfe çevir", value: false})
+```
+
+```{ojs}
+//| echo: false
+viewof bleuSmooth = Inputs.radio(new Map([
+  ["exp (sacrebleu varsayılanı)", "exp"],
+  ["yok (sıfır precision puanı sıfırlar)", "none"]
+]), {label: "sıfır eşleşme", value: "exp"})
 ```
 
 ```{ojs}
@@ -271,81 +439,211 @@ bleuScore = {
   const grams = (a, n) => a.slice(0, Math.max(0, a.length - n + 1))
                            .map((_, i) => a.slice(i, i + n).join(" "));
   const rows = [];
-  let logsum = 0;
   for (let n = 1; n <= 4; n++) {
     const h = grams(hyp, n), r = grams(ref, n);
     const need = new Map();
     for (const g of r) need.set(g, (need.get(g) ?? 0) + 1);   // kırpılmış sayımlar
     let hit = 0;
     for (const g of h) if ((need.get(g) ?? 0) > 0) { hit++; need.set(g, need.get(g) - 1); }
-    const p = h.length ? hit / h.length : 0;
-    rows.push({n: `${n}-gram`, matched: hit, total: h.length, precision: p});
-    logsum += Math.log(Math.max(p, 1e-12));
+    rows.push({n: `${n}-gram`, matched: hit, total: h.length, precision: 0, note: ""});
   }
-  const bp = hyp.length > ref.length ? 1 : Math.exp(1 - ref.length / Math.max(hyp.length, 1));
-  const geo = Math.exp(logsum / 4);
-  return {rows, bp, geo, bleu: bp * geo * 100, hlen: hyp.length, rlen: ref.length};
+  // sıfır eşleşmeye ne yapılacağı: sacrebleu'nun exp yöntemi ya da hiçbir şey
+  let smooth = 1, stop = false;
+  for (const row of rows) {
+    if (stop || row.total === 0) { stop = true; row.note = "adayda bu uzunlukta parça yok"; continue; }
+    if (row.matched > 0) row.precision = row.matched / row.total;
+    else if (bleuSmooth === "exp") {
+      smooth *= 2;
+      row.precision = 1 / (smooth * row.total);
+      row.note = `eşleşme yok: 1/(${smooth}×${row.total}) kullanıldı`;
+    } else row.note = "eşleşme yok: puan 0";
+  }
+  const anyHit = rows.some(r => r.matched > 0);
+  const geo = anyHit
+    ? Math.exp(rows.reduce((s, r) => s + (r.precision > 0 ? Math.log(r.precision) : -1e10), 0) / 4)
+    : 0;
+  const bp = hyp.length > ref.length ? 1 : (hyp.length ? Math.exp(1 - ref.length / hyp.length) : 0);
+  // adaydaki her token referansta karşılık buldu mu (kırpılmış unigram)
+  const left = new Map();
+  for (const w of ref) left.set(w, (left.get(w) ?? 0) + 1);
+  const marks = hyp.map(w => {
+    const ok = (left.get(w) ?? 0) > 0;
+    if (ok) left.set(w, left.get(w) - 1);
+    return {w, ok};
+  });
+  return {rows, bp, geo, bleu: bp * geo * 100, hlen: hyp.length, rlen: ref.length, marks};
 }
 ```
 
 ```{ojs}
 //| echo: false
-Inputs.table(bleuScore.rows, {
-  columns: ["n", "matched", "total", "precision"],
-  header: {n: "derece", matched: "eşleşen", total: "adayda", precision: "precision"},
-  format: {precision: v => v.toFixed(4)},
-  width: {n: 90, matched: 90, total: 110, precision: 100},
-  rows: 4})
+html`<div style="margin:0.5rem 0 0.2rem 0;font-size:0.85rem">Adaydaki token'lar
+(✓ referansta karşılığı var, ✗ yok):</div>
+<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:0.6rem">${bleuScore.marks.map(m =>
+  html`<span style="font-family:var(--bs-font-monospace, monospace);font-size:0.82rem;padding:1px 6px;border-radius:4px;border:1px ${m.ok ? "solid" : "dashed"} ${m.ok ? "var(--fig-accent)" : "var(--fig-rose)"}">${m.ok ? "✓" : "✗"} ${m.w}</span>`)}</div>`
 ```
 
 ```{ojs}
 //| echo: false
-md`kısalık cezası **${bleuScore.bp.toFixed(4)}** (aday ${bleuScore.hlen}
-token, referans ${bleuScore.rlen}) × geometrik ortalama
-**${bleuScore.geo.toFixed(4)}** = **BLEU ${bleuScore.bleu.toFixed(2)}**`
+Inputs.table(bleuScore.rows, {
+  columns: ["n", "matched", "total", "precision", "note"],
+  header: {n: "derece", matched: "eşleşen", total: "adayda", precision: "precision", note: "not"},
+  format: {precision: v => v.toFixed(4).replace(".", ",")},
+  width: {n: 62, matched: 62, total: 58, precision: 78},
+  rows: 8})
+```
+
+```{ojs}
+//| echo: false
+md`kısalık cezası **${bleuScore.bp.toFixed(4).replace(".", ",")}** (aday
+${bleuScore.hlen} token, referans ${bleuScore.rlen}) × geometrik ortalama
+**${bleuScore.geo.toFixed(4).replace(".", ",")}** = **BLEU ${bleuScore.bleu.toFixed(2).replace(".", ",")}**`
 ```
 :::
 
-**Doğru bir çeviri için 50,27.** Puanı iki şey düşürdü; ikisi de bu bölümde
+**Doğru bir çeviri için 50,27.** Puanı iki şey düşürdü ve ikisi de bu bölümde
 sürekli karşımıza çıkacak:
 
 - *in Istanbul* öbeğini taşımak, taşınan öbeğin sınırından geçen her n-gram'ı
-  bozdu. Unigram'lar zarar görmedi; 4-gram'lar gördü.
+  bozdu. Unigram'lar zarar görmedi, 4-gram'lar gördü.
 - `Heavy`, `heavy` ile eşleşmedi; `in` de `In` ile eşleşmedi. BLEU varsayılan
   olarak büyük-küçük harfe duyarlıdır. Yalnızca bu, on unigram'dan ikisini ve
-  iki bigram'ı (*heavy rain*, *in Istanbul*) kaybettirdi. Yukarıdaki küçük harf
+  iki bigram'ı (*heavy rain*, *in Istanbul*) kaybettirdi. Küçük harf
   anahtarını açarsanız aynı çift 57,81 alır; geri kalan kayıp yer
-  değiştirmeden gelir.
+  değiştirmeden gelir. Bu anahtar, `sacrebleu` gibi dilden bağımsız Unicode
+  dönüşümünü kullanır; Türkçe *İ* ve *I* harflerinde yanlış sonuç verir.
+  Nedenini @sec-turkce-nlp-normalizasyon anlatıyor.
 
-Aynı çift için **chrF2 83,23 veriyor** — 1'den 6'ya kadar uzunluktaki karakter
-n-gram'ları, $\beta = 2$, `sacrebleu`'nun varsayılanı ve bu bölümdeki her chrF
-sayısının kullandığı varyant. Puanın bu kadar yüksek çıkması, karakter
-düzeyinde neredeyse her şeyin hâlâ eşleşmesinden. Kelime unigram ve
-bigram'larını da ekleyen chrF++ varyantı bu çifti daha düşük puanlıyor
-(78,07): saf karakter metriğinin affettiği yer değiştirme, kelimeler devreye
-girer girmez yeniden görünür hâle geliyor. Bu, metriklerin örtüşmeye farklı
-düzeyde baktığını gösteren bir öğretim örneği; chrF de yeniden sıralamaya
-duyarlıdır ve tek bir örnek genel bir kalite sıralaması kurmaz.
+Tren adaylarında araç şekildeki sayıları verir: A 35,36, B 23,64. Araç
+ayrıca hangi token'ların eşleşmediğini gösteriyor. A'da tek eksik `duracak`;
+eşleşen üç token'ın puanı anlamın tersine döndüğünü bilmiyor. Sıfır eşleşme
+ayarını *yok* yaptığınızda iki aday da 0 alır. Bu kısa cümlelerde hiçbir
+3-gram eşleşmiyor ve yumuşatma (smoothing) olmadan tek bir sıfır precision
+bütün puanı sıfırlar. Tek kelimelik uç durumda da puan 0 çıkar: unigram
+precision 1 olsa bile adayda 2-gram yoktur, kısalık cezası da
+$e^{1-11/1} \approx 0{,}00005$ olur. Cümle düzeyi BLEU'nun bir yumuşatma
+tercihine bu kadar bağlı olması, onu tek başına karar ölçütü yapmamanın
+nedenlerinden biri.
+
+Aynı İstanbul çifti için **chrF2 83,23 veriyor**. chrF, 1'den 6'ya kadar
+uzunluktaki karakter n-gram'larına bakar; burada $\beta = 2$, yani
+`sacrebleu`'nun varsayılanı ve bu bölümdeki her chrF sayısının kullandığı
+varyant. Puanın bu kadar yüksek çıkması, karakter düzeyinde neredeyse her
+şeyin hâlâ eşleşmesinden. Kelime unigram ve bigram'larını da ekleyen chrF++
+varyantı bu çifti daha düşük puanlıyor (78,07). Saf karakter metriğinin
+affettiği yer değiştirme, kelimeler devreye girince yeniden görünür hâle
+geliyor. Bu, metriklerin örtüşmeye farklı düzeyde baktığını gösteren bir
+öğretim örneği. chrF de yeniden sıralamaya duyarlıdır ve tek bir örnek genel
+bir kalite sıralaması kurmaz.
 
 ::: {.column-margin}
-Yeniden üretin, tam olarak 50,27 alırsınız — ama yalnızca hangi BLEU olduğunu
-söylerseniz. Tokenization, büyük-küçük harf ve smoothing ayarlarının hepsi
-sayıyı değiştirir; `sacrebleu`'nun var olma nedeni ve Post'un makalesinin
-[-@post2018call] yazılmak zorunda kalmasının nedeni budur: imzası olmayan bir BLEU puanı başka bir BLEU puanıyla
-karşılaştırılabilir değildir. İmzayı her zaman raporlayın. Bu kural bizi de
-bağlıyor. Bu bölümdeki her BLEU, varsayılan ayarlarıyla `sacrebleu` 2.6.0 ile
-hesaplandı; imzası `nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0`.
-Her chrF ise `chrF2` ile; imzası
-`nrefs:1|case:mixed|eff:yes|nc:6|nw:0|space:no|version:2.6.0`. Yukarıdaki elle
-çözülmüş örnek önceden boşlukla ayrılmış token'lar kullandığı için, ham metne
-13a uygulanan derlem puanlarıyla birebir kıyaslanmamalı. Buradaki
-`tok:13a`, aşağıdaki Türkçe ölçümler için her zamankinden daha önemli. `13a`
-tokenization'ında kesme işareti kelimeyi bölmez; dolayısıyla `İstanbul'da` tek
+Yeniden üretin, tam olarak 50,27 alırsınız; ama yalnızca hangi BLEU olduğunu
+söylerseniz. Tokenleştirme, büyük-küçük harf ve smoothing ayarlarının hepsi
+sayıyı değiştirir. [`sacrebleu`](https://github.com/mjpost/sacrebleu)
+aracının var olma nedeni ve Post'un makalesinin [-@post2018call] yazılmak
+zorunda kalmasının nedeni budur: imzası olmayan bir BLEU puanı başka bir BLEU
+puanıyla karşılaştırılamaz. İmzayı her zaman raporlayın; bu bölümün imzaları
+yöntem notunda. Yukarıdaki elle çözülmüş örnek önceden boşlukla ayrılmış
+token'lar kullandığı için ham metne 13a uygulanan derlem puanlarıyla birebir
+kıyaslanmamalı. `tok:13a` ayarı aşağıdaki Türkçe ölçümler için özellikle
+önemli: `13a`'da kesme işareti kelimeyi bölmez, dolayısıyla `İstanbul'da` tek
 bir token'dır ve ekte yapılan bir değişiklik token'ın tamamını bozar. `intl`'de
 ise kesme işareti kelimeyi böler ve aynı değişiklik daha azını bozar. Bu yüzden
 morfolojik bozma deneyi (@sec-makine-cevirisi-turkce) bir `tok:13a` sonucudur.
-Deneyi `intl` ile yeniden koşmak iyi bir alıştırmadır ve sayıyı
-değiştirecektir.
+:::
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: BLEU formülü, geometrik ortalama ve kısalık cezası
+
+$p_n$ kırpılmış n-gram precision'ı, $c$ adayın uzunluğu (token), $r$
+referansın uzunluğu olmak üzere:
+
+$$
+\text{BLEU} = \text{BP}\cdot\exp\Big(\frac{1}{4}\sum_{n=1}^{4}\log p_n\Big),
+\qquad
+\text{BP} = \begin{cases} 1 & c > r \text{ ise} \\ e^{\,1 - r/c} & c \le r \text{ ise} \end{cases}
+$$
+
+- **Ne çözüyor?** Üstel içindeki terim dört precision değerinin geometrik
+  ortalamasıdır. Aritmetik ortalamadan farkı, küçük bir değerin sonucu güçlü
+  biçimde aşağı çekmesi: 4-gram precision'ı sıfıra yaklaşan bir aday, iyi
+  unigram'larla kurtulamaz. BP (brevity penalty, kısalık cezası) ise adayın
+  referanstan kısa olduğu durumu cezalandırır; uzun adaylara ceza vermez,
+  çünkü fazla kelimeler zaten precision paydasını büyütür.
+- **Sayısal adım.** İstanbul örneğinde $c = 10$, $r = 11$, dolayısıyla
+  $\text{BP} = e^{1 - 11/10} = e^{-0{,}1} \approx 0{,}9048$.
+  $\tfrac{1}{4}(\log 0{,}8 + \log 0{,}5556 + \log 0{,}5 + \log 0{,}4286)
+  \approx -0{,}588$ ve $e^{-0{,}588} \approx 0{,}5555$. Çarpım 0,5027, yani
+  50,27.
+- **Sınır durumları.** Aday boşsa ($c = 0$) BP tanımsızdır ve puan 0 kabul
+  edilir. Herhangi bir $p_n = 0$ ise $\log 0$ tanımsızdır; yumuşatma yoksa
+  BLEU 0 olur. `sacrebleu`'nun varsayılan `exp` yöntemi her sıfır eşleşmeli
+  derecede precision yerine $1/(2^k \cdot \text{toplam})$ kullanır ($k$, o
+  ana kadarki sıfır derecelerin sayısı); tren örneğinde 3-gram için $1/(2
+  \cdot 2) = 0{,}25$. Hangi yöntemi seçtiğinizi imzada belirtin.
+- **Derlem düzeyi.** Bir test kümesinde $p_n$'lerin pay ve paydaları, $c$ ve
+  $r$ önce bütün cümleler üzerinde toplanır, formül bir kez uygulanır. Bu
+  bölümdeki her tablo bu *derlem düzeyi* BLEU'yu raporluyor.
+:::
+
+**Derlem BLEU'su tek bir cümle çiftinden tahmin edilemez.** Bir test kümesinin
+BLEU'su cümle puanlarının ortalaması değildir. Eşleşen ve toplam n-gram
+sayıları ile aday ve referans uzunlukları önce bütün cümleler üzerinde
+toplanır, formül bir kez uygulanır. Bu yüzden tek bir cümlenin puan kaybı,
+derlemin geri kalanına ve büyüklüğüne göre farklı bir derlem kaybına dönüşür.
+Temsilî bir denemede A'nın hatası tek cümlelik bir derlemde BLEU'yu 64,64 puan
+düşürdü. Aynı hata beş cümlelik iki küçük derlemde 6,40 ve 7,64 puan düşürdü;
+iki derlem yalnız öteki dört cümlenin çevirisinde ayrılıyordu. Bin cümlelik bir
+test kümesinde etkisi çok daha küçük olur. Tersi de geçerli: derlem BLEU'sundaki
+küçük bir değişim, tek bir cümledeki kritik hatayı gizleyebilir. Bir
+olumsuzluk hatasının kullanıcıya maliyetini derlem puanından değil, o hatayı
+doğrudan sayan bir kontrolden okursunuz.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: aynı hata, üç farklı BLEU değişimi (temsilî)
+
+Aşağıdaki kod, A'daki olumsuzluk hatasını üç farklı derleme koyuyor ve her
+derlemde hatanın BLEU'yu kaç puan düşürdüğünü yazdırıyor. Cümleler temsilî
+seyahat duyuruları.
+
+```python
+from sacrebleu.metrics import BLEU
+
+bleu = BLEU()   # varsayılanlar: 13a, büyük-küçük harfe duyarlı, exp smoothing
+refs = ["Tren Ankara'da durmayacak.",
+        "Bilet iadesi için istasyondaki gişeye gidin.",
+        "Sefer saati 14:30 olarak değişti.",
+        "Bagaj sınırı yolcu başına 20 kilogramdır.",
+        "Tren Eskişehir'de beş dakika bekleyecek."]
+# öteki dört cümlenin serbest ama doğru çevirileri (temsilî)
+serbest = ["Bileti iade etmek için istasyon gişesine başvurun.",
+           "Seferin saati 14:30'a alındı.",
+           "Her yolcu en fazla 20 kilogram bagaj taşıyabilir.",
+           "Tren Eskişehir'de beş dakika duracak."]
+dogru, hatali = refs[0], "Tren Ankara'da duracak."
+
+def fark(digerleri, n=5):
+    puan = lambda ilk: bleu.corpus_score([ilk] + digerleri[:n - 1], [refs[:n]]).score
+    return puan(hatali) - puan(dogru)
+
+print(f"tek cümlelik derlem            : {fark([], n=1):6.2f}")
+print(f"5 cümle, ötekiler birebir aynı : {fark(refs[1:]):6.2f}")
+print(f"5 cümle, ötekiler serbest      : {fark(serbest):6.2f}")
+print(bleu.get_signature())
+```
+
+```text
+tek cümlelik derlem            : -64.64
+5 cümle, ötekiler birebir aynı :  -6.40
+5 cümle, ötekiler serbest      :  -7.64
+nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0
+```
+
+Hata aynı, derlem değişince kayıp değişiyor. Beş cümlede hatalı cümlenin
+n-gram'ları toplam sayımın küçük bir parçası; öteki cümleler serbest
+çevrildiğinde ise derlemin precision değerleri zaten düşük olduğundan aynı
+eksik eşleşmenin geometrik ortalamadaki etkisi farklılaşıyor. Geometrik
+ortalama doğrusal olmadığı için bu etkiyi tek cümleden kestiremezsiniz.
 :::
 
 ### Metrik ailesi ve her birinin gördüğü
@@ -359,7 +657,7 @@ kabaca artan dört seçenek var:
 | [BLEU](#gloss-bleu){.term-ref} | kelime n-gram'ları | tam öbek eşleşmeleri | aynı anlamı başka kelimelerle veren her ifade; kısmen doğru kelimeler |
 | [chrF](#gloss-chrf){#term-chrf .term-ref} [@popovic2015chrf] | karakter n-gram'ları | kısmen doğru kelimeler, morfoloji | anlam; doğru karakterlerden kurulmuş akıcı bir cümle |
 | [COMET](#gloss-comet){#term-comet .term-ref} [@rei2020comet] | öğrenilmiş | eğitim verisinin öğrettiği kadarıyla anlam | eğitim dağılımı dışındaki örneklerde güvenilirliği düşebilir; hesap maliyeti yüksek, GPU olmadan yavaş |
-| İnsan MQM (Multidimensional Quality Metrics) [@freitag2021experts] | etiketlenmiş hatalar | kategori ve şiddetiyle birlikte geniş bir yelpaze | etiketleyicilerin kaçırdığı ya da üzerinde anlaşamadığı şeyler — puanla birlikte etiketleyiciler arası uyumu da bildirin; maliyeti ve süresi protokole bağlı |
+| İnsan MQM (Multidimensional Quality Metrics) [@freitag2021experts] | etiketlenmiş hatalar | kategori ve şiddetiyle birlikte geniş bir yelpaze | etiketleyicilerin kaçırdığı ya da üzerinde anlaşamadığı şeyler; puanla birlikte etiketleyiciler arası uyumu da bildirin, maliyeti ve süresi protokole bağlı |
 
 : Bir çeviriyi puanlamanın dört yolu; her birinde model, veri ve değerlendirme birimi sonucu değiştirebilir {tbl-colwidths="[16,16,34,34]"}
 
@@ -367,7 +665,7 @@ kabaca artan dört seçenek var:
 **chrF** — karakter n-gram'ları üzerinde bir F-skoru. Uzunluk cezası
 eklenmiş salt bir precision ölçüsü olan BLEU'nun aksine chrF precision'ı *ve*
 recall'u (duyarlılık) birleştirir; formülde recall bileşeni $\beta^2$ ile
-çarpılır (yaygın deyişle recall'u $\beta$ kat önemli sayar);
+çarpılır (yaygın deyişle recall'u $\beta$ kat önemli sayar).
 `sacrebleu`'nun varsayılanı 1'den 6'ya kadar uzunluktaki karakter n-gram'ları
 üzerinde $\beta = 2$, yani chrF2. Eksik bir eki fark etmesini sağlayan o recall
 terimidir; eklemeli bir dilin sürekli ürettiği durum da budur.
@@ -377,31 +675,40 @@ terimidir; eklemeli bir dilin sürekli ürettiği durum da budur.
 ::: {#gloss-comet .column-margin .term-gloss}
 **COMET** — nöral bir metrik ailesi. Referanslı COMET modelleri kaynak,
 hipotez ve referanstan insan kalite yargılarını tahmin etmek üzere fine-tune
-edilmiştir; COMETKiwi gibi kalite kestirimi modelleri yalnızca kaynağı ve
-hipotezi kullanır. WMT metrik değerlendirmelerinde insan yargılarıyla genellikle
-BLEU'dan daha yüksek korelasyon gösterdiler ve eğitildikleri yargıların
-yanlılıklarını da devralırlar.
+edilmiştir (ince ayar); COMETKiwi gibi kalite kestirimi modelleri yalnızca
+kaynağı ve hipotezi kullanır. WMT metrik değerlendirmelerinde insan
+yargılarıyla genellikle BLEU'dan daha yüksek korelasyon gösterdiler ve
+eğitildikleri yargıların yanlılıklarını da devralırlar.
 [↩](#term-comet){.term-back}
 :::
 
+Tablodaki hiçbir satır, olumsuzluk örneğindeki gibi tek ekli kritik bir hatayı
+yakalayacağını garanti etmez. Nöral bir metrik anlama daha yakındır, ama tek
+cümlelik bir olumsuzluk ya da sayı hatasını her zaman yeterince cezalandırıp
+cezalandırmadığını kendi örneklerinizde sınamanız gerekir. Bu yüzden MQM'nin
+doğruluk (accuracy) kategorisi ve hedefe yönelik otomatik kontroller ayrı
+tutulur.
+
 İnsan değerlendirmesinin birbirinden ayırt edilmesi gereken iki ana biçimi var.
 **Doğrudan değerlendirmede (Direct Assessment, DA)** değerlendiriciler her
-çeviriye 0–100 arasında bir puan verir; çok sayıda değerlendiriciyle
+çeviriye 0–100 arasında bir puan verir. Çok sayıda değerlendiriciyle
 yapılabilecek kadar ucuzdur ve yaygın kullanılan COMET modelleri tam da bu
 puanları tahmin etmek üzere eğitilmiştir. **MQM**'de ise eğitimli çevirmenler
 her hatalı bölümü işaretler, ona bir kategori (doğruluk, akıcılık, terminoloji
-…) ve bir şiddet derecesi verir; puan, hataların ağırlıklı sayımıdır. MQM genellikle
-daha yavaş ve pahalıdır (maliyet, değerlendirici sayısı ve uyum protokole
-bağlı), ama @freitag2021experts onu kitle kaynaklı puanlamadan daha
-güvenilir buldu; üstelik size yalnızca ne kadar değil, *neyin* yanlış gittiğini
-de söyler.
+…) ve bir şiddet derecesi verir; puan, hataların ağırlıklı sayımıdır. MQM
+genellikle daha yavaş ve pahalıdır (maliyet, değerlendirici sayısı ve uyum
+protokole bağlı), ama @freitag2021experts onu kitle kaynaklı puanlamadan daha
+güvenilir buldu. Üstelik size yalnızca ne kadar değil, *neyin* yanlış gittiğini
+de söyler: açılıştaki olumsuzluk hatası MQM'de doğruluk kategorisinde ve
+büyük olasılıkla en yüksek şiddet derecesiyle işaretlenir. Şiddet
+derecelerinin adı ve tanımı kullanılan protokole bağlıdır.
 
 Güncel rehberlerin önerisi kabaca şu: **chrF'nin yanında bir nöral metrik
 (COMET ya da xCOMET, MetricX gibi yenileri) ve seçilmiş bir insan
 değerlendirmesi raporlayın; karşılaştırılabilirlik için BLEU'yu da verin;
-sistemleri yalnızca BLEU üzerinden sıralamayın.**
-@kocmi2024navigating, her metrikte bir farkın anlamlı olması için ne kadar büyük
-olması gerektiğine dair güncel rehberdir.
+sistemleri yalnızca BLEU üzerinden sıralamayın.** @kocmi2024navigating, her
+metrikte bir farkın anlamlı olması için ne kadar büyük olması gerektiğine dair
+güncel rehberdir.
 
 Bu bölüm o kuralın yalnızca bir kısmına uyuyor: aşağıdaki her tablo BLEU ile
 chrF2 raporluyor, nöral metrik raporlamıyor.
@@ -413,36 +720,239 @@ chrF2 raporluyor, nöral metrik raporlamıyor.
   şeyin CUDA GPU'su olmayan tek bir dizüstü bilgisayarda çalıştırılmış olması
   (MT modeli Apple'ın GPU arka ucu MPS'i, yani Metal Performance Shaders'ı
   kullanıyor). COMET orada da çalışırdı, yalnızca yavaş; bu yavaşlık da nöral
-  metriklerin gerçek bedelidir, onlara karşı bir argüman değil.
+  metriklerin gerçek bedelidir, onlara karşı bir argüman sayılmaz.
 - Aşağıdaki sıralamaları geçici sayın ve bunlardan birine dayanarak karar
   vermeden önce bir COMET sütunu ekleyin.
+- Tren duyurusu ve beş cümlelik derlem temsilî örneklerdir. Kritik hatanın
+  doğru çeviriden yüksek puan alması bu örneğe özgü bir gösterimdir; WMT
+  derleminde kaç kritik hatanın böyle gizlendiğini ölçmedik.
 :::
+
+## Kaynak ile hedef nasıl eşleşir? Hizalamadan attention'a {#sec-makine-cevirisi-dikkat}
+
+Olumsuzluk şeklinin üst yarısına geri dönelim ve onu bir tablo olarak yazalım.
+Her İngilizce kelimenin Türkçe çeviride neye karşılık geldiğini soruyoruz:
+
+```text
+İngilizce   Türkçe karşılığı   nerede?
+The         (yok)              Türkçede belirli tanımlık yok
+train       Tren               ayrı kelime
+will        -(y)acak           durmayacak'ın sonu
+not         -ma-               durmayacak'ın ortası
+stop        dur-               durmayacak'ın başı
+in          'da                Ankara'da'nın sonu
+Ankara      Ankara             ayrı kelime
+```
+
+Bu tabloya **kelime hizalaması** (word alignment) denir: kaynaktaki hangi
+parçanın hedefteki hangi parçaya karşılık geldiğinin listesi. Buradaki
+*hizalama*, @sec-egitim-sonrasi'da geçen model hizalamasıyla (bir modelin
+davranışını insan tercihlerine uydurmak) aynı şey değil; yalnız adları
+ortak. Tablodan üç gözlem çıkıyor:
+
+- Karşılıklar bire bir değil. Üç İngilizce kelime tek bir Türkçe kelimeye
+  gidiyor, *The*'nin ise karşılığı yok.
+- Sıra değişiyor. *stop* İngilizcede ortada; karşılığı Türkçede cümlenin
+  sonundaki fiilin başında.
+- Karşılık bazen bir kelime değil, bir ek. Açılıştaki hata tam da böyle bir
+  ekte oluştu.
+
+Hizalama, çeviri sistemlerinin tarihinde merkezî bir yer tutar. 1990'ların
+istatistiksel sistemleri paralel metinden önce hizalamayı öğreniyordu
+[@brown1993mathematics]. [O dönemden bugüne taşınan önemli bir miras da kelime
+hizalamasıdır.]{.hl} Terminoloji denetimi ve yerelleştirme kalite kontrolü
+hâlâ büyük ölçüde ona dayanır: hangi kaynak kelimenin hangi hedef kelimeye
+karşılık geldiğini gösteren bir hizalama, insan çevirmenin denetimini çok
+kolaylaştırır. (Çeviri bellekleri de yakın akrabasıdır; *cümle* düzeyinde
+hizalanmış çiftleri saklarlar.) Hizalama ne eski sistemlerin bütün kararlarını
+eksiksiz açıklar ne de nöral sistemlerin denetlenmesini imkânsız kılar. Peki
+bir sinir ağı bu eşleşmeyi nasıl kuruyor?
+
+### Kodlayıcı–kod çözücü: bütün cümleyi tek vektöre sığdırmak
+
+Bir sinir ağına bu çeviriyi yaptırmanın 2014'teki yolu iki parçalıydı
+[@sutskever2014sequence]. Birinci ağ İngilizce cümleyi kelime kelime okur ve
+sonunda tek bir sabit uzunlukta vektör bırakır; buna **kodlayıcı** (encoder)
+denir. İkinci ağ yalnızca bu vektörden başlayarak Türkçe cümleyi kelime kelime
+yazar; buna **kod çözücü** (decoder) denir. O yıllarda ikisi de tekrarlayan
+sinir ağıydı (RNN). Bu tasarım zarifti ve işe yaradı, ama bir noktaya kadar.
+
+Kod çözücü *durmayacak* kelimesini yazarken *not* kelimesine dönüp bakamaz;
+elinde yalnız o tek vektör vardır. Kırk kelimelik bir cümle hakkında
+bilinmesi gereken her şey, dört kelimelik bir cümleninki kadar kayan noktalı
+sayıya (float) sığmak zorundadır. Belirti açıktı: [erken kodlayıcı–kod çözücü
+modellerde kaynak cümleler uzadıkça çeviri kalitesi düşüyordu]{.hl}. Tek bir
+sabit boyutlu temsil, uzun bir cümledeki bilgiyi kod çözücüye aktarmayı
+zorlaştıran olası darboğazlardan biriydi. Kaybolan ayrıntılar da kod
+çözücünün ilerleyen adımlarda ihtiyaç duyacağı ayrıntılar olabiliyordu.
+
+### Tek vektörden attention'a
+
+Bahdanau vd.'nin [-@bahdanau2015neural] modeli, kodlayıcının her kaynak
+konumdaki durumunu saklar. Kod çözücü her çıktı adımında bu durumların
+ağırlıklı ortalamasını alır; bu ortalamaya bağlam vektörü denir. Ağırlıklar,
+kod çözücünün o anda üretmeye çalıştığı şeye bağlıdır. *Tren* yazarken
+ağırlığın çoğu *train* konumuna, *durmayacak* yazarken *will*, *not* ve *stop*
+konumlarına gidebilir. Böylece bütün kaynağı tek bir başlangıç vektöründe
+temsil etme zorunluluğu kalkar (her adımdaki bağlam vektörü de yine bir özet
+olsa da). Bu mekanizmaya attention diyoruz. Bahdanau ve arkadaşlarının
+çalışması, sabit vektörlü kodlayıcının uzun cümlelerdeki sınırını gidermek için
+geliştirilen etkili erken uygulamalardan biriydi. Benzer yumuşak adresleme
+fikirleri aynı yıllarda başka görevlerde, örneğin el yazısı üretiminde de
+deneniyordu.
+
+Fikrin çeviriye bu kadar iyi uymasının nedeni yukarıdaki hizalama tablosu:
+çeviride hedef öğeler çoğu zaman kaynağın belirli bölgelerine dayanır.
+Ağırlığını oraya yoğunlaştırabilen bir ortalama, sabit bir özetten daha iyi bir
+arayüzdür. Ama tablonun gösterdiği gibi bire bir eşleme kural değildir: ekler,
+deyimler ve yeniden sıralama çoklu ya da örtük karşılıklar üretir.
+
+::: {.column-margin}
+İlk attention makalelerinin kelime hizalamalarına benzeyen ısı haritaları
+yayımlayabilmesinin nedeni budur. Transformer'ın attention head'lerini
+(katman içinde paralel çalışan attention birimleri) açıklama olarak okuma
+girişimlerinin sonradan hayal kırıklığı yaratmasının nedeni de. Bir çeviri
+kodlayıcı–kod çözücüsünde görevin yapısı, attention ağırlıklarının hizalamaya
+benzer örüntüler göstermesini beklenir kılar. Ama bunları güvenilir bir kelime
+hizalaması ya da nedensel bir açıklama olarak kullanmak ayrı bir doğrulama
+ister. 24 katmanlı bir dil modelinde bu yorum bir hipotezdir; attention
+ağırlıklarının güvenilir bir açıklama olup olmadığı literatürde hâlâ
+tartışmalıdır [@jain2019attention; @wiegreffe2019attention].
+:::
+
+İki yıl sonra @vaswani2017attention tekrarlayan (recurrent) yapıyı kaldırıp
+yalnızca attention'ı tuttu. Transformer öz-dikkati (self-attention), çok
+head'li yapıyı ve paralel hesaplamayı yeni bir mimaride birleştirdi;
+@sec-transformerlar'nin konusu bu. Soy zincirini akılda tutun: çeviri
+araştırması, bugün baskın olan mimarinin gelişmesinde önemli bir rol oynadı.
+
+### Üç dönem, kısaca {#sec-makine-cevirisi-tarih}
+
+- **Kural tabanlı ve istatistiksel MT (1950'ler–2010'lar).** Önce iki dilli
+  sözlükler ve elle yazılmış dilbilgisi kuralları; kapsadıkları yerde isabetli,
+  geri kalan her yerde kırılgan. Sonra paralel metinden öğrenilen hizalama
+  modelleri [@brown1993mathematics] ve öbek tablosu, hedef dil modeli ve
+  yeniden sıralama modelinden oluşan öbek tabanlı sistemler
+  [@koehn2003statistical]. Bugüne kalan mirası kelime hizalaması.
+- **Nöral MT (2014 sonrası).** Çok parçalı sistemin yerine tek bir eğitilmiş
+  kodlayıcı–kod çözücü. Birçok koşulda akıcılıkta ve yeniden sıralamada
+  belirgin kazanç; ama akıcı uydurmalar, atlanan yan cümleler ve nadir
+  kelimeleri akla yatkın bir şeyle değiştirme gibi yeni hata biçimleri
+  [@koehn2017six]. Nadir kelime sorunu, bugün yaygın olan BPE alt kelime
+  bölmesini doğurdu [@sennrich2016neural]; @sec-metin-veri-bpe onu ayrıntılı
+  anlatıyor.
+- **Genel amaçlı LLM'ler (2020'ler).** Çeviri için geliştirilmediler, ama çok
+  dilli web metni üzerinde sonraki token'ı tahmin ederek aynı içeriği pek çok
+  dilde gördükleri için çevirebiliyorlar. Özel bir modele kıyasla ekledikleri
+  şey bağlam: belge düzeyinde bir bakış, prompt'ta (istemde) bir sözlük, bir
+  üslup talimatı. Belge düzeyinde ya da kısıtlı kod çözen özel MT sistemleri
+  de bu ihtiyaçların bir kısmını karşılayabilir; seçimi aynı görevde kalite,
+  hız ve maliyet ölçümü belirler (@sec-makine-cevirisi-llm).
 
 ## Çeviri için kod çözme {#sec-makine-cevirisi-cozumleme}
 
-@sec-cozumleme, açık uçlu üretim için istediğiniz şeyin örnekleme (sampling)
-olduğunu savunacak. Çeviri bunun karşı örneğidir; bu karşıtlığı genel bir
-kural olarak değil, somut bir örnekle göreceğiz.
+Kod çözücü her adımda bir sonraki token için bir olasılık dağılımı verir. Bu
+dağılımdan hangi token'ın yazılacağına karar veren kurala **kod çözme**
+(decoding) denir. @sec-cozumleme, açık uçlu üretim için istediğiniz şeyin
+örnekleme (sampling) olduğunu savunacak. Çeviri bunun karşı örneği; önce küçük
+bir örnekte, sonra WMT16 ölçümlerinde görelim.
 
-Fark görevde. Açık uçlu üretimin pek çok iyi yanıtı vardır ve çeşitliliği
-*istersiniz*, dolayısıyla dağılımdan örneklemek zaten amaçtır.
-Çevirinin de pek çok geçerli karşılığı vardır; bu bölümdeki metriklerin
-çıktıyı "tek doğru" ile değil, olası pek çok doğrudan biri olan bir referansla
-karşılaştırmasının sebebi de budur. Ama kullanıcının istediği şey bu çeşitlilik değildir. Örneklenen bir
-token'ın daha kötü bir karşılık olma ihtimali, farklı ama eşdeğer bir karşılık
-olma ihtimali kadar yüksek olabilir. Tek bir çıktı istenen haber çevirisi gibi
-işlerde modelin kendisinin yüksek puanladığı bir diziyi aramak mantıklı; bu
-yüzden burada **beam search** (ışın araması) denendi: her adımda tek bir en iyi
-token'a karar vermek yerine en iyi *k* kısmi hipotezi tutar ve hepsini
-genişletir. Beam, yüksek model olasılıklı adayları tutan sezgisel bir aramadır;
-ne tam optimumu ne de insan kalitesini garanti eder. Alternatif çeviriler
-istenen görevlerde çeşitlilik de yararlı olabilir.
+### İki aday arasında seçim
 
-Helsinki-NLP'nin OPUS derlemi üzerinde eğittiği, yalnızca çeviri yapan
-Marian tabanlı `opus-mt-tc-big-tr-en` modeliyle newstest2016 tr-en'in 500
-cümlesi üzerinde taranan kod çözme ayarları şöyle (örnekleme satırları tek
-tohumlu tek koşu; süreler tek çalıştırmadan ve ölçüm varyasyonu içeriyor —
-aynı beam-4 ayarı bir satırda 80, `lenpen 1.0` satırında 73 ms):
+Tren duyurusunu çeviren bir modelin ilk üç adımda verdiği olasılıkları
+düşünün. Aşağıdaki sayılar temsilî; gerçek bir modelden alınmadı. Her daldan
+yalnız en olası bir iki devam gösteriliyor; olasılığı küçük dallar çizilmedi,
+bu yüzden aynı daldan çıkan sayıların toplamı her yerde 1 etmiyor:
+
+```text
+adım 1            adım 2               adım 3
+Tren      0.55    Ankara'da   0.60     duracak     0.45
+                                       durmayacak  0.40
+                  Ankara'ya   0.40     uğramayacak 0.70
+Ankara'da 0.45    tren        0.80     durmayacak  0.90
+```
+
+En basit kural, her adımda en olası token'ı alıp geri dönmemektir. Buna
+**greedy** (açgözlü) kod çözme denir. Önce *Tren* (0,55), sonra *Ankara'da*
+(0,60), sonra *duracak* (0,45). Sonuç, açılıştaki kritik hatalı A adayı.
+Dizinin olasılığı üç sayının çarpımı:
+$0{,}55 \times 0{,}60 \times 0{,}45 = 0{,}1485$.
+
+İkinci kural ilk adımda kaybeden *Ankara'da* seçeneğini de elde tutar. Her
+adımda en iyi *k* kısmi diziyi tutup hepsini genişleten bu yönteme
+[ışın araması](#gloss-beam-search){#term-beam-search .term-ref} (beam search)
+denir. $k = 2$ iken üç adım sonra *Ankara'da tren durmayacak* dizisi
+$0{,}45 \times 0{,}80 \times 0{,}90 = 0{,}324$ ile öne geçer.
+
+::: {#gloss-beam-search .column-margin .term-gloss}
+**ışın araması** (beam search) — kod çözmede her adımda en olası *k* kısmi
+çıktıyı tutup genişletmek. $k = 1$ greedy kod çözmedir. Çeviride yaygın bir
+varsayılan; açık uçlu üretimde ise tekrara ve sıradan metne yol açabilir.
+[↩](#term-beam-search){.term-back}
+:::
+
+```python
+# Temsilî olasılıklar: P(sonraki kelime | o ana kadar yazılanlar)
+# Kaynak: "The train will not stop in Ankara."
+agac = {
+    (): {"Tren": 0.55, "Ankara'da": 0.45},
+    ("Tren",): {"Ankara'da": 0.60, "Ankara'ya": 0.40},
+    ("Ankara'da",): {"tren": 0.80, "trenler": 0.20},
+    ("Tren", "Ankara'da"): {"duracak": 0.45, "durmayacak": 0.40, "bekleyecek": 0.15},
+    ("Tren", "Ankara'ya"): {"uğramayacak": 0.70, "varacak": 0.30},
+    ("Ankara'da", "tren"): {"durmayacak": 0.90, "duracak": 0.10},
+    ("Ankara'da", "trenler"): {"durmayacak": 0.50, "duracak": 0.50},
+}
+
+def ara(k, adim=3):
+    isinlar = [((), 1.0)]                       # (yazılanlar, olasılık)
+    for _ in range(adim):
+        adaylar = [(dizi + (w,), p * q)
+                   for dizi, p in isinlar
+                   for w, q in agac[dizi].items()]
+        isinlar = sorted(adaylar, key=lambda x: -x[1])[:k]   # en iyi k'yı tut
+    return isinlar[0]
+
+for k in (1, 2):
+    dizi, p = ara(k)
+    print(f"k={k}: {' '.join(dizi):28s} P = {p:.4f}")
+```
+
+```text
+k=1: Tren Ankara'da duracak       P = 0.1485
+k=2: Ankara'da tren durmayacak    P = 0.3240
+```
+
+Bu oyuncak ağaçta ışın araması doğru anlamı buldu. Nedeni, modelin doğru
+diziye daha yüksek *toplam* olasılık vermesiydi. Işın aramasının hedefi model
+olasılığıdır, anlam değil; model yanlış diziyi yüksek puanlasaydı, ışın
+araması o yanlışı daha güvenle bulurdu. Ayrıca ışın araması sezgisel bir
+aramadır: tutulan *k* dizinin dışında kalan daha olası bir diziyi kaçırabilir.
+Bir ayrıntı daha: iki çıktı da *Tren Ankara'da durmayacak.* referansına karşı
+aynı cümle BLEU'sunu alıyor (35,36), çünkü ikisinde de dört token'ın üçü
+eşleşiyor. Biri kritik hatalı, öteki meşru bir yeniden sıralama; BLEU ikisini
+ayıramıyor.
+
+Öyleyse neden çeviride örnekleme yerine arama? Açık uçlu üretimin pek çok iyi
+cevabı vardır ve çeşitliliği *istersiniz*; dağılımdan örneklemek zaten
+amaçtır. Çevirinin de pek çok geçerli karşılığı vardır; bu bölümdeki
+metriklerin çıktıyı "tek doğru" ile değil, olası pek çok doğrudan biri olan bir
+referansla karşılaştırmasının sebebi de bu. Ama kullanıcı bu çeşitliliği
+istemez. Örneklenen bir token'ın daha kötü bir karşılık olma ihtimali, farklı
+ama eşdeğer bir karşılık olma ihtimali kadar yüksek olabilir. Tek bir çıktı
+istenen haber çevirisi gibi işlerde modelin kendisinin yüksek puanladığı bir
+diziyi aramak mantıklı. Alternatif çeviriler istenen görevlerde ise çeşitlilik
+yararlı olabilir.
+
+### WMT16'da kod çözme ayarları
+
+Helsinki-NLP'nin açık paralel derlem koleksiyonu OPUS üzerinde eğittiği,
+yalnızca çeviri yapan Marian tabanlı `opus-mt-tc-big-tr-en` modeliyle
+([model kartı](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-tr-en))
+newstest2016 tr-en'in 500 cümlesi üzerinde taranan kod çözme ayarları şöyle.
+Örnekleme satırları tek tohumlu tek koşu; süreler tek çalıştırmadan geliyor ve
+ölçüm varyasyonu içeriyor (aynı beam-4 ayarı bir satırda 80, `lenpen 1.0`
+satırında 73 ms):
 
 ```text
 kind      value    BLEU    chrF  len ratio  ms/sent
@@ -465,79 +975,79 @@ sample      0.7   25.90   55.17      1.013       45
 sample      1.0   14.34   45.27      1.111       53
 ```
 
-Satırlar şöyle okunur. `beam 1` tek bir hipotez tutar; bu, *greedy*
-(açgözlü) kod çözmedir: her adımda en olası token alınır. `lenpen` satırları
-beam'i 4'te sabit tutup aşağıda açıklanan uzunluk cezasını değiştirir.
-`sample` satırları her token'ı verilen **sıcaklıkta** rastgele çeker. Sıcaklık,
-çekilişten önce modelin olasılıklarını yeniden ölçekler: 1'in altında dağılımı
-en olası token'a doğru keskinleştirir, 1,0'da ise çekiliş modelin kendi
-dağılımını izler. `len ratio`, çıktı uzunluğunun referans uzunluğuna oranıdır.
+Satırlar şöyle okunur. `beam 1` tek bir hipotez tutar; bu, greedy kod
+çözmedir. `lenpen` satırları ışın genişliğini 4'te sabit tutup aşağıda
+açıklanan uzunluk cezasını değiştirir. `sample` satırları her token'ı verilen
+**sıcaklıkta** rastgele çeker. Sıcaklık, çekilişten önce modelin
+olasılıklarını yeniden ölçekler: 1'in altında dağılımı en olası token'a doğru
+keskinleştirir, 1,0'da ise çekiliş modelin kendi dağılımını izler.
+`len ratio`, çıktı uzunluğunun referans uzunluğuna oranıdır.
 
 ### Örnekleme burada puanın yarısına mal oluyor
 
 **Beam 4'te BLEU 30,17'ye karşılık 1,0 sıcaklıkta 14,34.** Aynı model, aynı
-cümleler ve puanda %52,5'lik bir düşüş. *Puan* deyin, *kalite* değil: BLEU bir
-n-gram örtüşme istatistiğidir, sayının yarısının çevirinin yarısı demek olduğu
-bir oran ölçeği değil. Saf örnekleme bir token'ı
-olasılığıyla orantılı seçer, yani her token'da daha kötü olanı alma ihtimali
-vardır ve bir cümle boyunca bu ihtimal birikir. Örnekleme satırları tek tohumlu
-tek koşu; kaliteyi ve kararlılığı değerlendirmek için birden çok tohum ve insan
-incelemesi gerekir. Bir sohbet yanıtında aynı davranış çoğu zaman *tekrara
-düşmemek* diye istenir.
+cümleler ve puanda %52,5'lik bir düşüş. Buna *puan* düşüşü deyin, *kalite*
+düşüşü demeyin: BLEU bir n-gram örtüşme istatistiğidir ve sayının yarıya
+inmesi çevirinin yarıya indiği anlamına gelmez. Saf örnekleme bir token'ı
+olasılığıyla orantılı seçer; her token'da daha kötü olanı alma ihtimali vardır
+ve bir cümle boyunca bu ihtimal birikir. Örnekleme satırları tek tohumlu tek
+koşu olduğu için kaliteyi ve kararlılığı değerlendirmek birden çok tohum ve
+insan incelemesi ister. Bir sohbet yanıtında aynı davranış çoğu zaman *tekrara
+düşmemek* için istenir.
 
 [Ders çevirinin ötesine taşınabilir: kod çözme ayarlarını model ve görev
-birlikte belirler]{.hl} ve bir sohbet örneğinden bir çeviri hattına
-sıcaklık kopyalamak, modele hiç dokunmadan dört (0,7'de) ile on altı (1,0'da)
-BLEU arasında kaybetmenin bir yoludur.
+birlikte belirler.]{.hl} Bir sohbet örneğinden bir çeviri hattına sıcaklık
+kopyalamak, modele hiç dokunmadan dört (0,7'de) ile on altı (1,0'da) BLEU
+arasında kaybetmenin bir yoludur.
 
-### Beam search: yaygın kanı burada doğrulanmıyor
+### Işın genişliği: yaygın kanı burada doğrulanmıyor
 
-Yaygın kanı, kalitenin büyük beam genişliklerinde *bozulduğudur*. Buna "beam
-search laneti" denir: modelin en yüksek olasılıklı dizisi kısa, bozuk (hatta
-boş) bir dizi çıkar. **Bu modelde lanet görülmüyor.** BLEU beam
-1'den beam 64'e monoton biçimde yükseliyor ve uzunluk oranı yaklaşık 1,02'de
-sabit kalıyor; yani bozulan bir şey yok.
+Yaygın kanı, kalitenin büyük ışın genişliklerinde *bozulduğudur*. Buna "beam
+search laneti" denir: modelin en yüksek olasılıklı dizisi kısa, bozuk, hatta
+boş bir dizi çıkar. **Bu modelde lanet görülmüyor.** BLEU beam 1'den beam 64'e
+monoton biçimde yükseliyor ve uzunluk oranı yaklaşık 1,02'de sabit kalıyor;
+yani bozulan bir şey yok.
 
-Verinin gösterdiği şey ise getirinin sert biçimde azalması:
+Verinin gösterdiği şey getirinin sert biçimde azalması:
 
 ```text
   beam 1 -> 2      +0.61 BLEU     süre 1.3 katına çıkarken
   beam 2 -> 64     +0.57 BLEU     süre 7.0 katına çıkarken
 ```
 
-Tek bir fazladan beam, ondan sonraki altmış iki beam'in toplamda kazandırdığı
+Tek bir fazladan ışın, ondan sonraki altmış iki ışının toplamda kazandırdığı
 kadar kazandırıyor. Ama bunlar anlamlılık testinden geçirilmemiş 0,6 puanlık
-farklar. **Bu tablonun savunulabilir okuması, hiçbir beam genişliğinin
+farklar. **Bu tablonun savunulabilir okuması, hiçbir ışın genişliğinin
 komşularından ölçülebilir biçimde daha iyi olduğunun gösterilmediğidir.** Bu,
 ham sayıların davet ettiğinden daha temkinli bir iddiadır ve yazıya geçirilmesi
-gereken de budur. Hız-kalite dengesine göre beam 2 ya da 4 makul adaylar.
+gereken de budur. Hız ve kalite dengesine göre beam 2 ya da 4 makul adaylar.
 
 Testi kendiniz yapmak tek satırlık iş. `sacrebleu`, iki sistemin çıktısını aynı
-referansa karşı eşleştirilmiş bootstrap ile karşılaştırır; ilk verilen sistem
-karşılaştırmanın tabanıdır ve `--paired-bs` yerine `--paired-ar` yazarsanız
+referansa karşı eşleştirilmiş bootstrap ile karşılaştırır. İlk verilen sistem
+karşılaştırmanın tabanıdır; `--paired-bs` yerine `--paired-ar` yazarsanız
 yaklaşık rastgeleleştirme (approximate randomization) testi yapılır:
 
 ```bash
 sacrebleu ref.en -i beam2.en beam64.en -m bleu chrf --paired-bs -f text
 ```
 
-Lanetin görülmemesinin olası bir açıklaması model değil, *kod çözücü*.
-`generate()` bir beam'i, log-olasılığını uzunluğunun `length_penalty`
-kuvvetine bölerek puanlıyor. Bu argümanın `generate()` varsayılanı `1.0`, yani
-tam uzunluk normalleştirmesi. Tam normalleştirme, laneti üreten uzunluk
-yanlılığına karşı kullanılan standart düzeltmelerden biri.
-@murray2018correcting bu yanlılığı inceliyor ve alternatif olarak
-ayarlanabilir, kelime başına bir ödül öneriyor. Bir sonraki alt bölümün
-gösterdiği şey, bu düğmenin Marian ağırlıklarının bir özelliği değil, bir
-`generate()` argümanı olduğu. @koehn2017six bu bozulmayı belgeledi;
-@meister2020beam ise beam search'ün tam da en yüksek olasılıklı diziyi
-*bulamadığı* için iyi çalıştığını savunuyor.
+Lanetin görülmemesinin olası bir açıklaması modelde değil, *kod çözücü
+ayarında*. `generate()` bir ışının puanını, log-olasılığını uzunluğunun
+`length_penalty` kuvvetine bölerek hesaplıyor. Bu argümanın `generate()`
+varsayılanı `1.0`, yani tam uzunluk normalleştirmesi. Tam normalleştirme,
+laneti üreten uzunluk yanlılığına karşı kullanılan standart düzeltmelerden
+biri. @murray2018correcting bu yanlılığı inceliyor ve alternatif olarak
+ayarlanabilir, kelime başına bir ödül öneriyor. @koehn2017six bozulmayı
+belgeledi; @meister2020beam ise ışın aramasının tam da en yüksek olasılıklı
+diziyi *bulamadığı* için iyi çalıştığını savunuyor. Bir sonraki alt başlık bu
+düğmenin Marian ağırlıklarının bir özelliği olmadığını, bir `generate()`
+argümanı olduğunu gösteriyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Beam farkları 500 cümlede ölçüldü ve anlamlılık testinden geçirilmedi;
-  eşleştirilmiş bir bootstrap (cümleleri yeniden örnekleyerek güven aralığı
+- Işın farkları 500 cümlede ölçüldü ve anlamlılık testinden geçirilmedi.
+  Eşleştirilmiş bir bootstrap (cümleleri yeniden örnekleyerek güven aralığı
   çıkaran yöntem) yapılmadan güvenilirliklerini bilmiyoruz. Kocmi vd.'nin
   [-@kocmi2024navigating] rehberi de bu büyüklükteki BLEU farklarının tek
   başına güvenilir sayılmaması gerektiğini söylüyor; ama bu veri kümesi için
@@ -545,17 +1055,21 @@ gösterdiği şey, bu düğmenin Marian ağırlıklarının bir özelliği deği
 - Beam 2 ya da 4 seçimini ayrı bir geliştirme kümesi ve gerçek gecikme
   hedefiyle doğrulayın.
 - Lanetin görülmemesi yalnızca bu taramada BLEU'nun ve toplu uzunluk oranının
-  kötüleşmemesi demek; adequacy ve insan kalitesi sınanmadı.
+  kötüleşmemesi demek; anlam doğruluğu (adequacy) ve insan kalitesi
+  sınanmadı.
 - Modelin `generation_config` dosyası `length_penalty` için farklı bir değer
   koyabilir; bu koşudaki etkin değeri ve o dosyayı kaydedin.
-- Uzunluk normalleştirmesi açıklaması bir sonuç değil, bir hipotez:
-  normalleştirme kapalıyken beam taraması yapılmadı. Laneti gerçekten aramak
-  istiyorsanız `length_penalty=0.0` yapıp beam genişliğini yeniden tarayın.
+- Uzunluk normalleştirmesi açıklaması bir sonuç sayılmamalı, bir hipotez:
+  normalleştirme kapalıyken ışın taraması yapılmadı. Laneti gerçekten aramak
+  istiyorsanız `length_penalty=0.0` yapıp ışın genişliğini yeniden tarayın.
+- İki adaylı ağaç temsilîdir; gerçek bir modelin greedy ve ışın çıktılarının
+  ne sıklıkla anlamca ayrıştığını ölçmedik.
 :::
 
-### Uzunluk cezası kaliteyi değil BLEU'yu oynatır
+### Uzunluk cezası en çok BLEU'yu oynatıyor
 
-Uzunluk cezası bir hipotezin puanını uzunluğunun bir kuvvetine böler; bu
+Kod çözmedeki uzunluk cezası (`length_penalty`), BLEU'nun kısalık cezasından
+ayrı bir ayardır. Bir hipotezin puanını uzunluğunun bir kuvvetine böler; bu
 yüzden daha yüksek bir değer daha uzun çıktıya izin verir. Geri kalan her şeyi
 sabit tutup bu değeri taradığımızda:
 
@@ -567,29 +1081,38 @@ sabit tutup bu değeri taradığımızda:
 
 BLEU'daki oynama chrF'tekinden çok daha büyük ve çıktı *uzunluğuyla* birlikte
 hareket ediyor. İki metriğin ayrışması tek başına hangisinin haklı olduğunu
-çözmez — sabit duran bir chrF, kalitenin korunduğunun kanıtı değildir. Buradaki
-okumayı güvenli kılan şey üçüncü satır: uzunluk oranı chrF ile değil BLEU ile
-birlikte oynuyor. Hangi mekanizmanın oynadığına da dikkat edin: oran her satırda
-1'in üstünde, yani çıktı referanstan uzun ve kısalık cezası hiç devreye girmiyor
-(BP = 1). BLEU'yu oynatan şey, değişen çıktıların hem eşleşen hem toplam n-gram
-sayıları: fazladan üretilen her kelime paydaya yeni n-gram'lar ekler, ama
-çıktılar değişince eşleşmeler de değişir; payı yalnızca paydaya yüklemek için
-bu bileşenleri ayrıca raporlamak gerekir. Kesin cevabı bir insan
-ya da MQM kontrolü verir; uzunluk oranı ise bunun kontrol edilmesi gerektiğinin
-ucuz kanıtı. [Uzunluk cezasını BLEU'ya göre ayarlamak çıktı uzunluğunu referans
-uzunluğuna doğru çeker]{.hl}; çıktısı referanstan uzun olan bu sistemde bu,
-biraz daha kısa çıktı demek (çıktılar kısa olsaydı ayar ters yöne iterdi). Daha
-kısa çıktı bilgi de atabilir; ayarı bir geliştirme kümesinde seçin ve içerik
-atlamayı, terminolojiyi ve insan tercihini ayrı bir test kümesinde denetlemeden
-bir puanlık BLEU artışını kalite artışı saymayın.
+söylemez; sabit duran bir chrF de kalitenin korunduğunun kanıtı sayılmaz.
+Buradaki okumayı güvenli kılan şey üçüncü satır: uzunluk oranı chrF ile değil
+BLEU ile birlikte oynuyor.
 
-## BLEU Türkçe için neden her zamankinden kötü {#sec-makine-cevirisi-turkce}
+Hangi mekanizmanın oynadığına da dikkat edin. Oran her satırda 1'in üstünde,
+yani çıktı referanstan uzun ve kısalık cezası hiç devreye girmiyor (BP = 1).
+BLEU'yu oynatan şey, değişen çıktıların hem eşleşen hem toplam n-gram
+sayıları. Fazladan üretilen her kelime paydaya yeni n-gram'lar ekler, ama
+çıktılar değişince eşleşmeler de değişir; payın hangi kısmının paydadan
+geldiğini görmek için bu bileşenleri ayrıca raporlamak gerekir. Kesin cevabı
+bir insan ya da MQM kontrolü verir; uzunluk oranı ise kontrolün gerektiğinin
+ucuz işaretidir.
 
-"BLEU morfolojik olarak zengin dillere haksızlık eder" cümlesi yaygın kanı
-olacak kadar sık tekrarlanır. Kelime n-gram eşleşmeleri Türkçedeki ek
-değişimlerine gerçekten duyarlıdır. Aşağıdaki token sayımları olası mekanizmayı,
-farklı alt kümelerdeki bozma deneyi ise keşifsel bir örneği gösteriyor; diller
-arası ceza farkının nedensel büyüklüğünü belirlemiyor.
+[Uzunluk cezasını BLEU'ya göre ayarlamak çıktı uzunluğunu referans uzunluğuna
+doğru çeker.]{.hl} Çıktısı referanstan uzun olan bu sistemde bu, biraz daha
+kısa çıktı demek (çıktılar kısa olsaydı ayar ters yöne iterdi). Daha kısa çıktı
+bilgi de atabilir. Ayarı bir geliştirme kümesinde seçin; içerik atlamayı,
+terminolojiyi ve insan tercihini ayrı bir test kümesinde denetlemeden bir
+puanlık BLEU artışını kalite artışı saymayın.
+
+## Türkçe ekler çeviri puanını nasıl etkiliyor? {#sec-makine-cevirisi-turkce}
+
+Açılıştaki *durmayacak* örneğinde tek bir ek bütün anlamı taşıyordu. Bu kısım
+aynı yapının metrik puanına etkisini WMT16 verisinde inceliyor. "BLEU
+morfolojik olarak zengin dillere haksızlık eder" cümlesi yaygın kanı olacak
+kadar sık tekrarlanır. Kelime n-gram eşleşmeleri Türkçedeki ek değişimlerine
+gerçekten duyarlıdır. Ama buradaki cevap genel bir hüküm sayılmamalı; şu
+deneyin ve ayarlarının sınırları içinde geçerli: `sacrebleu` 2.6.0, `tok:13a`,
+newstest2016, iki dilde ayrı birer bozma ve eşlenik olmayan alt kümeler.
+Aşağıdaki token sayımları olası mekanizmayı, bozma deneyi ise keşifsel bir
+örneği gösteriyor; diller arası ceza farkının nedensel büyüklüğünü
+belirlemiyor.
 
 ### Mekanizma, iki sayıda
 
@@ -605,57 +1128,61 @@ da sayın:
   ama yalnızca              1.02 kat fazla KARAKTER
 ```
 
-Birim, her yöndeki 3.000 referans cümlesi. Sayım yöntemi — kelimeleri bölen
-tokenizer, Unicode normalleştirmesi, boşluk ve noktalamanın sayılıp sayılmadığı
-— bu sayfada belirtilmiyor; yeniden üretim için bunları kaydedin.
+Birim, her yöndeki 3.000 referans cümlesi. Sayım yöntemi (kelimeleri bölen
+tokenizer, Unicode normalleştirmesi, boşluk ve noktalamanın sayılıp
+sayılmadığı) bu sayfada belirtilmiyor; yeniden üretim için bunları kaydedin.
 
 [Aynı anlam, neredeyse aynı sayıda karakter ve İngilizcede %29 daha fazla
 kelime token'ı.]{.hl} Türkçe, İngilizcenin ayrı kelimelerle yazdığını eklerle
-tek kelimede toplar: *evinizden*, *from your house* demektir — üçe karşı bir
-token.
+tek kelimede toplar: *evinizden*, *from your house* demektir; üçe karşı bir
+token. Açılıştaki *durmayacak* da *will not stop* demekti.
 
-Mekanizmanın tamamı bu. Kelime düzeyinde bir metrik cümleyi token'lara böler ve
-kaçının eşleştiğini sorar. İngilizce aynı içerik için %29 daha fazla token
+Mekanizmanın tamamı bu. Kelime düzeyinde bir metrik cümleyi token'lara böler
+ve kaçının eşleştiğini sorar. İngilizce aynı içerik için %29 daha fazla token
 kullanır, dolayısıyla Türkçe metriğe $1 - 1/1{,}29 = \%22{,}5$ daha az token
-verir — bu iki yüzde aynı olgunun iki yönden okunuşudur; %29 ile %22,5'i
-karıştırmayın. Bu, kelime n-gram metriği için **olası bir asimetri mekanizması**:
-Türkçede her token puanın daha büyük bir payını taşıyabilir ve yanlış bir kelime
-daha pahalıya gelebilir. Ama tek bir hatanın cezası 1,29 kat değildir — BLEU
-kırpılmış 1–4-gram eşleşmelerine, konuma ve tekrarlara bakar, token sayısıyla
-doğrusal değişmez.
+verir. Bu iki yüzde aynı olgunun iki yönden okunuşudur; %29 ile %22,5'i
+karıştırmayın. Bu, kelime n-gram metriği için **olası bir asimetri
+mekanizması**: Türkçede her token puanın daha büyük bir payını taşıyabilir ve
+yanlış bir kelime daha pahalıya gelebilir. Ama tek bir hatanın cezası 1,29 kat
+olmaz. BLEU kırpılmış 1–4-gram eşleşmelerine, konuma ve tekrarlara bakar;
+token sayısıyla doğrusal değişmez.
 
-Karakter düzeyinde bir metrik iki dilde de neredeyse aynı miktarda malzeme görür
-— 1,02 oranı. Bu, chrF'te benzer bir asimetri beklememek için bir gerekçe, ama
-eşit duyarlılığın kanıtı değil.
+Karakter düzeyinde bir metrik iki dilde de neredeyse aynı miktarda malzeme
+görür (1,02 oranı). Bu, chrF'te benzer bir asimetri beklememek için bir
+gerekçe, ama eşit duyarlılığın kanıtı sayılmaz.
 
-### Mekanizma, ölçülmüş hâliyle
+### Bozma deneyi: bir ek ve bir edat
 
-Tahminler ucuzdur; bu tahmin kabaca sınanabilir. *Doğru* bir çeviri alın — 100
-alan referansın kendisi — ve iki dilde ayrı birer bozma uygulayın: Türkçe
+Bu tahmin kabaca sınanabilir. *Doğru* bir çeviri alın, yani 100 alan
+referansın kendisini, ve iki dilde ayrı birer bozma uygulayın: Türkçe
 referanslarda kesme işaretinden sonraki bulunma ekini çıkma ekine, İngilizce
 referanslarda *in* kelimesini *from*'a çevirin. İkisi eşlenik anlamsal hata
 örnekleri olarak tasarlandı.
 
 Türkçede bu bir ektir: `İstanbul'da` → `İstanbul'dan`. Değişikliğin gövdeyi
 bozmayıp yalnızca eke dokunduğundan emin olmak için bozma, açık bir kesme
-işareti taşıyan kelimelerle sınırlandı; bu kelimelerde morfem sınırı bellidir. İngilizcede ise bir edattır: `in` → `from`.
+işareti taşıyan kelimelerle sınırlandı; bu kelimelerde biçimbirim sınırı
+bellidir. İngilizcede ise bir edattır: `in` → `from`. Bu deneyde ek değişikliği
+ile anlam değişikliği aynı müdahalede birleşiyor. Bir ek değişikliğinin
+yalnız yüzeyi mi, anlamı mı bozduğunu ayrı ölçmek için iki koşul gerekir
+(4. alıştırma).
 
-**Bu eşleştirme hakkında tablonun gösteremediği iki şey var ve ikisi de
-bu alt bölümün BLEU iddiasının aleyhine çalışıyor.**
+**Bu eşleştirme hakkında tablonun gösteremediği iki şey var ve ikisi de bu
+kısmın BLEU iddiasının aleyhine çalışıyor.**
 
 Birincisi, eşleşme tam değil. Türkçe `'da` tartışmasız biçimde bulunma hâli,
-İngilizce `in` ise ancak bazen öyle — *interested in*, *in 2016*, *in fact* de
-değiştiriliyor ve bunların bir kısmı yalnızca yanlış değil, dilbilgisi
-açısından bozuk hâle geliyor.
+İngilizce `in` ise ancak bazen öyle. *interested in*, *in 2016*, *in fact* de
+değiştiriliyor ve bunların bir kısmı yalnızca yanlış olmakla kalmıyor,
+dilbilgisi açısından bozuk hâle geliyor.
 
-İkincisi, iki satır aynı cümlelerden gelmiyor. Filtreler bağımsız çalıştı,
-yani koşulu sağlayan 264 Türkçe cümleye karşı 997 İngilizce cümle var ve
-Türkçe taraf cümle başına bir düzenleme alırken İngilizce taraf büyük olasılıkla birden fazla
-alıyor.
+İkincisi, iki satır aynı cümlelerden gelmiyor. Filtreler bağımsız çalıştı;
+koşulu sağlayan 264 Türkçe cümleye karşı 997 İngilizce cümle var. Türkçe taraf
+cümle başına bir düzenleme alırken İngilizce taraf büyük olasılıkla birden
+fazla alıyor.
 
 İki etki de büyük olasılıkla *İngilizce* bozmayı daha ağır hâle getiriyor. Ama
-alt kümeler farklı — cümle uzunluğu ve içerik de değişiyor — ve birden çok
-düzenlemenin BLEU ve chrF üzerindeki etkisi doğrusal değil; bu yüzden aşağıdaki
+alt kümeler farklı (cümle uzunluğu ve içerik de değişiyor) ve birden çok
+düzenlemenin BLEU ve chrF üzerindeki etkisi doğrusal değil. Bu yüzden aşağıdaki
 1,18 ve 0,57 oranlarının hangi yönde yanlı olduğunu güvenle söyleyemeyiz.
 Karşılaştırmanın tamamını keşifsel sayın.
 
@@ -677,30 +1204,32 @@ Karşılaştırmanın tamamını keşifsel sayın.
 Şaşırtıcılık sırasına göre üç okuma.
 
 **Bu iki koşulda BLEU değişimi Türkçede −14,90, İngilizcede −12,65 (oran
-1,18).** Yön, 1,29'luk token oranının düşündürdüğü yön — ama 1,18'i 1,29'dan
+1,18).** Yön, 1,29'luk token oranının düşündürdüğü yön. Ama 1,18'i 1,29'dan
 *türetilmiş* ya da tek hata başına bir maliyet diye okumayın: iki sayı farklı
 alt kümelerden geliyor ve tek düzenlemelik bir ceza token sayısının doğrusal
 bir fonksiyonu değil.
 
-**chrF değişimi Türkçede −3,05, İngilizcede −5,34 (oran 0,57).** `'da`'yı `'dan`
-yapmak on bir karakterlik bir kelimeye bir karakter ekler; `in`'i `from` yapmak
-iki karakterlik bir kelimeyi dört karakterlikle değiştirir. Karakter düzeyinde
-Türkçe değişiklik daha küçük ve bu fark chrF sonucuna katkıda bulunabilir.
+**chrF değişimi Türkçede −3,05, İngilizcede −5,34 (oran 0,57).** `'da`'yı
+`'dan` yapmak on bir karakterlik bir kelimeye bir karakter ekler; `in`'i
+`from` yapmak iki karakterlik bir kelimeyi dört karakterlikle değiştirir.
+Karakter düzeyinde Türkçe değişiklik daha küçük ve bu fark chrF sonucuna
+katkıda bulunabilir.
 
-**İki metriğin puan değişimleri arasındaki oran Türkçede daha büyük** — 4,89'a
-karşı 2,37: iki metriğin Türkçe sistemleri farklı sıralayabileceğine dair bir
-işaret. [Metrik seçiminin yayına alınacak sistemi
-değiştirip değiştirmediğini]{.hl} söylemek için birden fazla gerçek çeviri
-sisteminin sıralamasını ölçmek gerekir; biz ölçmedik.
+**İki metriğin puan değişimleri arasındaki oran Türkçede daha büyük:** 4,89'a
+karşı 2,37. Bu, iki metriğin Türkçe sistemleri farklı sıralayabileceğine dair
+bir işaret. [Metrik seçiminin yayına alınacak sistemi değiştirip
+değiştirmediğini]{.hl} söylemek için birden fazla gerçek çeviri sisteminin
+sıralamasını ölçmek gerekir; biz ölçmedik.
 
-Argüman tek bir resimde toplanabilir; içindeki her sayı yukarıdaki iki tablodan:
+Argüman tek bir resimde toplanabilir; içindeki her sayı yukarıdaki iki
+tablodan:
 
 :::: {.anlp-fig}
 
 ```{=html}
-<div class="fig-title">Türkçe ve İngilizcede iki farklı bozmanın metrik puanlarına etkisi</div>
-<svg viewBox="0 0 764 392" style="max-width:744px" role="img"
-     aria-label="Türkçe, İngilizcenin üç kelimeyle yazdığını tek kelimeye paketler; bu yüzden kelime düzeyinde bir metriğin daha az yuvası olur; alttaki çubuklar iki dilde, eşlenik olmayan örneklemlerde yapılan iki farklı bozmanın BLEU ve chrF değişimlerini gösteriyor.">
+<div class="fig-title">Bir ek değişikliği Türkçede BLEU'yu chrF'in yaklaşık beş katı düşürdü; İngilizcede bu oran yaklaşık 2,4 kat (keşifsel ölçüm)</div>
+<svg viewBox="0 0 760 392" style="max-width:744px" role="img"
+     aria-label="Ölçüm şekli. Üstte: Türkçe evinizden kelimesi, İngilizcede from your house olarak üç token tutuyor; newstest2016'nın 3.000 cümle çiftinde İngilizce 1,29 kat fazla kelime ama yalnız 1,02 kat fazla karakter kullanıyor. Altta: 264 Türkçe cümlede İstanbul'da'yı İstanbul'dan yapmak BLEU'yu 14,90, chrF'i 3,05 puan düşürdü; 997 İngilizce cümlede in'i from yapmak BLEU'yu 12,65, chrF'i 5,34 puan düşürdü. Alt kümeler ve müdahaleler eşlenik değil.">
 
   <text x="16" y="14" class="t-xs t-muted">TEK BİR ANLAM VE KELİME DÜZEYİNDE BİR METRİĞİN EŞLEŞTİREBİLECEĞİ TOKEN SAYISI</text>
   <text x="16" y="46" class="t-xs t-muted">TR</text>
@@ -716,30 +1245,30 @@ Argüman tek bir resimde toplanabilir; içindeki her sayı yukarıdaki iki tablo
   <text x="448" y="46" class="t-xs">tek token; içinde eşleşecek parça yok</text>
   <text x="448" y="82" class="t-xs">üç token, artı aralarındaki n-gram'lar</text>
 
-  <path d="M14 104 L 750 104" class="ln-thin"/>
+  <path d="M14 104 L 746 104" class="ln-thin"/>
 
-  <text x="16" y="124" class="t-xs t-muted">newstest2016'NIN 3.000 CÜMLE ÇİFTİNİN TAMAMINDA AYNI ASİMETRİ</text>
+  <text x="16" y="124" class="t-xs t-muted">ÖLÇÜM · newstest2016'NIN 3.000 CÜMLE ÇİFTİNİN TAMAMINDA AYNI ASİMETRİ</text>
   <text x="16" y="145" class="t-xs t-muted">kelime · TR</text>
   <rect x="100" y="134" width="326" height="14" rx="3" class="box-accent"/>
   <text x="580" y="145" class="t-xs t-mono t-end">46.243</text>
   <text x="16" y="165" class="t-xs t-muted">kelime · EN</text>
   <rect x="100" y="154" width="420" height="14" rx="3" class="box"/>
   <text x="580" y="165" class="t-xs t-mono t-end">59.661</text>
-  <text x="604" y="157" class="t-xs t-accent t-b">1,29 kat fazla kelime</text>
+  <text x="600" y="157" class="t-xs t-accent t-b">1,29 kat fazla kelime</text>
   <text x="16" y="191" class="t-xs t-muted">karakter · TR</text>
   <rect x="100" y="180" width="412" height="14" rx="3" class="box-accent"/>
   <text x="580" y="191" class="t-xs t-mono t-end">335.110</text>
   <text x="16" y="211" class="t-xs t-muted">karakter · EN</text>
   <rect x="100" y="200" width="420" height="14" rx="3" class="box"/>
   <text x="580" y="211" class="t-xs t-mono t-end">341.494</text>
-  <text x="604" y="203" class="t-xs t-muted">1,02 kat fazla karakter</text>
+  <text x="600" y="203" class="t-xs t-muted">1,02 kat fazla karakter</text>
 
-  <path d="M14 228 L 750 228" class="ln-thin"/>
+  <path d="M14 228 L 746 228" class="ln-thin"/>
   <path d="M383 256 L 383 366" class="ln-thin"/>
 
-  <text x="16" y="248" class="t-xs t-muted">İKİ DİLDE FARKLI MÜDAHALELER</text>
+  <text x="16" y="248" class="t-xs t-muted">ÖLÇÜM · İKİ DİLDE FARKLI MÜDAHALELER, PUAN DEĞİŞİMİ (ÇUBUKLAR AYNI ÖLÇEKTE)</text>
 
-  <text x="16" y="268" class="t-xs t-accent">TÜRKÇE — BULUNMA HÂLİNDEN ÇIKMA HÂLİNE, BİR EK</text>
+  <text x="16" y="268" class="t-xs t-accent">TÜRKÇE · BULUNMA HÂLİNDEN ÇIKMA HÂLİNE, BİR EK · n = 264</text>
   <rect x="16"  y="276" width="104" height="24" rx="4" class="chip"/>
   <text x="68" y="292" class="t-sm t-mono t-mid">İstanbul'da</text>
   <path d="M126 288 L 146 288 M141 284 L 146 288 L 141 292" class="ln"/>
@@ -753,7 +1282,7 @@ Argüman tek bir resimde toplanabilir; içindeki her sayı yukarıdaki iki tablo
   <rect x="56" y="346" width="41" height="12" rx="3" class="box-accent"/>
   <text x="105" y="356" class="t-xs t-mono t-accent">-3,05</text>
 
-  <text x="399" y="268" class="t-xs t-accent">İNGİLİZCE — BİR EDAT</text>
+  <text x="399" y="268" class="t-xs t-accent">İNGİLİZCE · BİR EDAT · n = 997</text>
   <rect x="399" y="276" width="60" height="24" rx="4" class="chip"/>
   <text x="429" y="292" class="t-sm t-mono t-mid">in</text>
   <path d="M465 288 L 485 288 M480 284 L 485 288 L 480 292" class="ln"/>
@@ -772,23 +1301,25 @@ Argüman tek bir resimde toplanabilir; içindeki her sayı yukarıdaki iki tablo
 ```
 
 ::: {.fig-cap}
-Dört çubuk, iki bağımsız alt kümedeki bozma koşullarının BLEU ve chrF
-puanlarını ne kadar değiştirdiğini tek bir ölçekte gösteriyor. Değişiklikler
-cümle ve anlam düzeyinde eşlenmediği için bu görsel diller arası bir ceza
-üstünlüğünü kanıtlamaz; keşifsel bir örnek olarak okuyun.
+Ölçüm, newstest2016 Türkçe–İngilizce; `sacrebleu` 2.6.0, BLEU `tok:13a` ve
+chrF2. Üstteki *evinizden* satırı şematik; alttaki dört çubuk, iki bağımsız alt
+kümedeki bozma koşullarının BLEU ve chrF puanlarını ne kadar değiştirdiğini
+aynı ölçekte gösteriyor. Değişiklikler cümle ve anlam düzeyinde eşlenmediği
+için şekil diller arası bir ceza üstünlüğünü kanıtlamaz; keşifsel bir örnek
+olarak okuyun.
 :::
 
 ::::
 
 ::: {.column-margin}
-chrF'in önerilme nedeni [@popovic2015chrf] ve WMT topluluğunun morfolojik olarak
-zengin diller için karakter düzeyinde ve nöral metriklere geçme nedeni budur.
-Bir Türkçe BLEU puanını bir İngilizce puanla karşılaştırmak da — "Türkçe
-sistemimiz 23, Almanca sistemimiz 34 alıyor, demek ki Türkçe daha zor" — geçerli
-bir dil zorluğu karşılaştırması değildir. Tokenization, referans varyasyonu,
-test dağılımı ve sistem çıktılarının niteliği dilden dile ayrı ayrı değişir;
-chrF de bu farkları tek başına kaldırmaz. Diller arası karşılaştırma ortak bir
-insan kalite yargısıyla kalibrasyon ister.
+chrF'in önerilme nedeni [@popovic2015chrf] ve WMT topluluğunun morfolojik
+olarak zengin diller için karakter düzeyinde ve nöral metriklere yönelmesinin
+nedeni budur. Bir Türkçe BLEU puanını bir İngilizce puanla karşılaştırmak da
+geçerli bir dil zorluğu karşılaştırması değildir ("Türkçe sistemimiz 23,
+Almanca sistemimiz 34 alıyor, demek ki Türkçe daha zor"). Tokenleştirme,
+referans varyasyonu, test dağılımı ve sistem çıktılarının niteliği dilden dile
+ayrı ayrı değişir; chrF de bu farkları tek başına kaldırmaz. Diller arası
+karşılaştırma ortak bir insan kalite yargısıyla kalibrasyon ister.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -798,67 +1329,78 @@ insan kalite yargısıyla kalibrasyon ister.
 - Güvenilecek sürüm, aynı 264 paralel çiftte her iki tarafta tek ve anlamca
   eşlenik bir değişikliği elle doğrulamak ve eşleştirilmiş bir belirsizlik
   aralığı vermektir; burada düzeltilecek ilk şey de budur.
+- Ek değişikliği ile anlam değişikliği bu deneyde ayrılmadı. Anlamı koruyan
+  biçim değişiklikleri ile anlamı bozan ek değişikliklerini aynı cümlelerde
+  ayrı koşullar olarak puanlamak gerekir.
 - chrF 1–6-gram'lara, precision ile recall'a ve derlem toplamına da bağlı
   olduğu için, küçük karakter değişikliğinin chrF farkına katkısını ayırmak
   eşlenik, tek müdahaleli cümlelerde karakter n-gram bileşenlerini
   raporlamayı gerektirir.
 - 4,89 ve 2,37 oranları farklı ölçeklerdeki iki metriğin değişimlerini
   bölüyor ve alt kümeler eşlenmedi.
+- Deney `tok:13a` ile yapıldı; `intl` tokenleştirmesi kesme işaretinde
+  kelimeyi böldüğü için sayıları değiştirecektir. Deneyi `intl` ile yeniden
+  koşmak iyi bir alıştırmadır.
 :::
 
 ### İkinci problem: kelime sırası
 
 Türkçede kelime sırası İngilizceden daha serbesttir. İşaretsiz sıra
 özne-nesne-yüklemdir, ama öğeler yer değiştirebilir ve aynı cümle için birkaç
-diziliş dilbilgisel olarak mümkündür — gerçi vurgu, odak ve bazen kapsam
+diziliş dilbilgisel olarak mümkündür. Bu durumda vurgu, odak ve bazen kapsam
 değişir; bunu insan denetimiyle ayrı incelemek gerekir. İngilizce çok daha az
 harekete izin verir.
 
-Kelime n-gram metriği açısından sonuç @sec-makine-cevirisi-degerlendirme'ün
-zaten gösterdiğidir: bir öbeği taşımak anlamı bozmaz, ama yer değiştirme
+Kelime n-gram metriği açısından sonuç @sec-makine-cevirisi-degerlendirme'in
+zaten gösterdiği şey: bir öbeği taşımak anlamı bozmaz, ama yer değiştirme
 noktasından geçen her n-gram'ı yok eder. Bir öbeğin yerini değiştiren doğru bir
-İngilizce çeviri **50,27** aldı; bu sayı hem yer değiştirmeden hem büyük-küçük
+İngilizce çeviri **50,27** aldı. Bu sayı hem yer değiştirmeden hem büyük-küçük
 harf farkından geliyor (harf etkisi çıkarılınca 57,81) ve Türkçedeki yeniden
-sıralama maliyetini ölçmüyor. Yine de yeniden sıralamanın olağan bir üslup
-tercihi olduğu bir dilde, çevirmenin meşru varyasyonunun benzer biçimde
-cezalandırılması beklenir.
+sıralama maliyetini ölçmüyor. Temsilî tren örneğinde *Ankara'da tren
+durmayacak.* sıralaması da referansa karşı 35,36 aldı; olumsuzluğu kaybeden A
+ile aynı puan. Yeniden sıralamanın olağan bir üslup tercihi olduğu bir dilde,
+çevirmenin meşru varyasyonunun benzer biçimde cezalandırılması beklenir.
 
-İki problem de tek bir metrikle çözülmüyor. chrF karakter n-gram'ları da kelime
-sınırlarını ve yerel sırayı içerir; nöral metrikler de doğrulanmamış anlam
-farklarını kaçırabilir. BLEU ile chrF'i birlikte raporlayın, insan yargıları
-üzerinde eğitilmiş bir nöral metrik ekleyin ve kritik örneklerde anlam, odak ve
-doğruluk için insan yargısına başvurun.
+İki problem de tek bir metrikle çözülmüyor. chrF'in karakter n-gram'ları da
+kelime sınırlarını ve yerel sırayı içerir; nöral metrikler de doğrulanmamış
+anlam farklarını kaçırabilir. BLEU ile chrF'i birlikte raporlayın, insan
+yargıları üzerinde eğitilmiş bir nöral metrik ekleyin ve kritik örneklerde
+anlam, odak ve doğruluk için insan yargısına başvurun.
 
 ## Çevirmen olarak LLM'ler {#sec-makine-cevirisi-llm}
 
-Genel amaçlı bir model, çevirmen olması istenmeden de çeviri yapabilir. Soru
-çalışıp çalışmadığı değil, neye mal olduğu ve nerede kazandığı. İşte doğrudan
-karşılaştırma: zero-shot (sıfır atışlı) promptlanmış `qwen3.5:9b`'ye karşı
-`opus-mt-tc-big`, birebir aynı 400 cümlede. `opus-mt-tc-big` aslında her yön için bir tane
-olmak üzere iki modeldir (`-tr-en` ve `-en-tr`); ikisi de 237M parametrelidir
-ve başka hiçbir şey yapmaz.
+Çok dilli bir müşteri destek ekibi düşünün. İngilizce yazan müşterilerin
+mesajları, Türkçe çalışan temsilcilere çevrilerek iletiliyor. Bu iş için
+yalnızca çeviri yapan küçük bir model mi, genel amaçlı bir LLM mi
+kullanılmalı? Genel amaçlı bir model çevirmen olması istenmeden de çeviri
+yapabilir. Soru çalışıp çalışmadığı değil, neye mal olduğu ve nerede
+kazandığı. Önce haber cümlelerindeki doğrudan karşılaştırma: zero-shot (sıfır
+atışlı, prompt'ta örnek olmadan) promptlanmış `qwen3.5:9b`'ye karşı
+`opus-mt-tc-big`, birebir aynı 400 cümlede. `opus-mt-tc-big` aslında her yön
+için bir tane olmak üzere iki modeldir (`-tr-en` ve `-en-tr`); ikisi de 237M
+parametrelidir ve başka hiçbir şey yapmaz.
 
 Tablodan önce, onu nasıl okuyacağınıza karar veren iki şey. **Kod çözücüyü
-belirtin.** @sec-makine-cevirisi-cozumleme az önce örneklemenin bir çevirmene
-neye mal olduğunu ölçtü — aynı model ve aynı cümlelerde beam 4'te 30,17 BLEU'ya
-karşı sıcaklık 1,0'da 14,34 — ve `ollama` varsayılan olarak örnekleme yapar.
-Model kendi ayarını getirmezse `ollama`'nın genel varsayılanı sıcaklık 0,8 ve
-top-$k$ 40'tır; ama kütüphanedeki bir model kendi ayarlarıyla gelebilir: `qwen3.5:9b` kaydı, bu yazının yazıldığı sırada
-sıcaklık 1,0, top-$k$ 20, top-$p$ 0,95 ve 1,5 değerinde bir presence penalty
-(daha önce geçmiş token'ları cezalandıran ayar) listeliyor.
-İstek bunları geçersiz kılmadıysa LLM satırı 1,0 sıcaklıkla örneklendi
-(çekilişi en olası token'larla sınırlayan top-$k$ ve top-$p$ ile;
-@sec-cozumleme bunları ele alıyor). Bir LLM'i sohbet varsayılanında kıyaslayıp
-"LLM'ler kötü çeviriyor" sonucuna varmak, bu karşılaştırmayı yanlış yapmanın en
-yaygın yolu; aşağıdaki LLM satırını bu modelin tavanı değil, *bir* ölçümü
-olarak görün.
+belirtin.** @sec-makine-cevirisi-cozumleme örneklemenin bir çevirmene neye mal
+olduğunu ölçtü: aynı model ve aynı cümlelerde beam 4'te 30,17 BLEU'ya karşı
+sıcaklık 1,0'da 14,34. `ollama` ise varsayılan olarak örnekleme yapar. Model
+kendi ayarını getirmezse `ollama`'nın genel varsayılanı sıcaklık 0,8 ve
+top-$k$ 40'tır; ama kütüphanedeki bir model kendi ayarlarıyla gelebilir.
+Aralık 2026 itibarıyla `qwen3.5:9b` kaydı sıcaklık 1, top-$k$ 20, top-$p$ 0,95
+ve 1,5 değerinde bir presence penalty (daha önce geçmiş token'ları
+cezalandıran ayar) listeliyor. İstek bunları geçersiz kılmadıysa LLM satırı
+1,0 sıcaklıkla örneklendi (çekilişi en olası token'larla sınırlayan top-$k$ ve
+top-$p$ ile; @sec-cozumleme bunları ele alıyor). Bir LLM'i sohbet
+varsayılanında kıyaslayıp "LLM'ler kötü çeviriyor" sonucuna varmak, bu
+karşılaştırmayı yanlış yapmanın en yaygın yolu. Aşağıdaki LLM satırını bu
+modelin tavanı olarak değil, *bir* ölçümü olarak görün.
 
 **Sayısal hassasiyeti de (ağırlıkların kaç bitle tutulduğunu) belirtin.**
-`ollama`, etiketsiz bir modeli varsayılan olarak 4 bitlik nicemlemeyle sunar;
-`opus-mt-tc-big` ise `transformers` üzerinden nicemlenmemiş çalışıyor. Yani
-asıl karşılaştırma "237M'ye karşı 9B" değil, "nicemlenmemiş 237M'ye karşı 4
-bitlik 9B". Örnekleme ve nicemleme LLM'in puanını aşağı çekebilir; aşağıda ele
-alınan benchmark (kıyaslama kümesi) bulaşması ise ters yönde çekiyor.
+`ollama`, etiketsiz bir modeli varsayılan olarak 4 bitlik nicemlemeyle
+(quantization) sunar; `opus-mt-tc-big` ise `transformers` üzerinden
+nicemlenmemiş çalışıyor. Yani asıl karşılaştırma "nicemlenmemiş 237M'ye karşı
+4 bitlik 9B". Örnekleme ve nicemleme LLM'in puanını aşağı çekebilir; aşağıda
+ele alınan benchmark (kıyaslama kümesi) bulaşması ise ters yönde çekiyor.
 
 ```text
 wmt16 tr-en                          BLEU    chrF   s/sentence
@@ -875,51 +1417,57 @@ wmt16 en-tr                          BLEU    chrF   s/sentence
 ```
 
 Kontrol satırı şu yüzden var: sağlama kontrolünden (sanity check)
-geçirmediğiniz bir metrik, anlamadığınız bir metriktir. Sağlama kontrolü,
-sonucu önceden bilinen basit bir durumda metriği denemektir: kaynağı çevirmeden
-bırakmak 2,09 alıyor, yani yukarıdaki sayılar tesadüfi örtüşmeden fazlasını
-ölçüyor.
+geçirmediğiniz bir metriği anladığınızdan emin olamazsınız. Sağlama kontrolü,
+sonucu önceden bilinen basit bir durumda metriği denemektir. Kaynağı
+çevirmeden bırakmak 2,09 alıyor; yani yukarıdaki sayılar tesadüfi örtüşmeden
+fazlasını ölçüyor.
 
 **Tablonun çalıştıramadığı bir kontrol ve son sütunu hakkında bir uyarı.**
-newstest2016 2016'dan beri kamuya açık — `sacrebleu`'nun içinde, GitHub'da,
+newstest2016 2016'dan beri kamuya açık: `sacrebleu`'nun içinde, GitHub'da,
 Hugging Face datasets'te, referans çevirileriyle birlikte. 2020'lerin bir web
-taramasıyla eğitilmiş herhangi bir LLM'in onu görmüş olması makul ve bu
-bulaşma, olduysa, LLM'in puanını *şişirir*; ama bu bir olasılık, kanıt değil.
-Buradaki "zero-shot" *prompt'ta örnek yok* demek, *bu veriyi hiç görmedi*
-demek değil.
+taramasıyla eğitilmiş herhangi bir LLM'in onu görmüş olması makul. Bu
+[benchmark bulaşması](#gloss-benchmark-contamination){#term-benchmark-contamination .term-ref},
+olduysa, LLM'in puanını *şişirir*; ama bu bir olasılık, kanıt değil. Buradaki
+"zero-shot" *prompt'ta örnek yok* demek; *bu veriyi hiç görmedi* demek değil.
 
-Saniyelere gelince: @sec-makine-cevirisi-cozumleme'teki `ms/sent` sütunuyla aynı
-şekilde ölçülmediler; aynı modelin aynı beam genişliğinde orada 80 ms, burada
-24 ms görünmesinin sebebi bu. Aynı nedenle BLEU da tablolar arasında
+::: {#gloss-benchmark-contamination .column-margin .term-gloss}
+**benchmark bulaşması** — test maddelerinin bir modelin eğitim verisinde
+bulunması. Bu durumda puan yeteneği değil, kısmen ezberi ölçer. Kamuya açık,
+eski bir test kümesinde LLM puanını yorumlarken bu olasılığı akılda tutun.
+[↩](#term-benchmark-contamination){.term-back}
+:::
+
+Saniyelere gelince: @sec-makine-cevirisi-cozumleme'teki `ms/sent` sütunuyla
+aynı şekilde ölçülmediler; aynı modelin aynı ışın genişliğinde orada 80 ms,
+burada 24 ms görünmesinin sebebi bu. Aynı nedenle BLEU da tablolar arasında
 karşılaştırılamaz: aynı model ve ayar orada 30,17, burada 32,33 alıyor, çünkü
 iki tablo farklı alt kümelerden (ilk 500 ve ilk 400 cümle) geliyor.
-Karşılaştırmayı tablo içinde yapın, asla tablolar arasında yapmayın; bir
-gecikme değeri yayımladığınızda da tek istek mi batch (yığın) mı olduğunu
-belirtin.
+Karşılaştırmayı tablo içinde yapın, tablolar arasında yapmayın. Bir gecikme
+değeri yayımladığınızda da tek istek mi batch (yığın) mı olduğunu belirtin.
 
 Buradan çıkarılacak üç şey.
 
 **Bu ölçümde küçük özel model iki yönde de önde.** İlk 400 cümlede 237M
-parametre, BLEU ve chrF'te 9B'nin önünde — İngilizceye 3, Türkçeye 6 BLEU
-farkla — ve ölçülen cümle süresinde **41 ila 164 kat hızlı**: Türkçeye beam-4'te
-41, Türkçeye greedy'de 164, İngilizceye beam-4'te 45 kat. Bu oranlar bu tek
-istekli ölçüme ait. Yalnızca bu dil çifti üzerinde eğitilmiş bir modeli bu dil
-çiftinde yenmek zordur.
+parametre, BLEU ve chrF'te 9B'nin önünde: İngilizceye 3, Türkçeye 6 BLEU
+farkla. Ölçülen cümle süresinde de **41 ila 164 kat hızlı**: Türkçeye
+beam-4'te 41, Türkçeye greedy'de 164, İngilizceye beam-4'te 45 kat. Bu oranlar
+bu tek istekli ölçüme ait. Yalnızca bu dil çifti üzerinde eğitilmiş bir modeli
+bu dil çiftinde yenmek zordur.
 
 **Fark, *Türkçeye* çeviride iki kat büyük.** Beklenecek ve kontrol edilecek
-asimetri budur: genel bir çok dilli model Türkçeden çok daha fazla İngilizce
+asimetri bu: genel bir çok dilli model Türkçeden çok daha fazla İngilizce
 görmüştür ve morfolojik olarak zengin bir dili üretmek onu ayrıştırmaktan
-zordur. [MT kalitenizin simetrik olduğunu asla varsaymayın — iki yönü de
+zordur. [MT kalitenizin simetrik olduğunu varsaymayın; iki yönü de
 ölçün.]{.hl}
 
 **Türkçe hedefli koşulların puanları iki model için de daha düşük.** Hedef
 değişince opus-mt'nin BLEU'su 32,33'ten 23,13'e, chrF'i ise çok daha az,
 60,08'den 57,41'e düşüyor. Hedef dil ve referanslar değiştiği için bu sayılar
-doğrudan "Türkçeye çevirmek daha zor" kanıtı değil; @sec-makine-cevirisi-turkce'in
-tartıştığı token asimetrisi de farkın bir kısmını açıklayabilir, ama miktarını
-söylemez. Aynı kontrol bir önceki madde için de geçerli: chrF'te LLM'in açığı
-İngilizceye 1,76, Türkçeye 3,74; yani farkın iki katına çıkması yalnızca
-BLEU'nun Türkçeye sertliğinden kaynaklanmıyor.
+doğrudan "Türkçeye çevirmek daha zor" kanıtı sayılmaz.
+@sec-makine-cevirisi-turkce'te tartışılan token asimetrisi farkın bir kısmını
+açıklayabilir, ama miktarını söylemez. Aynı kontrol bir önceki madde için de
+geçerli: chrF'te LLM'in açığı İngilizceye 1,76, Türkçeye 3,74. Yani farkın iki
+katına çıkması yalnızca BLEU'nun Türkçeye sertliğinden kaynaklanmıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -934,7 +1482,7 @@ BLEU'nun Türkçeye sertliğinden kaynaklanmıyor.
   borcu.
 - Nicemlemenin, model morfolojik olarak zengin bir dili *üretmek* zorunda
   olduğunda daha çok zarar vermesi akla yatkın; bu da maliyetini farkın en
-  büyük olduğu en-tr sütununa koyardı — ama bu burada ölçülmedi.
+  büyük olduğu en-tr sütununa koyardı. Ama bu burada ölçülmedi.
 - Örnekleme ve nicemleme yüzünden 6 BLEU'luk rakam iki modelin kendi
   arasındaki farkı büyük gösteriyor olabilir; ikisini de aynı Qwen modelinde
   kontrollü bir ablasyonla sınamadık.
@@ -947,7 +1495,7 @@ BLEU'nun Türkçeye sertliğinden kaynaklanmıyor.
   kaynaklarını ayrıca doğrulayın. Bulaşmadan etkilenmemiş bir sayı için
   modelin bilgi kesim tarihinden sonra yayımlanmış bir test kümesi kullanın ve
   yayımlanma tarihini, model sürümünü ve bütün fine-tuning verisini birlikte
-  kaydedin — sonradan yayımlanmış bir küme de sonraki sürümlerin maruziyetini
+  kaydedin. Sonradan yayımlanmış bir küme de sonraki sürümlerin maruziyetini
   kendiliğinden dışlamaz.
 - 41–164 katlık hız oranları farklı batch, eşzamanlılık ya da donanımda
   değişir; dağıtım için aynı donanımda saniyedeki istek sayısını (QPS), p95
@@ -956,51 +1504,115 @@ BLEU'nun Türkçeye sertliğinden kaynaklanmıyor.
   analiziyle araştırın.
 :::
 
+### Kod, sayı ve olumsuzluk koruması
+
+Destek ekibine dönelim. Müşterinin İngilizce mesajı ve üç aday çeviri:
+
+```text
+kaynak  My order shows as delivered, but I don't have the package. Order TR-42.
+A       Siparişim teslim edilmiş görünüyor ama paket bende yok. Sipariş TR-42.
+B       Siparişim teslim edilmiş görünüyor ve paket bende. Sipariş TR-42.
+C       Siparişim teslim edilmiş görünüyor ama paket bende yok. Sipariş TR-24.
+```
+
+A doğru; kitabın ilk bölümünden beri izlediğimiz mesajın ta kendisi. B
+olumsuzluğu kaybetti: temsilci, paketin müşteriye ulaştığını okur ve talebi
+kapatabilir. C kodu değiştirdi: temsilci başka bir siparişi açar. İki hata da
+tek bir kelimede ya da iki rakamda. Derlem BLEU'su bu tür hataları kalabalık
+içinde seyreltir. Oysa @sec-neden-nlp'in ayrımı burada da geçerli: sipariş
+kaydı sistemin bildiği, müşterinin beyanı müşterinin söylediği şeydir. Çeviri
+müşterinin beyanını değiştirmemelidir.
+
+Bu tür hatalar için ucuz, hedefe yönelik kontroller yazılabilir. Aşağıdaki
+kurallar bilerek kaba tutuldu (temsilî):
+
+```python
+import re
+
+kaynak = "My order shows as delivered, but I don't have the package. Order TR-42."
+adaylar = {
+    "A": "Siparişim teslim edilmiş görünüyor ama paket bende yok. Sipariş TR-42.",
+    "B": "Siparişim teslim edilmiş görünüyor ve paket bende. Sipariş TR-42.",
+    "C": "Siparişim teslim edilmiş görünüyor ama paket bende yok. Sipariş TR-24.",
+}
+kod = lambda s: re.findall(r"\b[A-Z]{2}-\d+\b", s)        # TR-42 gibi kodlar
+olumsuz = re.compile(r"\byok\b|\bdeğil\b|m[ae]z\b|m[ae]d[ıiuü]|m[ae]y")
+
+for ad, ceviri in adaylar.items():
+    kod_tamam = kod(ceviri) == kod(kaynak)
+    olumsuz_var = bool(olumsuz.search(ceviri))
+    print(f"{ad}: kod korundu={kod_tamam!s:5}  olumsuzluk işareti={olumsuz_var}")
+```
+
+```text
+A: kod korundu=True   olumsuzluk işareti=True
+B: kod korundu=True   olumsuzluk işareti=False
+C: kod korundu=False  olumsuzluk işareti=True
+```
+
+Kod kontrolü kaynaktaki ve çevirideki kodları birebir karşılaştırıyor ve C'yi
+yakalıyor. Olumsuzluk kontrolü daha kaba: kaynakta *not*, *n't* ya da *no*
+varken çeviride *yok*, *değil* ya da *-ma-/-me-* ile başlayan bir olumsuzluk
+eki arıyor. B'yi yakalıyor, ama Türkçenin her olumsuz yapısını tanımaz ve
+*-ma-* içeren olumsuz olmayan kelimelerde yanlış alarm verebilir. Bu
+kontrollerin işi kalite puanı vermek değil, şüpheli çevirileri bir insana ya da
+ikinci bir sisteme yönlendirmektir. Yayına almadan önce her kuralın kaçırdığı
+ve yanlış işaretlediği örnekleri kendi mesajlarınızda sayın.
+
+Kodları korumanın bir yolu da onları çeviriden önce `__KOD1__` gibi geçici
+bir simgeyle değiştirip çeviriden sonra geri koymaktır; LLM'de ise prompt'a "kodları ve sayıları olduğu gibi
+bırak" talimatı eklenir. Hangisinin daha az hata yaptığını kendi verinizde
+ölçün; burada ölçmedik.
+
 ### Özel modelin veremediği, bir LLM'in verdiği şeyler
 
 Tablo bu ölçümde LLM'i her ölçütte geride gösteriyor. Yine de bir LLM'i tercih
 etmenin olası nedenleri bu benchmark'ın sınamadığı şeylerdir, çünkü WMT
 birbirinden bağımsız cümlelerin listesidir:
 
-- **Belge bağlamı.** Cümle düzeyinde özel bir model her cümleyi bağımsız çevirir
-  ve bu yüzden öncülü iki cümle önce geçen bir zamiri çözemez ya da bir sayfa
-  boyunca tutarlı bir resmiyet düzeyi koruyamaz. Türkçe bunu somutlaştırır:
-  *o* hem *he*, hem *she*, hem de *it* demektir; *o bir doktor* cümlesini
-  İngilizceye çevirmek, cümlenin tek başına veremeyeceği bir seçimi zorunlu
-  kılar (cinsiyetsiz *they are a doctor* da bir seçenek). Bağlam yoksa sistem
-  çoğu zaman eğitim verisinde en sık gördüğü seçeneğe döner; *o bir doktor* cümlesinin *he is a doctor* olması böyle olur. MT'deki
+- **Belge bağlamı.** Cümle düzeyinde özel bir model her cümleyi bağımsız
+  çevirir. Bu yüzden öncülü iki cümle önce geçen bir zamiri çözemez ya da bir
+  sayfa boyunca tutarlı bir resmiyet düzeyi koruyamaz. Türkçe bunu
+  somutlaştırır: *o* hem *he*, hem *she*, hem de *it* demektir. *o bir doktor*
+  cümlesini İngilizceye çevirmek, cümlenin tek başına veremeyeceği bir seçimi
+  zorunlu kılar (cinsiyetsiz *they are a doctor* da bir seçenek). Bağlam
+  yoksa sistem çoğu zaman eğitim verisinde en sık gördüğü seçeneğe döner;
+  *o bir doktor* cümlesinin *he is a doctor* olması böyle olur. MT'deki
   cinsiyet yanlılığının iyi belgelenmiş kaynaklarından biri budur
   ([Prates vd., 2019](https://arxiv.org/abs/1809.02208) bunu doğrudan Türkçe
   ve zamirleri cinsiyet taşımayan başka dillerle sınadı).
 - **Terminolojiye uyum.** Sözlüğü prompt'a koyun, model çoğunlukla ona uyar.
-  Özel bir modelde terminolojiyi dayatmak kısıtlı kod çözme ya da yeniden eğitim
-  demektir.
-- **Üslup ve hedef kitle.** *Bunu hukuki bir okur için, resmî bir dille, ikinci
-  çoğul şahsı koruyarak çevir* bir talimattır, bir model değil.
+  Özel bir modelde terminolojiyi dayatmak kısıtlı kod çözme ya da yeniden
+  eğitim demektir.
+- **Üslup ve hedef kitle.** *Bunu müşteriye, sade ve kibar bir dille, ikinci
+  çoğul şahsı koruyarak çevir* bir talimattır; bunun için yeni bir model
+  eğitmek gerekmez.
 - **Her çift, hemen.** Gerçek bir ürünün ihtiyaç duyduğu çiftlerin çoğu için
   `opus-mt` yoktur ve birini eğitecek veri de yoktur. Önce denemeye değer bir
   ara seçenek de var: M2M-100
   ([Fan vd., 2021](https://jmlr.org/papers/v22/20-1307.html)) ve NLLB-200
   ([NLLB Team, 2022](https://arxiv.org/abs/2207.04672)) gibi *çok sayıda dili
-  kapsayan* (massively multilingual) özel modeller, tek bir modelle 100 ila 200
-  dil arasında doğrudan çeviri yapabilir. Bir LLM'den hâlâ çok daha küçüktürler; yayına almadan önce seçtiğiniz
-  ağırlığın model kartındaki lisansı okuyun (örneğin NLLB-200 ağırlıkları
-  ticari olmayan bir lisansla yayımlandı).
+  kapsayan* (massively multilingual) özel modeller, tek bir modelle 100 ila
+  200 dil arasında doğrudan çeviri yapabilir. Bir LLM'den hâlâ çok daha
+  küçüktürler. Yayına almadan önce seçtiğiniz ağırlığın model kartındaki
+  lisansı okuyun (örneğin NLLB-200 ağırlıkları ticari olmayan bir lisansla
+  yayımlandı).
 
 @vilar2023prompting, prompt tercihlerinin burada ne kadar önemli olduğunu
-sistematik biçimde inceleyen çalışmadır; kısa hâli şu: prompt'taki örnekler işe
+sistematik biçimde inceleyen çalışmadır. Kısa hâli şu: prompt'taki örnekler işe
 yarar ve örneklerin kalitesi sayısından daha çok önem taşır.
 
 ::: {.column-margin}
-2026'da pratikteki mimari genellikle ikisinden yalnızca biri değil: hacim için
-özel bir model, bağlam ve terminolojinin önemli olduğu belgeler için bir LLM ve
+Pratikte mimari çoğu zaman ikisinden yalnızca biri olmuyor: hacim için özel bir
+model, bağlam ve terminolojinin önemli olduğu belgeler için bir LLM ve
 önlerinde bir yönlendirici. Bölüşümde maliyet önemli: buradaki tek cümle
-süreleri (0,024 saniyeye karşı 1,088) özel model lehine yaklaşık 45 kat
-farklı; ama gerçek kapasite için aynı trafik profili altında throughput'u, p95
-gecikmeyi, belleği ve maliyeti ölçün. Yönlendiriciyi çalıştıran sinyal çoğu
-zaman referanssız bir kalite kestirimi (QE) puanıdır (ör. CometKiwi): özel
-modelin çıktısı düşük puan alan cümleler LLM'e ya da bir insana gider. QE
-yönlendirmesini hedef alanda insan etiketli zor örneklerle kalibre edin.
+süreleri (0,024 saniyeye karşı 1,088) özel model lehine yaklaşık 45 kat farklı.
+Ama gerçek kapasite için aynı trafik profili altında saniyede işlenen istek
+sayısını (throughput), p95 gecikmeyi, belleği ve maliyeti ölçün. Yönlendiriciyi
+çalıştıran sinyal çoğu zaman referanssız bir kalite kestirimi (QE) puanıdır
+(ör. CometKiwi): özel modelin çıktısı düşük puan alan cümleler LLM'e ya da bir
+insana gider. Kod ve olumsuzluk kontrolleri de aynı yönlendiriciye bağlanabilir.
+QE yönlendirmesini hedef alanda insan etiketli zor örneklerle kalibre edin.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -1010,31 +1622,44 @@ yönlendirmesini hedef alanda insan etiketli zor örneklerle kalibre edin.
   kısıtlı özel MT'yi aynı belgelerde ayrıca sınayın.
 - Çok dilli özel modellerin kapsamı her dil çifti için aynı kaliteyi garanti
   etmez; hedef çiftinizde kaliteyi, hızı ve kullanım hakkını ölçün.
+- `TR-42` örneği ve kod/olumsuzluk kuralları temsilîdir; bu kuralların WMT
+  ya da gerçek destek mesajlarındaki isabetini ölçmedik.
 :::
 
 ## Düşük kaynaklı çeviri {#sec-makine-cevirisi-dusuk-kaynak}
 
-Türkçe–İngilizce düşük kaynaklı değildir; açık paralel derlemleri bir araya
-getiren OPUS koleksiyonunda milyonlarca çift var. Ama bir dil çifti genel
-olarak yüksek kaynaklı olsa da belirli kurum ve alanlar için kullanılabilir
-paralel veri az olabilir: hukuk Türkçesi, klinik Türkçe ya da tek bir şirketin
-iç sözcük dağarcığı — bazı kurumlarda ise alan içi paralel veri bol olabilir.
-Önce elinizdeki alan içi paralel ve tek dilli verinin miktarını, lisansını ve
-kalitesini envanterleyin.
+Önce bu kısmın varsayımı: **dil çifti için genel paralel veri bol, ama sizin
+alanınızda paralel çift yok ya da çok az; hedef dilde ise tek dilli metin
+var.** Türkçe–İngilizce genel olarak düşük kaynaklı değildir; açık paralel
+derlemleri bir araya getiren OPUS koleksiyonunda milyonlarca çift var. Ama
+belirli bir alan için kullanılabilir paralel veri az olabilir: bir e-ticaret
+sitesinin ürün açıklamaları, kargo bildirimleri ya da bir üniversitenin
+yönetmelik dili. Bazı kurumlarda ise alan içi paralel veri bol olabilir. Önce
+elinizdeki alan içi paralel ve tek dilli verinin miktarını, lisansını ve
+kalitesini envanterleyin. Paralel ya da tek dilli hiçbir verinin bulunmadığı
+gerçekten az kaynaklı dillerde aşağıdaki yöntemler tek başına yetmez.
 
-Var olan kaynak **tek dilli hedef metindir**. Kendi belgeleriniz elinizde;
-çevirileri değil.
+Bu varsayım altında elinizdeki kaynak **tek dilli hedef metindir**: kendi
+belgeleriniz elinizde, çevirileri değil.
 
-**Geri çeviri (back-translation)** [@sennrich2016improving] bunu eğitim verisine
-dönüştürür. *Ters* yönde kaba bir sistem eğitin, tek dilli hedef dil metninizi
-onunla kaynak dile çevirin ve bu sentetik çiftleri, sentetik taraf *girdi*
-olacak şekilde eğitime ekleyin.
+[Geri çeviri](#gloss-back-translation){#term-back-translation .term-ref}
+(back-translation) [@sennrich2016improving] bunu eğitim verisine dönüştürür.
+*Ters* yönde kaba bir sistem eğitin, tek dilli hedef dil metninizi onunla
+kaynak dile çevirin ve bu sentetik çiftleri, sentetik taraf *girdi* olacak
+şekilde eğitime ekleyin.
+
+::: {#gloss-back-translation .column-margin .term-gloss}
+**geri çeviri** (back-translation) — eğitim çiftleri üretmek için tek dilli
+hedef metni ters yönde bir sistemle kaynağa çevirmek. Paralel veri olmadığında
+elde olan kaynak tek dilli metindir; bu yöntem onu kullanılabilir kılar.
+[↩](#term-back-translation){.term-back}
+:::
 
 Sentetik kaynak kötü olabilir; hedef taraf gerçek insan metni olduğu için bu
-çoğu zaman beklediğiniz kadar zarar vermez. Yine de sentetik kaynaktaki eksik ya
-da yanlış anlamlar modeli yanlış eşlemelerle eğitebilir; sentetik çiftleri bir
-kalite filtresinden geçirin ve gerçek alan içi geliştirme/test çiftlerinde
-sınayın.
+çoğu zaman beklediğiniz kadar zarar vermez. Yine de sentetik kaynaktaki eksik
+ya da yanlış anlamlar modeli yanlış eşlemelerle eğitebilir. Sentetik çiftleri
+bir kalite filtresinden geçirin ve gerçek alan içi geliştirme ve test
+çiftlerinde sınayın.
 
 Yöntemin püf noktası da işe yaramasının nedeni de bu asimetridir: [gürültülü
 yarı, modelin hatalara dayanıklı olabileceği girdi tarafındadır; temiz yarı ise
@@ -1045,35 +1670,40 @@ Yakından ilişkili iki yöntem daha:
 - **Alan içi çiftlerle fine-tuning.** Çeviri belleklerindeki temiz alan içi
   çiftleri önce değerlendirin ve bunları geri çeviriyle ve terminoloji
   kısıtlarıyla aynı alan testinde karşılaştırın.
-- **Terminoloji enjeksiyonu.** Alan uyarlaması sıklıkla bir akıcılık problemi
-  değil bir sözcük dağarcığı problemidir: sizin kurum diliniz *stock* iken model
-  *hisse*yi *share* diye çevirir. Bu, yeniden eğitim nedeni değil, kod çözmede
-  veya prompt'ta uygulanacak bir kısıttır. Özel MT'de kısıtlı kod çözmeyi,
-  LLM'de (@sec-makine-cevirisi-llm) prompt seçeneklerini ölçün; hangisinin
-  önde olduğunu burada ölçmedik.
+- **Terminoloji enjeksiyonu.** Alan uyarlaması sıklıkla bir akıcılık sorunu
+  olmaktan çok bir sözcük dağarcığı sorunudur. Sitenizin dilinde *iade
+  talebi* her zaman *return request*, *para iadesi* ise *refund* olabilir;
+  genel bir model ikisini karıştırırsa ürünü geri gönderen müşteriyle
+  parasını bekleyen müşteri aynı kuyruğa düşer. Bu, yeniden eğitim nedeni
+  olmaktan çok kod çözmede ya da prompt'ta uygulanacak bir kısıttır. Özel
+  MT'de kısıtlı kod çözmeyi, LLM'de (@sec-makine-cevirisi-llm) prompt
+  seçeneklerini ölçün; hangisinin önde olduğunu burada ölçmedik.
 
 ::: {.column-margin}
 Terminoloji kayması bir çeviri projesini iptal ettirebilen bir kusurdur ve
-@sec-makine-cevirisi-degerlendirme'teki genel metrikler onu doğrudan hedeflemez:
-referans sizin teriminizi içermiyorsa fark görünmez, içerse bile terim hatası
-derlem ortalamasında seyrelir. Doğrudan ölçün — terimin uygulanabilir olduğu
-örnekleri ayırıp doğru terim kullanımını, çekimi ve anlam bağlamını ayrıca
-değerlendirin; salt terim sayımı çekimi kaçırır.
+@sec-makine-cevirisi-degerlendirme'deki genel metrikler onu doğrudan
+hedeflemez. Referans sizin teriminizi içermiyorsa fark görünmez; içerse bile
+terim hatası derlem ortalamasında seyrelir. Doğrudan ölçün: terimin
+uygulanabilir olduğu örnekleri ayırıp doğru terim kullanımını, çekimi ve anlam
+bağlamını ayrıca değerlendirin. Salt terim sayımı çekimi kaçırır.
 :::
 
 ## Translate-train, translate-test ya da hiçbiri {#sec-makine-cevirisi-hat}
 
-Türkçe bir göreviniz var — sınıflandırma, erişim, bilgi çıkarma — ve en iyi
-model ya da etiketli veri İngilizce. Üç seçenek var ve aralarındaki tercih bir
-modelleme sorusu değil, bir hata yayılımı sorusudur.
+Türkçe müşteri mesajlarını doğru ekibe yönlendirecek bir sınıflandırıcı
+istiyorsunuz (@sec-siniflandirma), ama elinizdeki en iyi etiketli veri ve
+model İngilizce. *Siparişim teslim edilmiş görünüyor ama paket bende yok.*
+mesajı "teslimat sorunu" ekibine gitmeli. Bu mesajı İngilizce modele nasıl
+ulaştırırsınız? Üç seçenek var ve aralarındaki tercih, hataların nerede
+biriktiğine bağlı:
 
 | yaklaşım | ne olur | hatalar nerede birikir |
 |:--|:--|:--|
 | **[Translate-train](#gloss-translate-train){#term-translate-train .term-ref}** | İngilizce eğitim verisini bir kez Türkçeye çevir, Türkçe bir model eğit | model çevrilmiş örneklerden öğrenir; gürültünün etkisi göreve ve veriye bağlı |
-| **[Translate-test](#gloss-translate-test){#term-translate-test .term-ref}** | İngilizce modeli koru, gelen her Türkçe girdiyi çıkarım anında çevir | her girdiye bir çeviri adımı eklenir; çeviri hatalarının bir kısmı görevi etkiler, bir kısmı etkilemez |
+| **[Translate-test](#gloss-translate-test){#term-translate-test .term-ref}** | İngilizce modeli koru, gelen her Türkçe girdiyi çıkarım (inference) anında çevir | her girdiye bir çeviri adımı eklenir; çeviri hatalarının bir kısmı görevi etkiler, bir kısmı etkilemez |
 | **Hiçbiri** | çok dilli bir model doğrudan uygulanır (@sec-on-egitim) | çeviri adımı yok; ama çok dilli modelin kendi Türkçe hata profili var |
 
-: Üç hat, üç kusur profili {tbl-colwidths="[22,40,38]"}
+: Üç işlem hattı, üç kusur profili {tbl-colwidths="[22,40,38]"}
 
 ::: {#gloss-translate-train .column-margin .term-gloss}
 **translate-train** — etiketli eğitim verisini makineyle hedef dile çevirip
@@ -1088,49 +1718,193 @@ artık kontrol etmediğiniz bir çeviriye bağlıdır.
 [↩](#term-translate-test){.term-back}
 :::
 
-Maliyet aritmetiği: **translate-test çeviri maliyetini istek başına öder** (tekrar
-eden girdiler önbelleğe alınabilir ve toplu çalıştırılabilir) **ve her tahminde
-çevirinin hata oranından etkilenir.** Translate-train, eğitim verisi
+Translate-test'te kanonik mesajın yolu şöyle: Türkçe mesaj İngilizceye
+çevrilir, İngilizce sınıflandırıcı etiketi verir. Çeviri olumsuzluğu
+düşürürse ("…and I have the package") mesaj teslimat sorunu gibi görünmeyebilir
+ve yanlış kuyruğa gidebilir. Translate-train'de aynı risk eğitim verisine
+taşınır: çevrilmiş eğitim örneklerindeki olumsuzluk hataları modelin öğrendiği
+örüntüleri bozar.
+
+Maliyet aritmetiği: **translate-test çeviri maliyetini istek başına öder**
+(tekrar eden girdiler önbelleğe alınabilir ve toplu çalıştırılabilir) **ve her
+tahminde çevirinin hata oranından etkilenir.** Translate-train, eğitim verisi
 güncellenmedikçe bir kez öder. Saniyede bin istek translate-train'i cazip
-kılabilir, ama tek başına üstünlüğünü kanıtlamaz: beklenen trafiği, tekrar
-eden girdileri, önbelleği, eğitim güncelleme sıklığını, çeviri birim maliyetini
-ve görev başarımını birlikte karşılaştırın.
+kılabilir, ama tek başına üstünlüğünü kanıtlamaz. Beklenen trafiği, tekrar
+eden girdileri, önbelleği, eğitim güncelleme sıklığını, çeviri birim
+maliyetini ve görev başarımını birlikte karşılaştırın.
 
 Pratikte kararı veren iki husus daha:
 
 1. **MT'niz hangi yönde daha iyi?** İki yön simetrik değildir. Varsaymadan önce
    ikisini de ölçün.
-2. **Görev ne?** Translate-test yüzey biçimine bağlı görevleri zorlaştırır —
-   @sec-dizi-etiketleme'ün span ofsetleri çeviride doğrudan korunmaz,
-   dolayısıyla bilgi çıkarma, tahmin edilen span'leri bir kelime hizalaması
-   üzerinden özgün Türkçe ofsetlere geri eşleyen ek bir adım ister; o adım da
+2. **Görev ne?** Translate-test yüzey biçimine bağlı görevleri zorlaştırır.
+   @sec-dizi-etiketleme'teki span ofsetleri çeviride doğrudan korunmaz; bu
+   yüzden bilgi çıkarma, tahmin edilen span'leri bir kelime hizalaması
+   üzerinden özgün Türkçe ofsetlere geri eşleyen ek bir adım ister. O adım da
    kendi hatalarını ekler. Doğrudan Türkçe bir model bu adımı atlayabilir.
-   Belge sınıflandırma bundan görece az etkilenir.
+   Yönlendirme gibi belge sınıflandırma görevleri bundan görece az etkilenir.
 
-@sec-turkce-nlp tablonun üçüncü satırını Türkçe için ölçüyor — aynı görevde
-çok dilli bir modele karşı tek dilli bir Türkçe model — ve genel bir hüküm
-değil, bir protokol çıkarıyor.
+@sec-turkce-nlp tablonun üçüncü satırını Türkçe için ölçüyor (aynı görevde çok
+dilli bir modele karşı tek dilli bir Türkçe model) ve genel bir hüküm yerine
+bir protokol çıkarıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Translate-train ve translate-test bu kitapta ölçülmüyor; bu bölümün katkısı
-  mekanizma ve aritmetik, yukarıdaki yönergeler de ölçüm değil.
+- Translate-train ve translate-test bu kitapta ölçülmüyor; bu kısmın katkısı
+  mekanizma ve aritmetik, yukarıdaki yönergeler de ölçüm sayılmaz.
 - Üç hattı aynı bağımsız Türkçe test kümesinde karşılaştırın ve çeviri
   hatalarıyla model hatalarını ayrı etiketleyin. Translate-test'i kendi
-  görevinizde 7. alıştırmayla ölçebilirsiniz; translate-train için aynı
+  görevinizde 9. alıştırmayla ölçebilirsiniz. Translate-train için aynı
   görevin eğitim verisini çevirip bir model eğitin ve onu aynı Türkçe test
   kümesinde translate-test sonucuyla karşılaştırın.
 :::
 
+## Bu uygulama için araç seçimi {#sec-makine-cevirisi-araclar}
+
+Bu bölümdeki ölçümler aşağıdaki yazılımla tek bir dizüstü bilgisayarda
+çalıştı. Paket sürümleri tek başına yetmez: iki Marian checkpoint'inin
+(`Helsinki-NLP/opus-mt-tc-big-tr-en` ve `-en-tr`) revizyonları, Qwen model
+digest'i ve nicemleme kaydı, üretim parametreleri, `sacrebleu` imzaları, cümle
+seçimi ve donanım modeli de gerekir. Bunların bir kısmı bu sayfada verilmiyor.
+
+| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+|:--|:--|:--|
+| `sacrebleu` | 2.6.0 | BLEU, chrF ve en az onlar kadar önemlisi: test kümesini indirmek ve adı ile sürümüyle kesin olarak belirlemek |
+| `transformers` | 5.15.1 | Marian modeli ve @sec-makine-cevirisi-cozumleme'teki her kod çözme ayarı |
+| `torch` | 2.13.0 | üzerinde çalıştığı MPS arka ucu |
+| `ollama` | 0.24.0 | birebir karşılaştırma için `qwen3.5:9b`'yi varsayılan nicemlemesi `Q4_K_M` ile sunmak (llama.cpp'nin, ağırlıkların çoğunu 4 bitle, bir kısmını daha yüksek hassasiyetle tutan karışık nicemleme biçimi) |
+
+: Bu sayıların elde edildiği yazılım yığını. Python 3.14.5, Apple Silicon {tbl-colwidths="[22,16,62]"}
+
+Bu bölümün deneylerinde eksik kalan üç şey var: nöral bir metrik, üretime
+yakın bir gecikme ölçümü ve eski sonuçlarla karşılaştırılabilirlik. Her biri
+için bir araç yeter:
+
+| kütüphane | denetlenen sürüm | bu bölümdeki hangi eksiği kapatır |
+|:--|:--|:--|
+| [`unbabel-comet`](https://github.com/Unbabel/COMET) | 2.2.7 | tablolara COMET sütunu eklemek; bir GPU (CPU'da da çalışır, ama yavaş) ve model indirmesi ister |
+| [`ctranslate2`](https://github.com/OpenNMT/CTranslate2) | 4.8.1 | Marian modelini int8 nicemlemeyle sunmak; hızlanması bu kurulumda ölçülmedi, LLM karşılaştırmasındaki saniyeleri kendi donanımınızda yeniden ölçün |
+| `sacremoses`, `nltk` | 0.2.0, 3.10.3 | eski MT sonuçlarını yeniden üretirken Moses tokenizer'ı; `nltk`'nin kendi BLEU'su ayarlar eşitlenmeden `sacrebleu`'nunkiyle karşılaştırılamaz, Post'un makalesinin [-@post2018call] neden yazıldığının canlı bir örneği |
+
+: Eksik ölçümler için araçlar; sürümler Ekim 2026'da denetlendi, bağlantılar Aralık 2026'da doğrulandı {tbl-colwidths="[22,16,62]"}
+
+Kurduğunuz sürümü `pip show` ile ve metrik ayarlarını imza olarak kaydedin;
+tablolarınız ancak o zaman başka bir koşuyla karşılaştırılabilir.
+
+## Lab: bir Türkçe–İngilizce hattı kurun ve değerlendirin {#sec-makine-cevirisi-lab}
+
+Metniniz olan bir alan seçin: ürün açıklamaları, kargo bildirimleri, müşteri
+destek mesajları, seyahat duyuruları ya da kendi belgeleriniz. Yaklaşık 100
+kaynak cümleye ihtiyacınız var. Bunlardan en az 30'unu, her iki yön için insan
+referansı ve kaynak kimliği taşıyan paralel çiftler hâlinde, model ayarı için
+kullanılmayacak kilitli bir test kümesi olarak ayırın. O referansları
+kendiniz üretmek labın parçası; daha güvenilir bir sıralama için örneklemi
+büyütün.
+
+### Adım 1: her şeyden önce test kümesini adlandırın
+
+Hangi cümlelerde değerlendirme yaptığınızı ve nereden geldiklerini yazın. Açık
+bir küme kullanıyorsanız `sacrebleu`'nun adlandırdığı gibi adlandırın. Test
+kümesinin adını, sürümünü, cümle kimliklerini, seçim kuralını ve referansların
+nasıl üretildiğini kaydedin; sonuçları yeniden üretmenin temeli bu kayıt.
+
+### Adım 2: özel bir modelle iki yönde çevirin
+
+`opus-mt-tc-big-tr-en` ve `-en-tr`, beam 4, her yönde aynı sabit test
+çiftleriyle. BLEU'yu ve chrF'i raporlarken **`sacrebleu` imzasını tablonun
+altına aynen yapıştırın** (ör.
+`nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.6.0`). İmzasız bir
+puan teslim edilmiş sayılmaz. Batch boyutunu ve cümle başına gecikme
+dağılımını kaydedin. İki yönün puanları büyük olasılıkla farklı çıkacak; bunu
+doğrudan bir zorluk sırası gibi değil, her dildeki çıktı örnekleri ve insan
+hata etiketleriyle yorumlayın (@sec-makine-cevirisi-turkce token asimetrisini
+tartışıyor).
+
+### Adım 3: aynı cümleleri bir LLM'le çevirin
+
+Prompt'u, sözlük sürümünü, sıcaklık/top-p/top-k ayarlarını, düşünme kipini,
+model digest'ini ve çıktı son işleme kuralını kaydedin. Sözlüğü prompt'a
+koyuyorsanız özel modelde de kısıtlı terminoloji koşulunu ayrı bir satırda
+değerlendirin; yoksa karşılaştırma adil olmaz. Cümle başına saniye ve token
+sayısını kaydedin; maliyet argümanı burada kuruluyor.
+
+### Adım 4: sağlama kontrolü
+
+*Çevrilmemiş kaynağı* referansa göre bir sağlama tabanı olarak puanlayın.
+Paylaşılan özel adlar ve sayılar yüzünden sıfır çıkması beklenmez (bu bölümde
+2 BLEU civarı). Beklenmedik derecede yüksekse birkaç örneği, dil yönünü ve
+referans hizasını elle denetleyin.
+
+### Adım 5: kod çözme ayarlarını tarayın
+
+Ayarları ayrı geliştirme çiftlerinde tarayın: beam 1, 4, 16 ve 0,7 sıcaklıkta
+örnekleme (birden çok tohumla). BLEU'yu cümle başına saniyeye karşı çizin.
+@sec-makine-cevirisi-cozumleme'teki tabloyu kendi verinizde yeniden
+üretiyorsunuz ve soru *sizin* eğrinizin nerede düzleştiği. Komşu ayarlar
+arasındaki farkları aynı alt başlıktaki `--paired-bs` komutuyla test edin.
+Nihai BLEU/chrF'i ve eşleştirilmiş aralığı yalnızca bir kez, kilitli test
+kümesinde hesaplayın; küçük bir örneklemde aralık geniş çıkabilir.
+
+### Adım 6: yirmi çıktı okuyun
+
+Yirmi çifti sistem puanlarını görmeden rastgele seçin, sistem adlarını gizleyin
+ve kaynağın yanında okuyun. Her farkı *yalnız yüzey farkı* ya da *kritik anlam
+farkı* diye işaretleyin; kritik olanlara doğruluk, akıcılık ya da terminoloji
+etiketi verin. Sonra sizin sıralamanızla cümle BLEU'sunun (yumuşatma ayarını
+kaydederek) ayrıştığı bir cümle bulun ve hangisinin neden yanlış olduğunu
+yazın. Tek bir uyuşmazlığı genel bir sıralama kanıtı saymayın.
+
+### Adım 7: kodları, sayıları, olumsuzluğu ve terminolojiyi ölçün
+
+*Kod, sayı ve olumsuzluk koruması* başlığındaki kuralları kendi verinize
+uyarlayın ve her sistem için kaç çevirinin işaretlendiğini sayın. İşaretlenen
+ve işaretlenmeyen örneklerden birkaçını elle kontrol edip kuralların kaçırdığı
+ve yanlış alarm verdiği durumları yazın. Sözlüğünüz varsa paydaya yalnızca
+kaynakta terimin geçtiği ve sözlük kuralının uygulandığı örnekleri alın. Doğru
+hedef terimin çekimli biçimlerini ve onaylı eşanlamlıları doğru sayın; yanlış
+anlamlı kullanımları ayrı bir hata olarak etiketleyin. Gerçek bir
+yerelleştirme projesinde bu sayılar çok önemlidir ve genel metrikler onları
+doğrudan hedeflemez.
+
+### Neyi teslim edeceksiniz
+
+Yön başına tam ayarlarıyla BLEU/chrF'i, **imza satırlarını**, örneklem
+büyüklüğünü ve belirsizliği, p50/p95 gecikmeyi, throughput'u, terminoloji
+uyumunu, kod/olumsuzluk kontrolünün işaret oranını ve hata örneklerini veren
+tek bir tablo. Buna yirmi cümlelik okuma, bulduğunuz uyuşmazlık ve hangi
+sistemi yayına alacağınıza dair, hedef trafiğe ve kabul edilebilir kritik hata
+oranına dayanan bir paragraf eşlik etsin.
+
 ## Sezgi kontrolleri {#sec-makine-cevirisi-sezgi}
 
-Her birini açmadan önce cevaplayın. İlk beşi bu bölümün ölçümlerle ele aldığı
-sorular — cevaplar o ölçümlerin kapsamıyla sınırlı —; altıncısını ise aritmetik
-ve deneyim ele alıyor.
+Her kutuyu açmadan önce kararınızı bir cümleyle yazın. İlk ikisi açılıştaki
+temsilî örneğe, sonraki beşi bu bölümün WMT16 ölçümlerine dayanıyor; cevaplar
+o ölçümlerin kapsamıyla sınırlı. Sonuncusu aritmetik ve deneyimle cevaplanıyor.
 
 ::: {.callout-note collapse="true"}
-## 1. Türkçe sisteminiz 23, Almanca sisteminiz 34 BLEU alıyor. Türkçe daha mı zor?
+## 1. İki çeviri arasında yalnız üç harf fark var. Bu küçük bir hata mı?
+
+Olabilir de olmayabilir de; karakter farkı anlamı puanlamaz. *durmayacak* ile
+*duracak* arasındaki üç harf (*m*, *a*, *y*) olumsuzluğu taşıyor ve anlamı
+tersine çeviriyor. *durmayacak* ile *durmadan geçecek* arasındaki on harflik
+fark ise anlamı koruyor. Bir farkın kritik olup olmadığına insan notu ya da
+hedefe yönelik bir kontrol karar verir.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Bir cümlenin BLEU'su 100'den 35'e düştü. Test kümesinin BLEU'su ne kadar düşer?
+
+Bunu tek cümleden söyleyemezsiniz. Derlem BLEU'su cümle puanlarının ortalaması
+değildir; n-gram sayımları bütün cümleler üzerinde toplanır ve formül bir kez
+uygulanır. Temsilî denemede aynı hata tek cümlelik derlemde 64,64, beş
+cümlelik iki derlemde 6,40 ve 7,64 puan kaybettirdi. Bin cümlelik bir kümede
+etkisi daha da küçülür. Tersine, derlem puanındaki küçük bir oynama tek bir
+kritik hatayı gizleyebilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Türkçe sisteminiz 23, Almanca sisteminiz 34 BLEU alıyor. Türkçe daha mı zor?
 
 Bunu çıkaramazsınız. Bu bölümde aynı içerik için İngilizcenin %29 daha fazla
 kelime token'ı kullandığı görüldü; bu, kelime n-gram metriğinin iki dilde
@@ -1146,347 +1920,527 @@ karşılaştırın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Sohbet hattınızdaki sıcaklığı çeviri hattınıza kopyalıyorsunuz. Ne olur?
+## 4. Sohbet hattınızdaki sıcaklığı çeviri hattınıza kopyalıyorsunuz. Ne olur?
 
-Sohbetlerde sık görülen 1,0 sıcaklıkta puan yarıdan fazla düşer (0,7'de
-yaklaşık dört puan). Aynı model ve cümlelerde ölçüldü: beam-4 **30,17**
-BLEU alıyor, 1,0 sıcaklıkla örnekleme **14,34**. Bu, BLEU'da büyük bir düşüş;
-çeviri kalitesinin yarıya indiğini gösteren bir ölçüm değil.
+Bu ölçümde, sohbetlerde sık görülen 1,0 sıcaklıkta puan yarıdan fazla düştü
+(0,7'de yaklaşık dört puan). Aynı model ve cümlelerde beam-4 **30,17** BLEU
+alıyor, 1,0 sıcaklıkla örnekleme **14,34**. Bu, BLEU'da büyük bir düşüş;
+çeviri kalitesinin yarıya indiğini gösteren bir ölçüm sayılmaz.
 
 Çeviride geçerli pek çok karşılık vardır, ama burada sistemden çeşitlilik
 istemiyorsunuz; modelin en yüksek puanladığı diziyi istiyorsunuz. Bu, kaliteyle
-değil model olasılığıyla ilgili bir ifadedir. Beam search de o diziyi bulmak için
-kesin bir arama değil, sezgisel bir yöntemdir. Örnekleme ise bilerek çeşitlilik
-katar; daha kötü bir token çekme olasılığı da cümle boyunca birikir. Sohbet
-yanıtını doğal kılan ayar, bu modelin ilk 500 cümlesinde raporlanan tek koşuda
-beam-4'ün 15,83 BLEU altında kaldı. Genellemeden önce tohum tekrarı, çıktı
-okuması ve farklı çeviri türlerinde denetim gerekir; kod çözmeyi gerçekten
-devreye alacağınız görev üzerinde değerlendirin.
+değil model olasılığıyla ilgili bir ifadedir ve ışın araması o diziyi bulmak
+için kesin bir yöntem değil, sezgisel bir aramadır. Örnekleme ise bilerek
+çeşitlilik katar; daha kötü bir token çekme olasılığı da cümle boyunca
+birikir. Sohbet yanıtını doğal kılan ayar, bu modelin ilk 500 cümlesindeki tek
+koşuda beam-4'ün 15,83 BLEU altında kaldı. Genellemeden önce tohum tekrarı,
+çıktı okuması ve farklı çeviri türlerinde denetim gerekir; kod çözmeyi
+gerçekten devreye alacağınız görev üzerinde değerlendirin.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Daha geniş bir beam buna değer mi?
+## 5. Daha geniş bir ışın buna değer mi?
 
 4'ten sonrası neredeyse hiç. Bu modelde beam 1'den beam 2'ye geçmek +0,61 BLEU
-kazandırıyor; beam 2'den ta beam 64'e gitmek yedi kat hesaplama karşılığında
+kazandırıyor; beam 2'den beam 64'e gitmek yedi kat hesaplama karşılığında
 yalnızca +0,57 daha kazandırıyor.
 
-Yaygın kanıyı da tekrarlamadan önce kontrol edin: kalitenin büyük beam
-genişliklerinde *bozulduğu* "beam search laneti" burada hiç görünmüyor — BLEU
+Yaygın kanıyı tekrarlamadan önce kontrol edin: kalitenin büyük ışın
+genişliklerinde *bozulduğu* "beam search laneti" burada görünmüyor. BLEU
 64'e kadar monoton biçimde yükseliyor ve uzunluk oranı sabit kalıyor. Olası bir
-sebep (bir hipotez) model değil kod çözücü: `generate()` bir beam'in puanını varsayılan
-olarak uzunluğuna göre normalleştiriyor — `length_penalty=1.0` — ve bu,
-Murray ve Chiang'ın [-@murray2018correcting] incelediği, lanetin arkasındaki uzunluk yanlılığına
-karşı kullanılan standart düzeltmelerden biridir (modelin `generation_config`
-dosyası etkin değeri değiştirebilir; onu belgeleyin). Laneti gerçekten aramak istiyorsanız bu normalleştirmeyi kapatın
-(`length_penalty=0.0`) ve beam'i yeniden tarayın. Ayrıca yükselişler o kadar
-küçük ki hiçbiri anlamlılık açısından test edilmedi; yani "monoton biçimde
-yükseliyor" ifadesi yalnızca nokta kestirimlerini tarif ediyor — belirsizliği
-eşleştirilmiş bir testle ölçün.
+sebep (bir hipotez) modelde değil kod çözücü ayarında: `generate()` bir ışının
+puanını varsayılan olarak uzunluğuna göre normalleştiriyor
+(`length_penalty=1.0`). Bu, Murray ve Chiang'ın [-@murray2018correcting]
+incelediği uzunluk yanlılığına karşı kullanılan standart düzeltmelerden
+biridir; modelin `generation_config` dosyası etkin değeri değiştirebilir,
+onu belgeleyin. Laneti gerçekten aramak istiyorsanız bu normalleştirmeyi
+kapatın (`length_penalty=0.0`) ve ışın genişliğini yeniden tarayın. Ayrıca
+yükselişler o kadar küçük ki hiçbiri anlamlılık açısından test edilmedi;
+"monoton biçimde yükseliyor" yalnızca nokta kestirimlerini tarif ediyor.
+Belirsizliği eşleştirilmiş bir testle ölçün.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Uzunluk cezasını ayarladıktan sonra BLEU'nuz 1,2 puan arttı. Sistem düzeldi mi?
+## 6. Uzunluk cezasını ayarladıktan sonra BLEU'nuz 1,2 puan arttı. Sistem düzeldi mi?
 
 Muhtemelen hayır. Uzunluk cezasını 0,2'den 2,0'a taramak BLEU'yu 1,26 puan,
 chrF'i 0,09 puan oynatıyor; çıktı uzunluk oranı ise 1,007'den 1,041'e gidiyor.
 
 BLEU, kaç kelime ürettiğinize kısalık cezası ve precision paydası üzerinden
 tepki verir; bu taramada oran hep 1'in üstünde olduğu için kısalık cezası devre
-dışı. Oynayan şey değişen çıktıların n-gram sayımları — eşleşenler de toplamlar
-da; kaynağı görmek için her n-gram derecesinde ikisini karşılaştırın. Ayarı BLEU'ya göre yapmak çıktı
-uzunluğunu referansa doğru çeker; çıktısı referanstan uzun olan bu sistemi
-biraz daha kısa çıktıya iter. Bir
-değişiklik BLEU'yu oynatıp chrF'i sabit bırakıyorsa, bunu iyileşme saymadan önce
-bir metrik yapaylığından şüphelenin; chrF'in sabit kalması da tek başına kalite
-eşitliği göstermez. Hangisinin geçerli olduğunu
-çıktıları okuyarak anlayın.
+dışı. Oynayan şey değişen çıktıların n-gram sayımları, eşleşenler de toplamlar
+da; kaynağı görmek için her n-gram derecesinde ikisini karşılaştırın. Ayarı
+BLEU'ya göre yapmak çıktı uzunluğunu referansa doğru çeker; çıktısı
+referanstan uzun olan bu sistemi biraz daha kısa çıktıya iter. Bir
+değişiklik BLEU'yu oynatıp chrF'i sabit bırakıyorsa, bunu iyileşme
+saymadan önce bir metrik yapaylığından şüphelenin; chrF'in sabit kalması da tek
+başına kalite eşitliği göstermez. Hangisinin geçerli olduğunu çıktıları
+okuyarak anlayın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. 9B'lik bir LLM mi, 237M'lik özel bir model mi?
+## 7. 9B'lik bir LLM mi, 237M'lik özel bir model mi?
 
 Birebir aynı cümlelerde ölçüldü: bu cümle düzeyi kurulumda özel model iki
 metrikte daha yüksek puan (İngilizceye 3, Türkçeye 6 BLEU) ve daha kısa cümle
 süresi (41–164 kat) verdi.
 
-Benchmark'ın ifade edemediği bir şeye ihtiyacınız olduğunda LLM'e başvurun: zamirler
-ve üslup için belge bağlamı, prompt'ta bir sözlük, kimsenin model yayımlamadığı
-bir dil çifti. Bunlar gerçek ihtiyaçlar olabilir ama bu tablo onları sınamıyor —
-WMT birbirinden bağımsız cümlelerin listesidir; iki yaklaşımı bu gereksinimler
-için ayrı, görev odaklı bir testle karşılaştırın.
+Benchmark'ın ifade edemediği bir şeye ihtiyacınız olduğunda LLM'e başvurun:
+zamirler ve üslup için belge bağlamı, prompt'ta bir sözlük, kimsenin model
+yayımlamadığı bir dil çifti. Bunlar gerçek ihtiyaçlar olabilir, ama bu tablo
+onları sınamıyor; WMT birbirinden bağımsız cümlelerin listesidir. İki
+yaklaşımı bu gereksinimler için ayrı, görev odaklı bir testle karşılaştırın.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Translate-train mi, translate-test mi?
+## 8. Translate-train mi, translate-test mi?
 
 Translate-test her yeni girdiye bir çeviri adımı ekler; görev açısından kritik
-çeviri hataları tahmini bozabilir. Translate-train gürültüyü eğitim verisine
-taşır ve maliyetini veri güncellendiğinde yeniden öder. İkisini aynı Türkçe
-görev testinde karşılaştırın.
+çeviri hataları, örneğin kaybolan bir olumsuzluk, tahmini bozabilir.
+Translate-train gürültüyü eğitim verisine taşır ve maliyetini veri
+güncellendiğinde yeniden öder. İkisini aynı Türkçe görev testinde
+karşılaştırın.
 
-Gerisine iki şey karar verir: MT'nizin gerçekte hangi yönde daha iyi olduğu —
-ölçün, simetrik değiller — ve görevinizin yüzey biçimine bağlı olup olmadığı.
+Gerisine iki şey karar verir: MT'nizin gerçekte hangi yönde daha iyi olduğu
+(ölçün, simetrik değiller) ve görevinizin yüzey biçimine bağlı olup olmadığı.
 Span çıkarma, ek bir hizalama adımı olmadan translate-test'e dayanamaz, çünkü
 ofsetler çeviriye aktarılmaz. Belge sınıflandırma ise görece iyi dayanır.
 :::
 
 ## Mülakat soruları {#sec-makine-cevirisi-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Aşağıdakiler bu
-kitabın baştan sona kullandığı iki kamuya açık mülakat hazırlık kaynağında
-tekrar tekrar geçen sorular: Chip Huyen'in
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır; açık bir kaynaktan uyarlananlar
+kutunun içinde belirtilir. Kitap boyunca hazırlık kaynağı olarak Chip Huyen'in
 [*Introduction to Machine Learning Interviews*](https://huyenchip.com/ml-interviews-book/)
 kitabı [@huyen2021interviews] ve
-[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu. Bunlara
-bu bölümün ölçümlerinin cevaplanabilir kıldığı sorular da ekleniyor. Belirli
-bir şirketin bu soruları sorduğunu iddia etmiyoruz.
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu
+öneriliyor. Belirli bir şirketin bu soruları sorduğunu iddia etmiyoruz.
+
+::: {.callout-note collapse="true"}
+## 1. Attention'ın erken gelişiminde çeviri neden bu kadar önemliydi? Önce tren duyurusuyla anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Bir mekanizmayı formülden önce, çözdüğü sorunla ve
+gündelik bir örnekle anlatabilmek.
+
+**İdeal cevap.** *The train will not stop in Ankara* cümlesini çeviren bir
+model *durmayacak* yazarken *will*, *not* ve *stop* kelimelerine aynı anda
+bakmak zorunda. 2014'ün kodlayıcı–kod çözücü RNN'i bütün kaynağı tek bir sabit
+uzunlukta vektöre sıkıştırıyordu; kod çözücü *not* kelimesine dönüp bakamıyordu
+ve cümleler uzadıkça kalite düşüyordu. Bahdanau türü attention, kod çözücünün
+her adımda kodlayıcının bütün konumları üzerinde ağırlıklı bir bağlam
+kurmasına izin verdi. Çeviride hedef öğeler çoğu zaman kaynağın belirli
+bölgelerine dayandığı için bu iyi bir arayüz oldu; Transformer bu fikri
+tekrarlamasız bir mimariye taşıdı.
+
+**Sık yapılan hata.** Attention ağırlıklarını kesin bir kelime hizalaması ya
+da kararın nedensel açıklaması saymak. Ağırlıklar bazı örneklerde hizalamaya
+benzer, ama ekler ve yeniden sıralama bire bir olmayan karşılıklar üretir.
+
+**Takip sorusu.** Uzun cümlelerdeki darboğaz yalnızca tek vektör müydü?
+*Hayır, olası darboğazlardan biriydi; RNN'de uzak bağımlılıkları öğrenmek de
+zordu. Attention ikisini de hafifletti.*
+
+**Gerçek hayatta.** Çeviri kalite kontrolünde hizalama hâlâ kullanılır:
+hangi kaynak kelimenin hangi hedef kelimeye gittiğini görmek, terim
+denetimini hızlandırır.
 :::
 
-### Görevi anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. BLEU gerçekte neyi hesaplar; artıları ve eksileri neler? · *Başlangıç · kavramsal*
 
-**S: Attention'ın erken gelişiminde çeviri neden bu kadar önemliydi?**
+**Ölçülen yetkinlik.** Bir metriği tanımından hesaplayabilmek ve neyi
+göremediğini somut olarak söyleyebilmek.
 
-Çünkü encoder-decoder RNN bütün kaynağı tek bir sabit uzunlukta vektöre
-sıkıştırıyordu ve çeviride cümleler uzadıkça kalite düşüyordu; tek sabit vektör
-olası darboğazlardan biriydi. Bahdanau türü attention, her hedef adımında
-encoder'ın kaynak konumları üzerinde ağırlıklı bir bağlam kurar ve tek sabit
-vektöre bağımlılığı azaltır. *Neden uyduğunu* da söyleyin: çeviride hedef
-öğeler çoğu zaman kaynağın belirli bölgelerine dayanır, bu yüzden ağırlığını
-oraya yoğunlaştırabilen bir ortalama iyi bir arayüzdür. Bu ağırlıklar bazı
-örneklerde hizalamaya benzese de bire bir kelime kökeni ya da nedensel bir
-açıklama sayılmaz — derin bir dil modelinde ise bu okuma hiç kendiliğinden
-geçerli değildir.
+**İdeal cevap.** n = 1'den 4'e kırpılmış n-gram precision, bunların
+geometrik ortalaması ve bir kısalık cezası. Bir test kümesinde sayımlar formül
+uygulanmadan önce bütün cümleler üzerinde toplanır; sıfır eşleşmede
+yumuşatma, tokenleştirme ve büyük-küçük harf ayarları puanı değiştirir.
+Artıları: ucuz, hızlı, yıllardır kullanıldığı için karşılaştırılabilir (imza
+verilirse). Eksileri: farklı kelimelerle kurulmuş doğru çeviriyi, meşru
+yeniden sıralamayı ve kısmen doğru kelimeleri cezalandırır; bir eki kaybeden
+kritik hatayı ise az cezalandırabilir. Bölümde öbeği taşıyan doğru bir
+İngilizce çeviri 50,27 aldı; olumsuzluğu kaybeden temsilî Türkçe çeviri,
+anlamı doğru bir çeviriden yüksek puan aldı.
 
-**S: BLEU gerçekte neyi hesaplar?**
+**Sık yapılan hata.** Derlem BLEU'sunu cümle BLEU'larının ortalaması sanmak
+ya da imzasız bir puanı başka bir makaledeki puanla karşılaştırmak.
 
-n = 1'den 4'e kırpılmış n-gram precision, geometrik ortalama, çarpı kısalık
-cezası. Bir örneği elle hesaplayabilmeli ve bir test kümesinde sayımların
-formül uygulanmadan önce cümleler üzerinde toplandığını söyleyebilmelisiniz;
-sıfır eşleşmede smoothing ve tokenization ayarlarının puanı değiştirdiğini de.
-Sonra göremediklerini söyleyin: farklı kelimelerle kurulmuş her doğru çeviri,
-meşru bir yeniden sıralama ile yanlış bir sıralama arasındaki fark ve —
-varsayılan olarak — büyük-küçük harfte farklılaşan her şey. Bir öbeği taşıyan
-doğru bir İngilizce çeviri, bölümdeki önceden ayrılmış ve harfe duyarlı
-örnekte 50,27 alıyor.
+**Takip sorusu.** Kırpma olmasaydı ne olurdu? *Referanstaki bir kelimeyi
+tekrar tekrar yazan aday, örneğin "the the the the", kusursuz unigram
+precision alırdı.*
 
-**S: Ne zaman BLEU raporlamazsınız?**
+**Gerçek hayatta.** Önceki çalışmalarla karşılaştırma için BLEU'yu imzasıyla
+verirsiniz; ürün kararını ise chrF, nöral metrik ve insan değerlendirmesiyle
+birlikte verirsiniz.
 
-Önceki MT çalışmalarıyla karşılaştırma yapıyorsanız BLEU'yu tam imzasıyla verin.
-Ürün kararında ise hedef alana uygun chrF, nöral kalite kestirimi,
-terminoloji ve insan değerlendirmesi daha önemli olabilir; asıl soru onun
-*yanında* ne raporladığınızdır. Morfolojik olarak zengin
-bir hedef için chrF, çünkü gövdesi doğru ama eki yanlış bir kelimeye kısmi puan
-verir. Ayrıca bir nöral metrik, çünkü anlama ailenin diğer üyelerinden daha
-yakındır — gerçi onu da kusursuz görmez. Hiçbirini tek başına kalitenin yerine
-koymayın; sistemleri yalnızca BLEU'ya göre sıralamak da bir hatadır.
+**Kaynak.** Uyarlandı: [Huyen, *Introduction to Machine Learning
+Interviews*, 8.2.1, soru 10](https://huyenchip.com/ml-interviews-book/contents/8.2.1-natural-language-processing.html).
+:::
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 3. Bir çeviri referanstan yalnız üç harfle ayrılıyor ve yüksek puan alıyor. Yayına alır mısınız? · *Başlangıç · senaryo*
 
-**S: Model yükseltmesinden sonra MT kaliteniz düştü ama yalnızca bir müşteride.
-Hatayı bulun.**
+**Ölçülen yetkinlik.** Yüzey örtüşmesi ile anlam korumasını ayırabilmek.
 
-Önce yalnızca o müşteride değişen girdileri, model sürümünü, dil yönünü ve hata
-örneklerini karşılaştırın; alan kayması, biçim bozulması ya da veri hattı da
-sebep olabilir. Güçlü bir hipotez terminoloji: müşterinin kurum içi terimlerinin
-çevirisi, onlar farkında olmadan değişmiş olabilir. Derlem düzeyinde bir referans metriği bunu ortaya çıkarmaz, çünkü iki
-kelime de geçerli çeviridir ve fark test kümesi genelinde yuvarlama hatası
-kadardır. İlkesel olarak
-görünmez değil: onların sözlüğünden kurulmuş terim odaklı bir test kümesi ya da
-terminoloji hata kategorisi olan bir MQM bunu doğrudan görür. Göremeyecek olan,
-zaten koşturduğunuz toplam BLEU'dur. Doğrudan ölçün: sözlükteki uygulanabilir
-terimlerde uyumu ölçün. Düzeltmeyi hatanın türüne göre seçin; terminoloji ise
-çoğu zaman yeniden eğitmeden, kod çözmede veya prompt'ta düzeltilebilir.
+**İdeal cevap.** Önce o üç harfin ne taşıdığına bakarım. *durmayacak* yerine
+*duracak* yazan bir çeviri üç harf farkla anlamı tersine çevirir. Karakter ya
+da kelime örtüşmesi bu farkı puanlamaz; bölümün temsilî örneğinde bu çeviri,
+anlamı doğru ama kelimeleri farklı bir çeviriden hem BLEU'da hem chrF'te
+yüksek puan aldı. Olumsuzluk, sayı, tarih, kod ve özel adlar için hedefe
+yönelik kontroller ve örnek okuma olmadan yayına almam.
 
-**S: 40 dil çifti için çeviri gerekiyor ve bir bütçeniz var.**
+**Sık yapılan hata.** Küçük karakter farkını küçük hata, büyük farkı büyük
+hata saymak.
 
-Yönlendirin. Var olduğu ve hacmin gerekçelendirdiği her çift için özel bir model,
-uzun kuyruk ile bağlam veya terminoloji kontrolü gereken belgeler için bir LLM.
-Bu ayrımda maliyet önemli: bu ölçümde İngilizceye beam-4 özel modelin cümle
-süresi LLM'inkinden yaklaşık 45 kat kısa (0,024'e karşı 1,088 saniye). Ama
-makine sayısını tek cümle gecikmesinden çıkaramazsınız; her yönde kaliteyi ve
-gerçek trafikte throughput'u, p95 gecikmeyi, belleği ve maliyeti ölçerek
-yönlendirmeyi tasarlayın.
-Ayrıca iki yönü ayrı ölçeceğinizi söyleyin, çünkü simetrik değiller — aynı
-model ailesi ve derlemde Türkçeden 32,33'e karşı Türkçeye 23,13.
+**Takip sorusu.** Bu tür hataları otomatik nasıl yakalarsınız? *Kaynaktaki
+olumsuzluk ve kodların çeviride de bulunduğunu sınayan basit kurallarla
+başlarım; kaçırdıkları ve yanlış alarmları elle sayarım.*
 
-**S: Paralel verisi olmayan bir alan için MT'yi nasıl kurarsınız?**
+**Gerçek hayatta.** Destek mesajlarında kaybolan bir *yok*, talebin yanlış
+kapanmasına yol açabilir; bu maliyeti derlem puanı göstermez.
+:::
 
-Tek dilli hedef metin varsa geri çeviri bir aday. Neden işe yarayabildiğini de söyleyebilmelisiniz: kaba bir ters yön
-sistemi eğitin, tek dilli *hedef* metninizi onunla kaynağa çevirin ve sentetik
-taraf girdi olacak şekilde o çiftlerle eğitin. Gürültülü yarı, modelin
-hatalara dayanıklı olması beklenen girdi tarafındadır. İnsan elinden çıkan temiz yarı ise
-çıktı tarafındadır; model ne yazacağını orada öğreniyor — ama sentetik kaynağın
-hataları yine zarar verebilir, bu yüzden gerçek bir alan içi testte ölçün.
-Ardından bir çeviri belleğinde gerçek alan içi çiftler bulmayı deneyin ve
-onları sentetik verinin yanında, ayrı ve birleşik koşullarda karşılaştırın.
+::: {.callout-note collapse="true"}
+## 4. Ürün kararı için hangi metrikleri raporlarsınız; BLEU'yu ne zaman tek başına vermezsiniz? · *Orta · ödünleşim*
 
-## 2026 alet çantası {#sec-makine-cevirisi-araclar}
+**Ölçülen yetkinlik.** Metrik seçimini amaca göre gerekçelendirmek.
 
-Bu bölümdeki her şey aşağıdaki sürümlerle tek bir dizüstü bilgisayarda çalıştı.
-Paket sürümleri tek başına yetmez: iki Marian checkpoint'inin
-(`Helsinki-NLP/opus-mt-tc-big-tr-en` ve `-en-tr`) revizyonları, Qwen model
-digest'i ve nicemleme kaydı, üretim parametreleri, `sacrebleu` imzaları, cümle
-seçimi ve donanım modeli de gerekir; bunların bir kısmı bu sayfada verilmiyor.
+**İdeal cevap.** Önceki MT çalışmalarıyla karşılaştırma yapıyorsam BLEU'yu tam
+imzasıyla veririm. Ürün kararında ise hedef alana uygun chrF, bir nöral metrik
+ya da kalite kestirimi, terminoloji ve kritik hata kontrolleri ve seçilmiş bir
+insan değerlendirmesi daha önemli. Morfolojik olarak zengin bir hedef için
+chrF, çünkü gövdesi doğru ama eki yanlış bir kelimeye kısmi puan verir. Nöral
+metrik, çünkü anlama aileden daha yakındır; ama onu da kusursuz görmem.
+Sistemleri yalnızca BLEU'ya göre sıralamam.
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
-|:--|:--|:--|
-| `sacrebleu` | 2.6.0 | BLEU, chrF ve — en az onlar kadar önemlisi — test kümesini indirmek ve adı ile sürümüyle kesin olarak belirlemek |
-| `transformers` | 5.15.1 | Marian modeli ve @sec-makine-cevirisi-cozumleme'teki her kod çözme ayarı |
-| `torch` | 2.13.0 | üzerinde çalıştığı MPS arka ucu |
-| `ollama` | 0.24.0 | birebir karşılaştırma için `qwen3.5:9b`'yi varsayılan nicemlemesi `Q4_K_M` ile sunmak (llama.cpp'nin, ağırlıkların çoğunu 4 bitle, bir kısmını daha yüksek hassasiyetle tutan karışık nicemleme biçimi) |
+**Sık yapılan hata.** Tek bir "en iyi metrik" seçip onu kaliteyle
+özdeşleştirmek.
 
-: Bu sayıların elde edildiği yazılım yığını. Python 3.14.5, Apple Silicon
-{tbl-colwidths="[22,16,62]"}
+**Takip sorusu.** İki sistem arasındaki 0,6 BLEU'luk fark anlamlı mı? *Bilmem;
+eşleştirilmiş bootstrap ile güven aralığı çıkarırım ve farkın büyüklüğünü
+Kocmi vd.'nin rehberindeki eşiklerle karşılaştırırım.*
 
-Yukarıda kullanılmayan ama bilinmesi gereken araçlar:
+**Gerçek hayatta.** WMT topluluğu artık nöral metrikleri ve insan
+değerlendirmesini öne koyuyor; BLEU geriye dönük karşılaştırma için kalıyor.
+:::
 
-| kütüphane | güncel sürüm | ne zaman kullanılır |
-|:--|:--|:--|
-| `unbabel-comet` | 2.2.7 | WMT topluluğunun artık ilk sırada raporladığı nöral metrik; bir GPU (CPU'da da çalışır, ama yavaş) ve model indirmesi ister, ikisine de değer |
-| `ctranslate2` | 4.8.1 | Marian ve benzeri modelleri int8 nicemlemeyle sunmak; hızlanması bu kurulumda ölçülmedi, kendi modelinizde kıyaslayın — yukarıdaki gecikme tablosundan sonraki bariz adım |
-| `sentencepiece` | 0.2.2 | bu modellerin üzerine kurulduğu alt kelime sözlüğü (@sec-alt-kelime) |
-| `sacremoses` | 0.2.0 | Moses tokenizer ve truecaser; eski MT sonuçlarını yeniden üretirken hâlâ gerekli |
-| `stanza` | 1.14.0 | girdiniz cümle değil belge olarak geldiğinde Türkçe için cümle bölme ve morfolojik çözümleme |
-| `nltk` | 3.10.3 | kendi BLEU'su var; ayarlar (tokenization, smoothing) eşitlenmeden `sacrebleu`'nunkiyle karşılaştırılamaz — Post'un makalesinin [-@post2018call] neden yazılmak zorunda kaldığının canlı bir örneği |
+::: {.callout-note collapse="true"}
+## 5. Yeni sürümde BLEU arttı ama müşteri şikâyetleri çoğaldı. Neye bakarsınız? · *Orta · hata ayıklama*
 
-: Daha geniş ekosistem; sürümler yazım tarihinde (Ekim 2026) denetlendi {tbl-colwidths="[22,14,64]"}
+**Ölçülen yetkinlik.** Bir metrik artışını kalite artışından ayırmak ve
+şikâyeti ölçülebilir hata türlerine indirmek.
 
-## Lab: bir Türkçe–İngilizce hattı kurun ve değerlendirin {#sec-makine-cevirisi-lab}
+**İdeal cevap.** Önce aynı test kümesi, aynı sürüm ve aynı imzayla yeniden
+ölçerim; artış ön işleme ya da tokenleştirme değişikliğinden gelebilir.
+Uzunluk oranına ve chrF'e bakarım: BLEU yalnız uzunlukla birlikte oynuyorsa
+bir yapaylık olabilir. Sonra şikâyet edilen örnekleri okuyup sayı, özel ad,
+kod ve olumsuzluk hatalarını ayrı ayrı sayarım. Bu hatalar az sayıda cümlede
+olduğu için derlem BLEU'sunda seyrelir; ayrı bir kritik hata oranı gerekir.
 
-Metniniz olan bir alan seçin — kendi belgeleriniz, alanınızdaki açık bir derlem,
-ürün açıklamaları, destek kayıtları. Yaklaşık 100 kaynak cümleye ihtiyacınız
-var; bunlardan en az 30'unu, her iki yön için insan referansı ve kaynak kimliği
-taşıyan paralel çiftler hâlinde, model ayarı için kullanılmayacak kilitli bir
-test kümesi olarak ayırın. O referansları kendiniz üretmek labın parçası; daha
-güvenilir bir sıralama için örneklemi büyütün.
+**Sık yapılan hata.** Derlem BLEU'su arttığı için şikâyetleri gürültü
+saymak.
 
-### Adım 1 — her şeyden önce test kümesini adlandırın
+**Takip sorusu.** Bunu bir daha nasıl önlersiniz? *Kritik hata kontrollerini
+ve küçük bir insan okumasını yayın kapısına eklerim; BLEU artışı tek başına
+yayın gerekçesi olmaz.*
 
-Hangi cümlelerde değerlendirme yaptığınızı ve nereden geldiklerini
-yazın. Açık bir küme kullanıyorsanız `sacrebleu`'nun adlandırdığı gibi
-adlandırın. Test kümesinin adını, sürümünü, cümle kimliklerini, seçim kuralını
-ve referansların nasıl üretildiğini kaydedin; sonuçları yeniden üretmenin temeli
-bu kayıt.
+**Gerçek hayatta.** Destek mesajındaki sipariş kodunu *TR-42*'den *TR-24*'e
+çeviren bir sürüm, derlem puanında neredeyse iz bırakmaz; ama destek ekibi
+yanlış siparişi açar.
+:::
 
-### Adım 2 — özel bir modelle çevirin, iki yönde de
+::: {.callout-note collapse="true"}
+## 6. Işın genişliğini artırmak kaliteyi garanti eder mi? · *Orta · kavramsal*
 
-`opus-mt-tc-big-tr-en` ve `-en-tr`, beam 4, her yönde aynı sabit test
-çiftleriyle. BLEU'yu **tam imzasıyla**, chrF'i ayarıyla raporlayın; batch
-boyutunu ve cümle başına gecikme dağılımını kaydedin. İki yönün puanları
-büyük olasılıkla farklı çıkacak; bunu doğrudan bir zorluk sırası gibi değil, her
-dildeki çıktı örnekleri ve insan hata etiketleriyle yorumlayın
-(@sec-makine-cevirisi-turkce token asimetrisini tartışıyor).
+**Ölçülen yetkinlik.** Arama hedefi ile kalite hedefini ayırmak.
 
-### Adım 3 — aynı cümleleri bir LLM'le çevirin
+**İdeal cevap.** Hayır. Işın araması modelin olasılığı yüksek bulduğu diziyi
+arar; insan tercihini ya da anlam doğruluğunu hedeflemez. Bölümün ölçümünde
+beam 2'den 64'e geçmek yedi kat süre karşılığında yalnızca +0,57 BLEU getirdi
+ve bu fark test edilmedi. Literatürde büyük ışınlarda kısa ve bozuk çıktılar
+da ("beam search laneti") raporlandı; bu modelde uzunluk normalleştirmesi
+yüzünden görülmemiş olabilir. Kararı aynı örneklerde insan tercihi, uzunluk
+oranı ve gecikmeyle birlikte veririm.
 
-Prompt'u, sözlük sürümünü, sıcaklık/top-p/top-k ayarlarını, düşünme kipini,
-model digest'ini ve çıktı son işleme kuralını kaydedin. Sözlüğü prompt'a
-koyuyorsanız özel modelde de kısıtlı terminoloji koşulunu ayrı bir satırda
-değerlendirin, yoksa karşılaştırma adil olmaz. Cümle başına saniye ve token
-sayısını kaydedin; maliyet argümanı burada kuruluyor.
+**Sık yapılan hata.** "Daha geniş arama, daha iyi çeviri" diye düşünmek.
 
-### Adım 4 — kontrol
+**Takip sorusu.** Model yanlış diziyi yüksek puanlıyorsa ışın araması ne
+yapar? *O yanlışı daha güvenle bulur; arama modelin hatasını düzeltmez.*
 
-*Çevrilmemiş kaynağı* referansa göre bir sağlama tabanı olarak puanlayın.
-Paylaşılan özel adlar ve sayılar yüzünden sıfır çıkması beklenmez (bu bölümde
-2 BLEU civarı). Beklenmedik derecede yüksekse birkaç örneği, dil yönünü ve
-referans hizasını elle denetleyin.
+**Gerçek hayatta.** Gecikme bütçesi dar bir hatta beam 2 ya da 4, beam 64'ten
+çoğu zaman daha iyi bir ödünleşimdir.
+:::
 
-### Adım 5 — kod çözme ayarlarını tarayın
+::: {.callout-note collapse="true"}
+## 7. Ekip sohbet sisteminin sıcaklık ayarını çeviri hattına kopyaladı ve BLEU yarıya düştü. Ne oldu? · *Orta · hata ayıklama*
 
-Ayarları ayrı geliştirme çiftlerinde tarayın: beam 1, 4, 16 ve 0,7 sıcaklıkta
-örnekleme (birden çok tohumla). BLEU'yu cümle başına saniyeye karşı çizin. @sec-makine-cevirisi-cozumleme'ün tablosunu kendi verinizde yeniden
-üretiyorsunuz ve soru *sizin* eğrinizin nerede düzleştiği. Komşu ayarlar
-arasındaki farkları @sec-makine-cevirisi-cozumleme'teki `--paired-bs` komutuyla
-test edin. Nihai BLEU/chrF'i ve eşleştirilmiş aralığı yalnızca bir kez, kilitli
-test kümesinde hesaplayın; küçük bir örneklemde aralık geniş çıkabilir.
+**Ölçülen yetkinlik.** Kod çözme ayarının görevle ilişkisini kurmak.
 
-### Adım 6 — yirmi çıktı okuyun
+**İdeal cevap.** Sohbet için seçilen 1,0 sıcaklık örnekleme yapıyor; çeviri
+ise tek ve güvenilir bir çıktı istiyor. Bölümdeki ölçümde aynı model ve aynı
+cümlelerde beam 4 30,17, 1,0 sıcaklık 14,34 BLEU aldı. Her token'da daha az
+olası bir seçenek çekme ihtimali cümle boyunca birikir. Çeviri hattında ışın
+araması ya da greedy kullanırım; kod çözme ayarını görevle birlikte
+belgelerim.
 
-Yirmi çifti sistem puanlarını görmeden rastgele seçin, sistem adlarını gizleyin
-ve kaynağın yanında okuyup doğruluk, akıcılık ve terminoloji hatalarını
-işaretleyin. Sonra sizin sıralamanızla cümle BLEU'sunun (düzleştirme ayarını
-kaydederek) ayrıştığı bir cümle bulun ve hangisinin neden yanlış olduğunu
-yazın; tek bir uyuşmazlığı genel bir sıralama kanıtı saymayın.
+**Sık yapılan hata.** Düşüşü modelin bozulmasına bağlayıp modeli yeniden
+eğitmeye kalkmak.
 
-### Adım 7 — sözlüğünüz varsa terminolojiyi ölçün
+**Takip sorusu.** BLEU'nun yarıya inmesi kalitenin yarıya inmesi mi? *Hayır;
+BLEU bir örtüşme istatistiği, oran ölçeği değil. Çıktıları okuyarak hata
+türlerini sayarım.*
 
-Paydaya yalnızca kaynakta terimin geçtiği ve sözlük kuralının uygulandığı
-örnekleri alın. Doğru hedef terimin çekimli biçimlerini ve onaylı eşanlamlıları
-doğru sayın; yanlış anlamlı kullanımları ayrı bir hata olarak etiketleyin.
-Gerçek bir yerelleştirme projesinde bu sayı çok önemlidir ve genel metrikler
-onu doğrudan hedeflemez.
+**Gerçek hayatta.** Aynı LLM hem sohbet hem çeviri işinde kullanılıyorsa iki
+iş için ayrı üretim ayarları tutulur.
+:::
 
-### Neyi teslim edeceksiniz
+::: {.callout-note collapse="true"}
+## 8. Model yükseltmesinden sonra MT kaliteniz yalnızca bir müşteride düştü. Hatayı nasıl bulursunuz? · *İleri · hata ayıklama*
 
-Yön başına tam ayarlarıyla BLEU/chrF'i, örneklem büyüklüğünü ve belirsizliği,
-p50/p95 gecikmeyi, throughput'u, terminoloji uyumunu ve hata örneklerini veren
-tek bir tablo; artı yirmi cümlelik okuma, bulduğunuz uyuşmazlık ve hangi
-sistemi yayına alacağınıza dair, hedef trafiğe ve kabul edilebilir hata oranına
-dayanan bir paragraf.
+**Ölçülen yetkinlik.** Derlem metriğinin göremediği alan özelindeki hatayı
+ayırmak.
+
+**İdeal cevap.** Önce yalnızca o müşteride değişen girdileri, model sürümünü,
+dil yönünü ve hata örneklerini karşılaştırırım; alan kayması, biçim bozulması
+ya da veri hattı da sebep olabilir. Güçlü bir hipotez terminoloji: müşterinin
+kendine özgü terimlerinin çevirisi değişmiş olabilir. Derlem düzeyinde bir
+referans metriği bunu ortaya çıkarmaz, çünkü iki kelime de geçerli çeviridir ve
+fark test kümesi genelinde yuvarlama hatası kadardır. Onların sözlüğünden
+kurulmuş terim odaklı bir test kümesi ya da terminoloji kategorisi olan bir MQM
+bunu doğrudan görür. Düzeltmeyi hatanın türüne göre seçerim; terminoloji çoğu
+zaman yeniden eğitmeden, kod çözmede ya da prompt'ta düzeltilebilir.
+
+**Sık yapılan hata.** Toplam BLEU değişmedi diye sorunu müşteriye bağlamak.
+
+**Takip sorusu.** Terim uyumunu nasıl ölçersiniz? *Paydaya yalnız terimin
+kaynakta geçtiği örnekleri alır, çekimli biçimleri doğru sayar, yanlış anlamlı
+kullanımı ayrı etiketlerim.*
+
+**Gerçek hayatta.** Bir e-ticaret sitesinde *iade talebi* ile *para
+iadesi*nin karışması, talepleri yanlış ekibe gönderir.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. 40 dil çifti için çeviri gerekiyor ve bütçeniz sınırlı. Mimariyi nasıl kurarsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Kalite, maliyet ve kapsam arasında ölçüme dayalı bir
+yönlendirme tasarlamak.
+
+**İdeal cevap.** Yönlendiririm. Var olduğu ve hacmin gerekçelendirdiği her
+çift için özel bir model; uzun kuyruk ile bağlam ya da terminoloji kontrolü
+gereken belgeler için bir LLM; arada çok dilli özel modeller (M2M-100,
+NLLB-200, lisansı kontrol ederek). Bu ölçümde İngilizceye beam-4 özel modelin
+cümle süresi LLM'inkinden yaklaşık 45 kat kısa (0,024'e karşı 1,088 saniye).
+Ama makine sayısını tek cümle gecikmesinden çıkaramam; her yönde kaliteyi ve
+gerçek trafikte throughput'u, p95 gecikmeyi, belleği ve maliyeti ölçerim. İki
+yönü ayrı ölçerim, çünkü simetrik değiller: aynı model ailesi ve derlemde
+Türkçeden 32,33'e karşı Türkçeye 23,13.
+
+**Sık yapılan hata.** Her çift için en büyük modeli seçmek ya da tek bir
+yönün sonucunu öbür yöne genellemek.
+
+**Takip sorusu.** Yönlendiriciyi hangi sinyal çalıştırır? *Çoğu zaman
+referanssız bir kalite kestirimi puanı; düşük puanlı cümleler LLM'e ya da
+insana gider. Kod ve olumsuzluk kontrolleri de bu sinyale eklenebilir.*
+
+**Gerçek hayatta.** Hacmin büyük kısmı birkaç çiftte toplanır; uzun kuyruktaki
+çiftlerde maliyetten çok kapsam önemlidir.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Türkçe destek mesajlarını İngilizce eğitilmiş bir sınıflandırıcıyla yönlendirmek istiyorsunuz. Hangi hattı seçersiniz? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Çeviri hatasının görev hatasına nasıl yayıldığını
+düşünmek.
+
+**İdeal cevap.** Üç seçeneği aynı Türkçe test kümesinde karşılaştırırım:
+translate-test, translate-train ve doğrudan çok dilli ya da Türkçe model.
+Translate-test hızlı kurulur ama her istekte çeviri maliyeti ve riski taşır;
+*paket bende yok* olumsuzluğunu kaybeden bir çeviri mesajı yanlış kuyruğa
+gönderebilir. Translate-train çeviri maliyetini bir kez öder ama çeviri
+gürültüsünü eğitim verisine taşır. Belge sınıflandırma span çıkarmaya göre
+çeviriye daha dayanıklıdır. Yanlış yönlendirilen örneklerde çeviri hatası ile
+model hatasını ayrı sayarım.
+
+**Sık yapılan hata.** Çeviri adımını hatasız varsayıp yalnızca
+sınıflandırıcının doğruluğunu raporlamak.
+
+**Takip sorusu.** Trafik saniyede bine çıkarsa kararınız değişir mi? *Maliyet
+translate-train'i cazip kılar; ama tekrar eden mesajlar önbellekteyse ve
+görev başarımı translate-test'te belirgin biçimde yüksekse değişmeyebilir.*
+
+**Gerçek hayatta.** Yönlendirme hatası bir müşterinin talebini saatlerce
+yanlış ekipte bekletebilir; bu maliyet doğruluk yüzdesinin yanında raporlanır.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Paralel verisi olmayan bir alan için MT'yi nasıl kurarsınız ve kararınızı hangi karşı örnek değiştirir? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Bir yöntemin hangi varsayıma dayandığını bilmek ve o
+varsayım bozulduğunda yöntemi değiştirebilmek.
+
+**İdeal cevap.** Tek dilli hedef metin varsa geri çeviri bir aday. Kaba bir
+ters yön sistemi eğitirim, tek dilli *hedef* metni onunla kaynağa çeviririm ve
+sentetik taraf girdi olacak şekilde o çiftlerle eğitirim. Gürültülü yarı,
+modelin hatalara dayanıklı olması beklenen girdi tarafındadır; insan elinden
+çıkan temiz yarı ise modelin ne yazacağını öğrendiği çıktı tarafındadır.
+Sentetik kaynağın hataları yine zarar verebileceği için gerçek bir alan içi
+testte ölçerim. Bir çeviri belleğinde gerçek alan içi çiftler bulursam onları
+sentetik verinin yanında, ayrı ve birleşik koşullarda karşılaştırırım.
+
+**Karşı örnek.** Kararımı değiştirecek bir durum: hedef taraftaki "tek dilli"
+metnin kendisi makine çevirisiyse (örneğin başka dilden otomatik çevrilmiş
+ürün sayfaları), geri çeviri modele çeviri kokan çıktıyı öğretir. Bir başka
+durum: alanın asıl sorunu akıcılık değil de birkaç yüz terim ve ürün koduysa,
+geri çeviri yerine terminoloji kısıtı ve kod koruması daha ucuz ve daha
+denetlenebilirdir.
+
+**Sık yapılan hata.** Sentetik tarafı çıktı tarafına koymak ya da sentetik
+havuzdan test cümlelerini ve yakın kopyalarını çıkarmayı unutmak.
+
+**Takip sorusu.** Tek dilli hedef metin de yoksa? *Önce az sayıda alan içi
+çifti insan eliyle çevirtip bir test kümesi kurarım; LLM ya da çok dilli özel
+modeli o kümede ölçerek başlarım.*
+
+**Gerçek hayatta.** Yeni açılan bir pazarda ürün açıklamaları vardır ama
+çevirileri yoktur; geri çeviri bu durumda ilk denenecek yollardan biridir.
+:::
 
 ## Alıştırmalar {#sec-makine-cevirisi-alistirmalar}
 
 1. **BLEU elle.** Önce token'ları, büyük-küçük harf kuralını ve sıfır eşleşme
-   için düzleştirmeyi sabitleyin. Bir cümle çifti için BLEU'yu hesap makinesiyle
-   hesaplayın, sonra aynı kurallarla `sacrebleu` ile kontrol edin. Şimdi adayda bir çekim ekini değiştirip
-   yeniden hesaplayın. BLEU'nun ne kadar, chrF'in ne kadar oynadığını ve anlamın
-   bunlardan herhangi biri kadar değişip değişmediğini raporlayın.
+   için yumuşatmayı sabitleyin. Bir cümle çifti için BLEU'yu hesap
+   makinesiyle hesaplayın, sonra aynı kurallarla `sacrebleu` ile kontrol edin.
+   Şimdi adayda bir çekim ekini değiştirip yeniden hesaplayın. *Teslim:* iki
+   hesap, `sacrebleu` imzası, BLEU ve chrF değişimi. *Başarı ölçütü:* elle
+   hesap `sacrebleu` ile iki ondalık basamakta aynı ve ek değişikliğinin
+   anlamı değiştirip değiştirmediği bir cümleyle yazılmış.
 
-2. **Yeniden sıralama vergisi.** Doğru bir çeviri alın ve bir öbeği başka bir
-   geçerli konuma taşıyın. Öncesi ve sonrası için BLEU'yu hesaplayın. Sonra aynı
-   şeyi yeniden sıralamanın daha serbest olduğu Türkçede yapın ve iki cezayı
-   karşılaştırın; yeniden sıralanmış cümlelerin anlam ve odak bakımından
-   eşdeğer olduğunu bir insana doğrulatın.
+2. **Doğru serbest çeviri, akıcı yanlış çeviri.** Gündelik bir kaynak cümle
+   seçin (seyahat duyurusu, kargo bildirimi ya da ürün yorumu). Bir insan
+   referansı, anlamı doğru ama kelimeleri farklı bir serbest çeviri ve akıcı
+   ama yanlış bir çeviri (olumsuzluk, sayı ya da ad hatası) yazın. Bu ikisini
+   ayırmak için iki ölçüm önerin: biri derlem metriği, öteki örnek düzeyinde
+   insan hata türü. Aynı işi en az on cümleyle tekrarlayın. *Teslim:* çeviriler,
+   aynı imzalı BLEU ve chrF, her çeviri için hata türü etiketi (yüzey / kritik).
+   *Başarı ölçütü:* aynı test imzasıyla derlem metriği ve örnek düzeyinde
+   insan hata türleri birlikte veriliyor ve metrik sıralamasının hata
+   türleriyle uyuşup uyuşmadığı yazılmış. Bağlantı: @sec-turkce-nlp'da iki
+   dildeki biçim farkının aramaya etkisine döneceksiniz.
 
-3. **Laneti bulun ya da bulamayın.** Seçtiğiniz bir modelde beam genişliğini
+3. **Yeniden sıralama vergisi.** Doğru bir çeviri alın ve bir öbeği başka bir
+   geçerli konuma taşıyın. Öncesi ve sonrası için BLEU'yu hesaplayın. Sonra
+   aynı şeyi yeniden sıralamanın daha serbest olduğu Türkçede yapın ve iki
+   cezayı karşılaştırın. *Teslim:* her dilde en az beş cümle çifti ve iki
+   ceza. *Başarı ölçütü:* yeniden sıralanmış cümlelerin anlam ve odak
+   bakımından eşdeğer olduğu bir insan tarafından doğrulanmış.
+
+4. **Ek değişikliği ile anlam değişikliğini ayırın.** Otuz Türkçe referans
+   cümle seçin ve iki bozma koşulu kurun: anlamı koruyan bir biçim değişikliği
+   (örneğin bildirme ekini eklemek ya da çıkarmak: *kilogramdır* →
+   *kilogram*) ve anlamı değiştiren bir ek değişikliği (olumsuzluk ekini
+   silmek ya da hâl ekini değiştirmek). İki koşulu aynı cümlelerde puanlayın.
+   *Teslim:* iki koşul için BLEU ve chrF değişimi, imza ve her cümle için insan
+   notu. *Başarı ölçütü:* koşullar aynı cümlelerde eşlenmiş ve metriklerin iki
+   koşulu ne kadar ayırdığı sayıyla yazılmış.
+
+5. **Laneti bulun ya da bulamayın.** Seçtiğiniz bir modelde ışın genişliğini
    1'den 128'e tarayın; BLEU'yu, chrF'i, çıktı uzunluğunu ve örnek insan
-   hatalarını birlikte raporlayın ve `generation_config`'i kaydedin. Kalite bozuluyorsa
-   hangi genişlikte olduğunu söyleyin; bozulmuyorsa modelinizin arama sırasında
-   uzunluğa göre normalleştirme yapıp yapmadığını bulun.
+   hatalarını birlikte raporlayın ve `generation_config`'i kaydedin. *Teslim:*
+   tablo ve iki paragraf. *Başarı ölçütü:* kalite bozuluyorsa hangi genişlikte
+   bozulduğu, bozulmuyorsa modelin arama sırasında uzunluğa göre
+   normalleştirme yapıp yapmadığı gösterilmiş.
 
-4. **Uzunluk cezası yapaylığı.** Bir geliştirme kümesinde BLEU'yu en büyükleyecek
+6. **Uzunluk cezası yapaylığı.** Bir geliştirme kümesinde BLEU'yu en büyükleyecek
    şekilde uzunluk cezasını ayarlayın. BLEU kazancını, chrF kazancını ve çıktı
-   uzunluk oranındaki değişimi raporlayın. Ayarlanmış değeri yayına alıp
-   etmeyeceğinize karar verin.
+   uzunluk oranındaki değişimi raporlayın. *Teslim:* üç sayı ve bir karar.
+   *Başarı ölçütü:* ayarlanmış değeri yayına alıp almayacağınız, ayrı bir test
+   kümesindeki insan okumasına dayanarak gerekçelendirilmiş.
 
-5. **Yön asimetrisi.** Aynı model ailesini aynı derlemde iki yönde de ölçün.
-   Farkı açıklarken kendi verinizin kelime ve karakter oranlarını
-   (bkz. @sec-makine-cevirisi-turkce) yalnızca olası bir mekanizma olarak kullanın;
-   zorluğa ve metriğe nicel, nedensel paylar atamayın — bunun için insan
-   değerlendirmesi gerekir.
+7. **Yön asimetrisi.** Aynı model ailesini aynı derlemde iki yönde de ölçün.
+   Farkı açıklarken kendi verinizin kelime ve karakter oranlarını, yani
+   @sec-makine-cevirisi-turkce'teki ölçümü, yalnızca olası bir mekanizma
+   olarak kullanın.
+   *Teslim:* iki yön için BLEU, chrF ve oranlar. *Başarı ölçütü:* zorluğa ve
+   metriğe nicel, nedensel paylar atanmamış; bunun için insan
+   değerlendirmesinin gerektiği yazılmış.
 
-6. **Geri çeviri yapın.** Alanınızda 2.000 tek dilli cümle alın, hazır bir
+8. **Geri çeviri yapın.** Alanınızda 2.000 tek dilli cümle alın, hazır bir
    modelle kaynak dile çevirin, sentetik havuzdan test cümlelerini ve yakın
-   kopyalarını çıkarın ve modeli sentetik çiftlerle fine-tune edin.
-   Gerçek, ayrılmış (held-out) bir küme üzerindeki değişimi raporlayın — ve alanda
-   işe yarayıp alan dışında zarar verip vermediğini kontrol edin.
+   kopyalarını çıkarın ve modeli sentetik çiftlerle fine-tune edin. *Teslim:*
+   gerçek, ayrılmış (held-out) bir kümede önce ve sonra puanları. *Başarı
+   ölçütü:* alan içinde işe yarayıp yaramadığı ve alan dışında zarar verip
+   vermediği ayrı ölçülmüş.
 
-7. **Translate-test hata yayılımı.** Bir sınıflandırma görevi alın, test
+9. **Translate-test hata yayılımı.** Bir sınıflandırma görevi alın, test
    girdilerini çevirin ve doğruluğu ölçün. Sonra yanlış sınıflandırılmış on
    belgeyi elle inceleyin: kaçı model hatası, kaçı çeviri hatası? Ayırmak için
-   özgün Türkçe girdide doğrudan bir model tabanı ve mümkünse insan çevirisiyle
-   ikinci bir koşul kurun; belirsiz vakaları "karma/ayırt edilemedi" diye
-   işaretleyin. Bu oran hattın lehine ya da aleyhine bir argümandır.
+   özgün Türkçe girdide doğrudan bir model tabanı ve mümkünse insan
+   çevirisiyle ikinci bir koşul kurun. *Teslim:* üç koşulun doğruluğu ve on
+   örneğin etiketi. *Başarı ölçütü:* belirsiz vakalar "karma/ayırt
+   edilemedi" diye işaretlenmiş ve oranın hattın lehine mi aleyhine mi olduğu
+   yazılmış.
+
+10. **Kod ve olumsuzluk denetimi.** *Kod, sayı ve olumsuzluk koruması*
+    başlığındaki kodu elli kurgusal destek mesajına uygulayın; mesajların bir
+    kısmına bilerek kod ve olumsuzluk hataları ekleyin. *Teslim:* kuralların
+    yakaladığı, kaçırdığı ve yanlış işaretlediği örneklerin sayısı. *Başarı
+    ölçütü:* her kural için kaçırma ve yanlış alarm oranı ayrı verilmiş ve en
+    az bir kural bu sayılara göre iyileştirilmiş.
 
 ## Daha derine {#sec-mt-derinlesme}
 
-Önce BLEU imzanızı yazdırın. Bir sayıyı hangi tokenizer, büyük-küçük harf
-işlemi ve smoothing'in ürettiğini söyleyemiyorsanız o sayı başkasınınkiyle
-karşılaştırılamaz — Post'un [-@post2018call] argümanının tamamı budur.
+Kısa rota: önce [`sacrebleu`](https://github.com/mjpost/sacrebleu) deposunda
+bir değerlendirme imzasının alanlarını okuyun (`tok`, `case`, `smooth`); bu
+bölümdeki her sayının yanında o satır var. Sonra
+[OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) deposunda dil yönü
+seçimini inceleyin: Türkçe–İngilizce ve İngilizce–Türkçe için ayrı modeller ve
+her birinin kendi değerlendirme tablosu var.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [`sacrebleu`](https://github.com/mjpost/sacrebleu) | sabit test kümeleri ve değerlendirme imzası sağlayan yaygın araç; chrF ve TER'i de hesaplar |
-| [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) | bu bölümün cümle düzeyi WMT16 karşılaştırmasında daha yüksek BLEU/chrF alan özel modeller, eğitim tarifleriyle birlikte |
-| [Stanford CS224N](https://web.stanford.edu/class/cs224n/) | makine çevirisi dersleri; attention'ın icat edildiği MT probleminden türetilişi dâhil |
-| [The Annotated Transformer](https://nlp.seas.harvard.edu/annotated-transformer/) | mimarinin çalıştırılabilir kod hâli, bir çeviri görevi etrafında yazılmış |
-| [ACL Anthology](https://aclanthology.org/) | WMT'nin her yılki bulgular (findings) makalesi, ücretsiz — ortak görev raporları alanın her yılki durumunu gösterir |
-| [Coding a Transformer from scratch in PyTorch](https://www.youtube.com/watch?v=ISNdQcPhsts) — Umar Jamil | encoder–decoder çeviriyi baştan sona kurar; bu bölümün özel modellerinin hâlâ kullandığı mimari |
+**İlk önce bunlar**
 
-: Makalelerin ötesi; bağlantılar Ekim 2026'da erişildi {tbl-colwidths="[42,58]"}
+- **[sacrebleu](https://github.com/mjpost/sacrebleu)** · Matt Post · kod
+  deposu · başlangıç. README'deki imza örneğini okuyun ve kendi bir
+  sonucunuzu `-f text` çıktısıyla yeniden üretin.
+- **[A Call for Clarity in Reporting BLEU Scores](https://aclanthology.org/W18-6319/)**
+  · Post [@post2018call] · makale (kısa) · başlangıç. Aynı sistemin farklı ön
+  işlemeyle farklı BLEU almasının neden bir raporlama sorunu olduğunu
+  anlatıyor; bölümdeki imza kuralının kaynağı.
+- **[Stanford CS224N](https://web.stanford.edu/class/cs224n/)** · Stanford ·
+  ders · orta. Makine çevirisi ve attention dersleri; attention'ın MT
+  probleminden türetilişi dâhil.
+
+**Uygulama yapmak isteyenler için**
+
+- **[OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT)** · Helsinki-NLP · kod
+  deposu · orta. Bu bölümün cümle düzeyi WMT16 karşılaştırmasında daha yüksek
+  BLEU/chrF alan özel modeller ve eğitim tarifleri;
+  [`opus-mt-tc-big-tr-en`](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-tr-en)
+  model kartından başlayın.
+- **[The Annotated Transformer](https://nlp.seas.harvard.edu/annotated-transformer/)**
+  · Rush [@rush2018annotated] · blog (çalıştırılabilir kodla) · orta.
+  Mimarinin satır satır kodu, bir çeviri görevi etrafında yazılmış.
+- **[Coding a Transformer from scratch on PyTorch](https://www.youtube.com/watch?v=ISNdQcPhsts)**
+  · Umar Jamil · video · orta. Kodlayıcı–kod çözücü çeviriyi baştan sona
+  kuruyor; bu bölümün özel modellerinin hâlâ kullandığı mimari.
+- **[COMET](https://github.com/Unbabel/COMET)** · Unbabel · kod deposu · orta.
+  Bölümdeki tablolara eksik nöral metrik sütununu eklemek için.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Navigating the Metrics Maze](https://aclanthology.org/2024.acl-long.110/)**
+  · Kocmi vd. [@kocmi2024navigating] · makale · ileri. Bir metrik farkının
+  insanlarca fark edilen bir kalite farkına karşılık gelmesi için ne kadar büyük
+  olması gerektiği.
+- **[Experts, Errors, and Context](https://aclanthology.org/2021.tacl-1.87/)**
+  · Freitag vd. [@freitag2021experts] · makale · ileri. MQM'nin kitle kaynaklı
+  puanlamayla karşılaştırması; insan değerlendirmesinin gerçekte neyi ölçtüğü.
+- **[ACL Anthology](https://aclanthology.org/)** · ACL · makale arşivi ·
+  ileri. WMT'nin her yılki bulgular (findings) makalesi ücretsiz; ortak görev
+  raporları alanın her yılki durumunu gösterir.
+
+Bölümdeki konuların birincil kaynakları:
 
 | konu | kaynak |
 |:--|:--|
@@ -1498,67 +2452,71 @@ karşılaştırılamaz — Post'un [-@post2018call] argümanının tamamı budur
 | nöral MT'nin başladığı yer | @sutskever2014sequence; @bahdanau2015neural |
 | ve yerini aldığı şey | @brown1993mathematics; @koehn2003statistical |
 | nöral dönüşten sonra da süren kusurlar | @koehn2017six |
+| ışın aramasında uzunluk yanlılığı | @murray2018correcting; @meister2020beam |
 | veri artırma: geri çeviri | @sennrich2016improving |
 | bir LLM'i çeviri için promptlamak | @vilar2023prompting |
 
-: Birincil kaynaklar {tbl-colwidths="[46,54]"}
+: Birincil kaynaklar; bağlantılar Aralık 2026'da doğrulandı {tbl-colwidths="[46,54]"}
 
 ## Akılda kalması gerekenler {#sec-makine-cevirisi-ozet}
 
-- **Attention'ın çevirideki erken kullanımı, Transformer'a giden önemli
-  adımlardan biriydi.** Encoder-decoder RNN bütün bir cümleyi tek bir sabit
-  vektöre sıkıştırıyordu ve uzun cümlelerde kalite düşüyordu; her adımda kaynak
-  konumları üzerinde ağırlıklı bir bağlam kurmak bu darboğazı hafifletti.
+- **Yüzey eşleşmesi ile anlam korunması ayrı şeylerdir.** *durmayacak* ile
+  *duracak* arasında üç harf var ve anlam tersine dönüyor. Temsilî örnekte bu
+  kritik hata, anlamı doğru bir çeviriden hem BLEU'da (35,36'ya karşı 23,64)
+  hem chrF'te (75,72'ye karşı 72,07) yüksek puan aldı. Karakter farkı anlamı
+  puanlamaz; olumsuzluk, sayı ve kod hatalarını doğrudan denetleyin.
 
-- **BLEU, doğru bir çeviriye 50,27 veriyor** — tek bir öbeği taşıdığı ve iki
-  kelimede büyük-küçük harfte ayrıştığı için. BLEU, kısalık cezalı kırpılmış
-  n-gram precision'larının geometrik ortalamasıdır; n-gram örtüşmesi anlam
-  eşdeğerliğini doğrudan doğrulamaz ve meşru bir yeniden sıralamayı yanlış
-  olandan ayıramaz. Tam ön işleme ve imzasıyla raporlayın; yalnızca onun
-  üzerinden sıralamayın.
+- **BLEU, doğru bir çeviriye 50,27 veriyor**; çünkü çeviri tek bir öbeği
+  taşıyor ve iki kelimede büyük-küçük harfte ayrışıyor. BLEU, kısalık cezalı
+  kırpılmış n-gram precision'larının geometrik ortalamasıdır. Tam ön işleme ve
+  imzasıyla raporlayın; yalnızca onun üzerinden sıralamayın.
 
-- **Bu derlemde İngilizce/Türkçe kelime token'ı oranı 1,29.** Aynı içerik
-  İngilizcede 1,29 kat fazla kelime token'ı ama yalnızca 1,02 kat fazla
-  karakter gerektiriyor; bu, kelime n-gram metriği için olası bir asimetri
-  mekanizması. Her dilde ayrı bir bozma yapan keşifsel bir deneyde (farklı
-  cümle alt kümeleriyle) BLEU Türkçede **14,90**, İngilizcede **12,65** puan,
-  chrF ise **3,05**'e karşı **5,34** puan düştü: iki metrik farklı tepki
-  verebiliyor. Alt kümeler ve müdahaleler eşlenmediği için buradan bir dil
-  cezası katsayısı ya da gerçek bir sistem sıralaması çıkmaz.
+- **Derlem BLEU'su tek bir cümleden tahmin edilemez.** Sayımlar bütün
+  cümleler üzerinde toplanır. Aynı hata tek cümlelik bir derlemde 64,64, beş
+  cümlelik iki derlemde 6,40 ve 7,64 puan kaybettirdi.
 
-- **BLEU'yu diller arasında bir zorluk ölçüsü gibi karşılaştırmayın.** "Türkçe
-  23, Almanca 34 alıyor" zorluk hakkında bir ifade değildir; tokenization,
-  referanslar ve test dağılımları dilden dile değişir.
+- **Hizalama çevirinin iskeletidir ve attention onu yumuşak biçimde öğrenir.**
+  Kodlayıcı–kod çözücü RNN bütün cümleyi tek bir sabit vektöre sıkıştırıyordu;
+  her adımda kaynak konumları üzerinde ağırlıklı bir bağlam kurmak bu
+  darboğazı hafifletti ve Transformer'a giden yolu açtı.
 
 - **Kod çözme ayarlarını model ve görev birlikte belirler.** Bu model ve
   örneklemde beam 4 **30,17**, 1,0 sıcaklıkta tek örnekleme koşusu **14,34**
-  aldı.
+  aldı. Işın araması model olasılığını hedefler; anlamı garanti etmez.
 
 - **Yaygın kanıyı tekrarlamadan önce kontrol edin.** "Beam search laneti"
-  burada görünmedi — BLEU nokta kestirimleri beam 64'e kadar yükseldi ve
-  uzunluk oranı sabit kaldı. Farklar küçük (beam 1→2 +0,61, beam 2→64 yedi kat
-  hesaplama karşılığında +0,57) ve istatistiksel olarak sınanmadı.
+  burada görünmedi: BLEU nokta kestirimleri beam 64'e kadar yükseldi ve uzunluk
+  oranı sabit kaldı. Farklar küçük (beam 1→2 +0,61, beam 2→64 yedi kat
+  hesaplama karşılığında +0,57) ve istatistiksel olarak sınanmadı. Uzunluk
+  cezasını taramak BLEU'yu 1,26, chrF'i 0,09 puan oynattı; bu oynama çıktı
+  uzunluğunu izliyor.
 
-- **chrF sabit kalırken gelen bir BLEU artışı, metrik yapaylığından şüphelenmek
-  için bir sebeptir.** Uzunluk cezasını taramak BLEU'yu 1,26, chrF'i 0,09 puan
-  oynatıyor; BLEU'daki bu oynama çıktı uzunluğunu izliyor. Değişimin n-gram
-  bileşenlerini ve insan kalite yargısını ayrıca inceleyin; daha kısa çıktı
-  daha iyi olmayabilir.
+- **Bu derlemde İngilizce/Türkçe kelime token'ı oranı 1,29, karakter oranı
+  1,02.** Bu, kelime n-gram metriği için olası bir asimetri mekanizması. Her
+  dilde ayrı bir bozma yapan keşifsel bir deneyde BLEU Türkçede **14,90**,
+  İngilizcede **12,65** puan, chrF ise **3,05**'e karşı **5,34** puan düştü.
+  Alt kümeler ve müdahaleler eşlenmediği için buradan bir dil cezası katsayısı
+  ya da gerçek bir sistem sıralaması çıkmaz; BLEU'yu diller arasında bir
+  zorluk ölçüsü gibi de karşılaştırmayın.
 
 - **Bu WMT16 alt kümesinde 237M'lik özel model iki yönde de daha iyi
   ölçüldü**: İngilizceye 3, Türkçeye 6 BLEU farkla ve 41–164 kat kısa cümle
   süresiyle. Belge bağlamı, sözlük uyumu, üslup ve gerçek kapasite ayrıca
-  sınanmalı.
-
-- **İki yönü de ölçün.** Aynı model ailesi ve derlemde Türkçeden 32,33, Türkçeye
-  23,13. MT kalitesinin simetrik olduğunu asla varsaymayın; asimetri hat
-  tasarımına karar verir.
+  sınanmalı. İki yönü de ölçün: aynı model ailesi ve derlemde Türkçeden 32,33,
+  Türkçeye 23,13.
 
 - **Translate-test çeviri maliyetini her istekte, translate-train veri
-  güncellendikçe öder.** Span ofsetleri ek bir hizalama adımı olmadan çeviride
-  korunmaz. İkisini aynı Türkçe görev testinde, çeviri maliyeti ve görev
-  hatasıyla değerlendirin.
+  güncellendikçe öder.** Kaybolan bir olumsuzluk yönlendirmeyi bozabilir; span
+  ofsetleri ek bir hizalama adımı olmadan çeviride korunmaz. İkisini aynı
+  Türkçe görev testinde, çeviri maliyeti ve görev hatasıyla değerlendirin.
 
-Bu bölümde Türkçenin eklemeli yapısını metrik düzeyinde gördük;
-@sec-turkce-nlp aynı yapıyı tokenization'dan modele kadar bütün hattın konusu
-yapıyor.
+Bu bölümde Türkçenin eklerini çeviri puanında gördük: *durmayacak* içindeki
+*-ma-* eki cümlenin anlamını taşıyordu, *İstanbul'da*yı *İstanbul'dan* yapan tek
+bir ek ise BLEU'yu belirgin biçimde düşürdü. Ama aynı ekler
+yalnız çeviri metriklerini değil, bir arama kutusunu, bir sınıflandırıcının
+sözlüğünü ve küçük harfe çevirmek gibi masum görünen bir adımı da etkiler.
+@sec-turkce-nlp eklemeli yapıyı tokenleştirmeden normalleştirmeye ve aramaya
+kadar işlem hattının her adımında inceliyor; bu bölümdeki küçük harf
+anahtarının Türkçe *İ* harfinde neden yanlış çalıştığı da orada.
+
+*Bu bölümün İngilizce sürümü: [Chapter 15 — Machine Translation](../../en/chapters/15-machine-translation.html).*

@@ -256,6 +256,65 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Tam kitap render'ı (`quarto render tr`) koordinatöre bırakıldı; tek dosya render'ı yapıldı.
 - Dört eksik türü kutusu 375 px'te 2 px taşıyor (tema düzeyinde, ihmal edilebilir). Koyu tema görsel olarak ayrıca sınanmadı.
 
+### 15 · Makine Çevirisi
+
+- **make check:** `glossary-check`, `check-numbering`, `check-ojs` (585 hücre, çakışma yok), `check-themes`, `check-tables` geçti.
+  - `check-links`, `check-glossary-use`, `check-markdown` ve `check-suffixes` başka dosyalar yüzünden kırmızı. **15-makine-cevirisi.qmd'ye ait satır yok.**
+  - Kalan sorunlar: 09, 12, 16, 17 ve 35. bölümler ile Ek E ve Ek F.
+  - Ara düzeltmeler:
+    - 4 Türkçe ek: `'nda→'da`, `'in→'nin`, `'deki→'teki`, `'de→'da`;
+    - bir satır başı `(@sec-…)` liste işareti.
+- **qa_chapter.py 15:** status_box=False, method_note, short_path, goals, sezgi True. mulakat_q=11, deeper_groups=3, en_link=True, svg=2, domain_hits=0, todo=0, dash_per_1k=0,5.
+  - todo, "yer tutucu" ifadesi yüzünden 1 çıkıyordu. Cümle "geçici simge" diye yeniden yazıldı.
+- **Sandbox render** (quarto 1.11.9; `.git` ve `revision` hariç kopya):
+  - Tek dosya render'ında yalnız 13 "Unable to resolve crossref" uyarısı vardı. Hepsi başka bölümlere giden atıflar.
+  - Atıf yapılan 01, 02, 07, 08, 09, 12, 13, 16 ve 18 sandbox'ta render edildikten sonra 15'in render'ı **0 uyarı** verdi. Bütün `@sec` atıfları numara aldı (15.1, 15.3, 15.4, 15.5, 16.1, 8.3.1 vb.).
+  - Sandbox silindi.
+- **Tarayıcı** (yerel http.server, kendi sekmesi):
+  - OJS hatası yok; 4 hazır örnek doğru.
+  - 375 px'te sayfada yatay kaydırma yok: scrollWidth 375. `Inputs.text` 285 px'e daralıyor; tablo kendi kabında.
+  - Koyu temada iki SVG ve araç okunur.
+  - Açılıştaki kod bloğu dar ekranda kendi içinde yatay kayıyor (`pre`); kabul edildi.
+- **SVG XML ayrıştırma:** 2/2 iyi biçimli.
+- **Çapalar:** 16 `sec-` çapasının hepsi korundu; `fig-` ve `tbl-` çapası yoktu, yok. Ek A, Ek B, Ek E, Ek F ve 14, 16, 18, 19, 21. bölümlerdeki atıflar çözülüyor.
+
+**Bekleyen / doğrulanamayan.**
+
+- Türkçe bozma deneyinde ek değişikliği ile anlam değişikliğini ayrı ölçmek. WMT16 verisi gerekiyor, indirme bu görevde yasaktı. Alıştırma 4 aynı tasarımı tarif ediyor.
+- Bütün kitabın render'ı (`quarto render tr`) yapılmadı.
+- Huyen 8.2.1 "soru 10" eşleşmesi önceki oturumda sayfa okunarak belirlendi. Bu oturumda yalnız HEAD 200 doğrulandı.
+- Umar Jamil videosunun süresi doğrulanmadı ve yazılmadı. 07'de "2 sa 59 dk" yazıyor.
+
+### 16 · Türkçe ve Morfolojik Olarak Zengin Diller
+
+- **QA** (`qa_chapter.py 16`):
+  - status_box=False, method_note=True, short_path=True, goals=True
+  - mulakat_q=11, deeper_groups=3, deeper_links=13, en_link=True
+  - svg=2 (parse hatası yok), domain_hits=0, todo=0
+  - dash_per_1k=0,5, not_but_per_1k=1,2
+- **make check:** Bölüm 16'ya ait satır yok.
+  - check-links'te kalan tek sorun başka bölümde: `12-siniflandirma.qmd:3829 @TPLC`.
+  - check-suffixes'te elle bakılacak tek satır da başka bölümde: `35-uretim-degerlendirme.qmd`.
+  - check-glossary-use, check-ojs, check-tables ve check-markdown temiz.
+  - `oflazer2018turkish` eklendikten sonra 16'dan check-links satırı kalmadı.
+- **Çapalar:** Özgün dosyadaki (HEAD) bütün `#sec-…`, `#fig-…` ve `#tbl-…` çapaları yeni dosyada da var; eksik 0.
+- **Basılan numaralar** dış atıflarla uyumlu:
+  - normalizasyon 16.1, eklemeli 16.2, cozumleme 16.3, erisim 16.4
+  - oruntu 16.5, ekosistem 16.6, karar 16.7, araclar 16.10, lab 16.11
+- **Sandbox render:** İki kez çalıştırıldı, exit 0.
+  - Uyarıların tamamı tek bölüm render'ında beklenen “Unable to resolve crossref @sec-…” uyarıları; hepsi başka bölümlere işaret ediyor.
+  - Bölüm içi çapalarda çözülemeyen atıf 0.
+  - Sandbox silindi.
+- **SVG XML ayrıştırma:** İki SVG de geçti.
+
+**Bekleyen / doğrulanamayan.**
+
+- Erişim deneyinde kesme işaretinden kırpma adımının payını ayıran iki satır hâlâ ölçülmedi (bölümde sınırlılık olarak yazılı).
+- 0,84 F1 farkı için çok tohumlu tekrar yapılmadı.
+- `snowballstemmer` 3.1.1 ile 3.2.1 arasında bu bölümdeki kelimeler için fark olup olmadığı denenmedi; ortamda 3.1.1 yok.
+- Doi 10.1093/llc/9.2.137 (oflazer1994two) OUP bot engeli nedeniyle 403 döndü; künye Crossref'te doğru.
+- TabiBERT yalnızca adıyla anılıyor (HF sayfası 200); bağlantı Ek F'de.
+
 ### 17 · Prompting ve Bağlam İçi Öğrenme
 
 - **make check:** zincir `check-links`'te duruyor; 13 sorunun hiçbiri bu bölüme ait değil (09, 12, 16, Ek E, Ek F: `sec-turkce-nlp-*` çapaları ve `@TPLC`). Kalan hedefler tek tek çalıştırıldı: glossary-check, check-numbering, check-glossary-use (312 gloss, hepsi çözülüyor), check-ojs (577 hücre ayrışıyor, yineleme yok), check-themes, check-tables, check-markdown temiz. check-suffixes: 17'de sorun yok (6 ek düzeltildi); kalan 1 elle bakılacak satır `35-uretim-degerlendirme.qmd`. `--strict` uyarısındaki 3 atıfsız girdi (ester1996density, mikolov2018advances, wattenberg2016how) başka bölümlerin.
