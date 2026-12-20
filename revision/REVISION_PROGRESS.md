@@ -46,10 +46,10 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 19 | Erişim: Üretimden Önce Arama | `19-erisim.qmd` | 1478 | NOT_STARTED | | | | | | | |
 | 20 | Erişimle Zenginleştirilmiş Üretim (RAG) | `20-erisimle-uretim.qmd` | 1467 | NOT_STARTED | | | | | | | |
 | 21 | Çok Modlu Modeller | `21-cok-modlu.qmd` | 1205 | NOT_STARTED | | | | | | | |
-| 22 | LLM Sistemlerini Değerlendirmek | `22-llm-degerlendirme.qmd` | 1431 | NOT_STARTED | | | | | | | |
+| 22 | LLM Sistemlerini Değerlendirmek | `22-llm-degerlendirme.qmd` | 1431 | REVISED | [rapor](progress/22.md) | 2571 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 23 | Ajan Anatomisi: Döngü, Durum ve Denetim | `23-ajan-anatomisi.qmd` | 1241 | NOT_STARTED | | | | | | | |
 | 24 | API Tasarımı Olarak Araç Tasarımı | `24-arac-tasarimi.qmd` | 1156 | REVISED | [rapor](progress/24.md) | 2038 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
-| 25 | Bağlam Mühendisliği | `25-baglam-muhendisligi.qmd` | 1106 | NOT_STARTED | | | | | | | |
+| 25 | Bağlam Mühendisliği | `25-baglam-muhendisligi.qmd` | 1106 | VALIDATED | [rapor](progress/25.md) | 2064 satır · mülakat 10 · kaynak 10 · SVG 3 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 26 | Bellek Mimarileri | `26-bellek.qmd` | 1039 | NOT_STARTED | | | | | | | |
 | 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | NOT_STARTED | | | | | | | |
 | 28 | Çok Ajanlı Örüntüler | `28-cok-ajanli.qmd` | 983 | NOT_STARTED | | | | | | | |

@@ -376,6 +376,27 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
 - **incremental parsing** (artımlı ayrıştırma) ve **streaming** (akış).
 - **JSON mode** (JSON kipi) / **strict schema adherence** (şemaya sıkı uyum): ayrım 18.4'te.
 
+### 22 · LLM Sistemlerini Değerlendirmek
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| `sec-llm-degerlendirme` (açılış) | aynı doğruluk, farklı hata örtüşmesi | iki özetleyici, 100 haberde 90/90 (temsilî) | toplam doğruluk madde düzeyindeki örtüşmeyi göstermez | yok (temsilî) | SVG 1 (iki 2×2), kod bloğu |
+| `sec-llm-degerlendirme-boyut` | hesaptan önce kabul edilebilir hata ve önemli farkı yazmak | %90→%95; Wilson [2,2, 11,2]; 435 / 186–438 | karar → hesap sırası; 60 haberlik denetim pilot | yok (hesap) | boyutlandırma aracında tasarım/ayrışma girdileri; örtüşme aracı |
+| `sec-llm-degerlendirme-kurma` | RAG cevabında desteklenen / yanlış / eksik bilgiyi ayrı puanlamak | kütüphane K1–K4, C1–C4 (temsilî) | kaynağa sadakat ≠ doğruluk | yok (temsilî) | rubrik kodu |
+| `sec-llm-degerlendirme-hakem` | tutarlılık ile doğruluğu ayırmak | 50 haber: %90 tutarlı, %60 insanla uyum (temsilî) | gerçek denetimin dört ölçümü insan etiketine göre doğruluk değil | hakem–insan uyumu (veri yayımlanırsa) | SVG 2 Wilson bıyıklarıyla |
+| `sec-llm-degerlendirme-raporlama` | kümelenmiş bootstrap | 60 haber × 2 hüküm (temsilî) | örnekleme birimi = kümelenme düzeyi | yok | bootstrap kodu |
+| `sec-llm-degerlendirme-lab` | ayar dilimi / ölçüm dilimi | 20 + 50 madde | hakem ayarı ile nihai ölçüm ayrı veride | yok | — |
+
+EN baskıdaki çalışmayan `scores` bootstrap bloğu ve görünmeyen `ln-dash` çizgisi aynı hatayı taşıyorsa orada da düzeltilmeli.
+
+**Sözlük önerileri.** - McNemar test · McNemar testi (eşleştirilmiş iki sistemi yalnız ayrışan maddelerden karşılaştıran kesin test)
+- discordance rate / discordant pairs · ayrışma oranı / uyumsuz çiftler
+- paired design · eşleştirilmiş tasarım
+- Wilson interval · Wilson aralığı
+- cluster bootstrap · kümelenmiş bootstrap
+- rubric · rubrik (maddeye özgü evet/hayır kontrol listesi)
+- self-preference bias · kendini kayırma yanlılığı
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
@@ -394,6 +415,24 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
   - “idempotency key” → “idempotency anahtarı”;
   - “dry run” → “deneme çalıştırması (dry run)”;
   - “approval gate” → “onay kapısı”.
+
+### 25 · Bağlam Mühendisliği
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-context-engineering` | Bağlamda tutulacak ile ihtiyaç olunca alınacak bilgiyi ayırmak | Oda vakası; “tekerlekli sandalye erişimi gerekli” | Sessiz kayıp: `MK-201` makul görünür | Yok (temsilî) | Ortak vaka tablosu + `erisilebilir` |
+| Bütçe (`-butce` karşılığı) | Girdi ve yanıt payını ayırmak; negatif kalanda kural | 4.096 pencere; −504 → 976 | Kısıt metni sabit, yalnız yeri değişir | Yok (temsilî) | SVG A + bütçe kodu |
+| Sıkıştırma | Kısıtı özetten çıkarıp sabitlemek ve tek testle ölçmek | `son_mesajlar` / `sabitle` / `test_kisit_korunur` | Başarı ölçütü kısalık değil, kısıtın kalması ve uygun olmayan seçeneğin elenmesi | EN'de gerçek tokenizer ile sayılabilir | OJS aracı + kısaltma kodu |
+| Uzun bağlam | Önce girdinin ulaştığını doğrulamak | 4 adımlı ilk kontrol | Ölçüm tablosu koşullu okunur; yanlışlar tek nedene bağlanmaz | Sunucu token sayısı, `num_ctx`, kesilme kontrolü (yayımlanmadı) | SVG B; SVG C etiketleri |
+| Tam zamanında erişim | Tazelik de bir bedel | Bağlamda tut / ihtiyaçta al tablosu | Değişken veri karar anında alınır | Yok | Tablo |
+| Mülakat | §9 biçiminde 10 soru | 4. soru (−504), 8. soru (alt ajan) | Şirket atfı yok | Yok | Yok |
+
+**Sözlük önerileri.** - Yeni terim gerekmedi. Eklenen üç kutunun terimleri glossary.csv'de var: context window, prompt caching, lost in the middle.
+- İsteğe bağlı öneriler:
+  - `pinned context / sabitlenmiş bağlam` (25 ve 26'da geçebilir).
+  - `needle-in-a-haystack (NIAH) / samanlıkta iğne` (20, 22 ve 25'te geçiyor).
+
+Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmedi ya da kurulmadı. Hiçbir model ya da ücretli API çağrılmadı. Bağlantılar yalnız HEAD isteğiyle doğrulandı. Yalnız üç izinli dosyadan ikisine yazıldı (bölüm dosyası ve bu rapor); `tr/references.bib`'e dokunulmadı.
 
 ### Ek A · Ortam Kurulumu
 

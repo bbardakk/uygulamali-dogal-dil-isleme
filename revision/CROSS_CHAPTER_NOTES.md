@@ -275,6 +275,14 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - Onay ve yetki göndermesi @sec-arac-tasarimi'ten @sec-ajan-guvenligi'na kaydırıldı (24. bölümde onay katmanı yok, 36. bölümde var). Vaka bölümüne (@sec-vaka) dair cümle oradaki para iadesi tablosuna göre yazıldı.
 - 13. bölümdeki markdown hatası `make check`'i durduruyor (bkz. Doğrulama).
 
+### 22 · LLM Sistemlerini Değerlendirmek
+
+- Başka bölümlerin kullandığı sayıların hepsi aynen korundu: 17,5 / 13,4 / 10,0 / 6,6 / 4,8 / 3,4 (Ek B, Ek D, Bölüm 39), %38 hüküm değiştirme (Bölüm 30, 35), 60/60 ve Wilson kullanımı (Bölüm 30), sıra değiştirme ve dolgu testlerinin “bu iki modelle, Türkçe haber özetleri üzerinde” çalıştırıldığı (Bölüm 14).
+- 22.2 başlığı değişti (“Kaç örnek karar vermeye yeter?”), çapa ve numara aynı; başlığı metin içinde adıyla anan bölüm varsa güncellemeli.
+- Bölüm 20 (RAG) ve 19 editörüne: 22.3 kütüphane derleminden K1–K4'ü ve “Kütüphane cumartesi kaçta kapanıyor?” sorusunu aynen kullanıyor; soru tarihi 21 Aralık 2026 ve “30 gün içinde yürürlüğe giren istisna” kuralı 22'ye ait bir rubrik kararı. `@sec-rag-kusurlar'ün` eki 20.4 varsayıyor.
+- Bölüm 35: `@sec-llm-degerlendirme'deydi` satırı check-suffixes'te elle bakılacak satır olarak duruyor (Bölüm 35'e ait).
+- Bölüm 30 editörüne: alıştırma 3 “yanıt kalitesine eylem geçmişi eklenince 2×2” sorusunu @sec-ajan-degerlendirme'ye bağlıyor.
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 - **23 (şu an revize ediliyor).**
@@ -304,6 +312,25 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - **33 (@sec-dagitim).** Mülakat 6, idempotent yeniden denemeler için 33'e işaret ediyor; 33'te yeniden deneme ve idempotency anlatılmıyorsa atıf yumuşatılmalı.
 - **36 / 37.** Dolaylı prompt enjeksiyonu 36'ya, onay kapısı ve “onay parametre özetine bağlanır” 37'ye işaret ediyor.
 - **35.** `@sec-llm-degerlendirme'deydi` eki elle kontrol edilmeli (`check-suffixes`).
+
+### 25 · Bağlam Mühendisliği
+
+- **Bölüm 26 (Bellek) için `erisilebilir` değerleri.** Ortak oda tablosuna yalnız bu öznitelik eklendi. Odalar, kapasiteler ve notlar değişmedi. `oda_ara`'nın imzası aynı; dönen her oda kaydında `erisilebilir` alanı var.
+
+  | Oda | Şube | Kapasite | `erisilebilir` |
+  |---|---|---|---|
+  | `MK-201` | Merkez (`MK`) | 2 | **hayır** |
+  | `MK-204` | Merkez (`MK`) | 4 | **evet** |
+  | `MF-12` | Mühendislik (`MF`) | 2 | **evet** |
+  | `MF-15` | Mühendislik (`MF`) | 6, projeksiyonlu | **evet** |
+
+  - Vaka mantığı: kullanıcı Merkez'i seçiyor. Kısıt kaybolursa ajan kapasiteye en uygun oda olarak `MK-201`'i önerir (yanlış). Kısıt korunursa `MK-201` elenir ve öneri `MK-204` olur.
+  - Kısıt cümlesi birebir: **“tekerlekli sandalye erişimi gerekli”**. İlk mesaj: “Yarın kütüphanede iki kişilik boş oda bul. Arkadaşım için tekerlekli sandalye erişimi gerekli.”
+  - Olgu kaydında tarih mutlak: `2026-12-21 14.00-16.00` (konuşma günü “yarın”). 26 iki günlük akışta bu tarihi kullanırsa tutarlı olur.
+  - 25 kısıtın oturum ötesinde saklanmasını (rıza, süre, silme hakkı, değişen tercih) açıkça 26'ya bırakıyor: 25.6 sonu, 3. alıştırma ve bölüm sonu geçişi.
+- **Bölüm 28.** Yalıtım kısmı “alt ajan ebeveynin sabit kısıtını görmez; devirde açıkça ilet” notuyla @sec-cok-ajanli'ye bağlanıyor. 8. mülakat sorusu da aynı vakayı kullanıyor.
+- **Bölüm 23 ve 24.** Yalnız mevcut başvurular var (`@sec-ajan-anatomisi`, `@sec-arac-tasarimi`). Onların metnine dair yeni bir varsayım eklenmedi; `RZ-1042`, `oda_ayir` ve `rezervasyon_sorgula` ortak vaka tablosundaki biçimiyle kullanıldı.
+- **Bölüm 25'in iç numarası değişti.** Örneğin önbellek 25.1.1 kaldı, sıkıştırma 25.2'ye çıktı, uzun bağlam 25.3'e indi. Başka bölümler çapaya bağlandığı için etkilenmez. Ama başka bir bölümün metninde elle yazılmış “25.x” varsa kontrol edilmeli (taramada rastlanmadı).
 
 ### Ek A · Ortam Kurulumu
 

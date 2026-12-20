@@ -475,6 +475,19 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Python çıktı blokları 375 px'te yatay kaydırılıyor (kitap genelindeki kod bloğu davranışı).
 - Ölçüm sayıları yeniden üretilmedi (ücretli API ya da model indirme yok). Ölçümler özgün metindeki gibi.
 
+### 22 · LLM Sistemlerini Değerlendirmek
+
+- `make check`: ilk tam koşu (yazım anında) temiz geçti; kendi dosyama ait satır yok. Sonraki koşuda `check-links` Bölüm 19 ve 26'daki eksik bib anahtarları yüzünden kırmızı, `check-markdown` Bölüm 26'da, `check-suffixes` Bölüm 19/26/35'te satır gösteriyor; hiçbiri bu dosyaya ait değil. Hedefleri ayrı ayrı çalıştırdım: glossary-use, ojs (benzersiz adlar), tables, themes, numbering temiz; 22 için suffix/markdown/link satırı 0.
+- `qa_chapter.py 22`: `status_box=False method_note=True short_path=True mulakat_q=11 deeper_links=10 deeper_groups=3 en_link=True svg=2 domain_hits=0 todo=0 dash_per_1k=0.2 not_but_per_1k=1.4` (taban: 8,7 ve 1,9). Ara sürümde domain_hits=1 (mülakat örneğinde “fırın”) çıktı; örnek lokantaya çevrildi.
+- Sandbox render: başarılı. Uyarılar yalnız başka bölümlere giden çapraz bağlantılar (tek bölüm render'ında beklenen “Unable to resolve crossref @sec-rag …”); bölüm içi çapa ya da atıf uyarısı yok. Sandbox silindi.
+- SVG XML ayrıştırma: 2/2 iyi biçimli (viewBox 760×312, 760×318).
+- Çapalar: özgün dosyadaki bütün `{#…}` çapaları yeni dosyada (eksik 0); sözlük kutusu 3 → 7 (faithfulness, inter-annotator-agreement-iaa, held-out-data, llm-as-judge eklendi).
+
+**Bekleyen / doğrulanamayan.**
+
+- Hakem denetiminin madde düzeyindeki iki sıralı hükümleri, prompt'lar ve digest'ler yayımlanmadıkça hakem tablosu betimsel kalıyor; McNemar, haber düzeyinde bootstrap ve kendini kayırma probe'u yapılamadı (model çağrısı yasaktı).
+- Eugene Yan ve Hamel Husain yazılarının içeriği yalnız başlık isteğiyle doğrulanabildi; açıklamalar yazıların bilinen içeriğine dayanıyor.
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 - **make check:** aşağıdaki denetimler temiz: glossary-check, check-numbering, check-links, check-glossary-use, check-ojs, check-themes, check-tables, check-markdown.
@@ -506,6 +519,37 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Ölçülen deneylerin ham kayıtları yayımlanmamış (yöntem notunda yazıyor). `traceback` satırındaki iki eksik görev çözülemedi.
 - Oda vakası kodları temsilî. v1/v2 açıklamalarının seçim üzerindeki etkisi hiçbir modelde ölçülmedi; metinde de böyle belirtildi, ölçümü Alıştırma 6'ya bırakıldı.
 - 640 genişlikli yeni SVG 375 px'te ~281 px'e ölçekleniyor. Metin küçük ama okunuyor; kitabın 760'lık şekillerinden daha iri.
+
+### 25 · Bağlam Mühendisliği
+
+- **make -k check:** bu dosyaya ait satır **yok**. Kalan hatalar başka dosyalarda:
+  - `tr/chapters/26-bellek.qmd`: 10 kaynakça anahtarı `references.bib`'de yok; 1 markdown liste işareti; 1 ek uyarısı. Bölüm 26 şu an revize ediliyor.
+  - `tr/chapters/35-uretim-degerlendirme.qmd`: `'deydi` eki elle kontrol edilecek.
+  - Benim dosyamda ek uyarısı çıkmıştı (`@sec-bellek'e/'in` → `'ya/'nın`); düzeltildi.
+- **QA (`qa_chapter.py 25`):** status_box=False, method_note, short_path, goals, sezgi, mulakat_q=10, exercises, deeper_links=10, deeper_groups=3, takeaways, en_link, svg=3, todo=0, dash_per_1k=0,4, not_but_per_1k=1,2.
+- **Çapalar:** özgün dosyadaki bütün `{#sec-…}` çapaları yeni dosyada var (`diff` boş). Gloss sayısı 6 (3 yeni), her terim bir kez işaretli.
+- **Sandbox render** (quarto 1.11.9; son düzenlemeden sonra yeniden):
+  - Başarılı.
+  - Uyarılar yalnız tek dosya render'ında başka bölümlere giden `@sec-…` başvuruları (rag, ajan-anatomisi, bellek vb.); `check-links` bunların kitapta çözüldüğünü doğruluyor.
+  - Kendi çapalarım ve atıflarım çözülüyor (iç başvurular 25.1 … 25.14 olarak basılıyor).
+- **SVG:** üçü de `ElementTree` ile ayrıştı. Tarayıcıda her `<text>` için getBBox kontrolü yapıldı: viewBox dışına taşma 0, metin çakışması 0, kutudan taşma 0.
+- **Tarayıcı** (sandbox `_book`, yerel sunucu):
+  - Araç hatasız çalıştı (`observablehq--error` yok).
+  - 375 px'te `scrollWidth = clientWidth = 375`.
+  - Koyu temada çipler ve çubuk `--fig-*` renklerini izliyor.
+  - Tahmin kapısı, dört strateji ve bütçe uçları sınandı.
+  - Sunucu kapatıldı, sandbox silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- **Ölçüm kayıtları.** Yerel ölçümün kayıtları yayımlanmadı; bu bölüm onları üretemez:
+  - sunucu token sayısı, `num_ctx`, kesilme kontrolü;
+  - görev kimlikleri, prompt'lar, yanıtlar;
+  - eşleştirilmiş karşılaştırma kodu.
+
+  Metin bu eksikleri “yayımlanmadı” diye açıkça yazıyor ve tabloyu koşullu okuyor. Kayıtlar bulunursa 25.3'teki koşul cümleleri sadeleştirilebilir.
+- **SVG'lerin mobil boyutu.** 375 px'te SVG'ler 760 genişlikten yaklaşık 281 px'e ölçekleniyor ve `t-xs` etiketler çok küçük kalıyor. Bu kitap genelinde ortak bir durum (öteki bölümlerin 760 genişlikli şekilleri de aynı). Tema düzeyinde bir çözüm (dar ekranda yatay kaydırma ya da büyütme) koordinatöre bırakıldı.
+- **Kopyala düğmesi.** `echo: false` OJS hücrelerinde Quarto'nun “Panoya Kopyala” düğmesi dar ekranda görünür kalıyor. Bu da kitap genelinde ortak (14 ve 17 aynı hücre seçeneklerini kullanıyor); tema işi.
 
 ### Ek A · Ortam Kurulumu
 
