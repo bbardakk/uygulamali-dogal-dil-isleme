@@ -330,6 +330,18 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - Bölüm 35: `@sec-llm-degerlendirme'deydi` satırı check-suffixes'te elle bakılacak satır olarak duruyor (Bölüm 35'e ait).
 - Bölüm 30 editörüne: alıştırma 3 “yanıt kalitesine eylem geçmişi eklenince 2×2” sorusunu @sec-ajan-degerlendirme'ye bağlıyor.
 
+### 23 · Ajan Anatomisi: Döngü, Durum ve Denetim
+
+- **24 (koordinatörün bildirdiği üç bağ korunuyor, değişiklik gerekmiyor):**
+  - asgari döngü aracın istisnasını yakalayıp gözlem olarak geri veriyor (şematik döngü ve “6 numaralı satır…” paragrafı aynen);
+  - `ERROR: {e}` biçimi aynen;
+  - “durmak bilmeyen ajan” bulgusu (`BRS-26` izi, tek aramalık görevlerin %60'ı) aynen.
+- **Ortak oda vakası:** 24'ün eklediği değerler kullanıldı: `ad="öğrenci-17"`, `istek_kimligi="k-7f3a91c2"` (kusurlu model örneğinde ikinci istek `k-3c9e0b57`), bugün 16 Aralık 2026 Çarşamba (yarın `2026-12-17`), onaysız yazmada `ONAY_GEREKLI`, `oda_ayir`'da önce idempotency sonra çakışma denetimi. İlk yeni kayıt `RZ-1042`; önceden var olan temsilî kayıt `RZ-1041` (MK-204, 17 Aralık 14.00–16.00). 23'ün basit `oda_ayir`'ı “aynı anahtar, farklı içerik” durumunu denetlemiyor (24'te ve Alıştırma 7'sinde ele alınıyor).
+- **25 / 26 / 28:** durum bölümündeki “sonraki bölümler durumu dosyalara, bir bellek deposuna ve alt ajanlara taşıyor” cümlesi korundu (@sec-baglam-muhendisligi, @sec-bellek, @sec-cok-ajanli).
+- **Başka bölümler:** 01, 22, 24–30, 32–34, 39 ve Ek D/E bu bölüme atıf yapıyor; atıf yapılan ölçümler (2,0 model çağrısı, %60 bütçeye çarpma, transkriptin büyümesi, %100 → %40) ve çapalar değişmedi.
+- **19:** `@lin2020pretrained` bib'de yok; `@sec-cozumleme'nin` → `'in`, `@sec-erisim-sonuclar'daki` → `'teki` (check-suffixes).
+- **35:** `@sec-llm-degerlendirme'deydi` elle kontrol edilmeli.
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 - **23 (şu an revize ediliyor).**

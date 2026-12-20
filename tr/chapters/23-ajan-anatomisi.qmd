@@ -1,47 +1,501 @@
 # Ajan Anatomisi: Döngü, Durum ve Denetim {#sec-ajan-anatomisi}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 23. bölüm](../../en/chapters/23-agent-anatomy.html). Ölçümler
-`ollama` 0.24.0 üzerinden `qwen3.5:9b`'yi uydurma projelerden oluşan bir
-veritabanına karşı çalıştırıyor; uydurma proje kodları ve bütçeler, modelin ön
-bilgisinden doğru cevap verme olasılığını çok düşürür. Görev kimlikleri, tam
-prompt, model digest'i ve çağrı/yanıt günlükleri bu bölümde yayımlanmadı. Araç *tasarımı* — şemalar, açıklamalar, hata
-mesajları — @sec-arac-tasarimi'ün konusu. Bu bölüm onu bilerek o bölüme
-bırakıyor ve yalnızca döngünün kendisini ele alıyor. Yazılım: NumPy 2.5.2,
-Python 3.14.5.
+Bir öğrenci üniversitenin asistanına şunu yazıyor: “Yarın kütüphanede iki
+kişilik boş oda bul.” Kampüste iki kütüphane var: Merkez Kütüphane (`MK`) ve
+Mühendislik Fakültesi Kütüphanesi (`MF`). Hangisinin kastedildiği belli değil.
+Saat de söylenmemiş. Sistem hemen arama mı yapmalı, yoksa önce şubeyi mi
+sormalı?
+
+Akla ilk gelen cevap hızdan yana: iki şubeyi de tara, ilk boş odayı bul, hatta
+ayır ve “Odanız hazır” de. Bu yol üç yerde yanlış. Saat bilinmeden yapılan bir
+arama, sistemin uydurduğu bir saate göre sonuç verir. Öğrenci odayı bulmayı
+istedi, ayırmayı istemedi; kütüphane takvimine kayıt yazmak onun onayını
+gerektirir. Üçüncü hata en zor fark edilenidir: aramada boş görünen bir oda
+henüz kimseye ayrılmış değildir. **“Oda bulundu” ile “oda ayrıldı” farklı
+olaylardır.** İkincisini ancak takvimde bir kayıt numarası oluştuğunda ve o
+kayıt sorgulanıp doğrulandığında söyleyebiliriz.
+
+Doğru davranış bir dizi küçük karardan oluşuyor. Önce eksik bilgiyi sor. Cevap
+gelince ara. Bir oda bulununca onay iste. Onay gelince ayır. Dönen kayıt
+numarasını sorgula. Kayıt takvimdeyse “ayrıldı” de. Her adımda sistem, o ana
+kadar gördüklerine bakarak bir sonraki eylemi seçiyor. Bu bölümün konusu bu
+seçimi yapan yapı: ajan döngüsü. Döngünün her turunda dört ayrı olay var ve
+bölüm boyunca onları ayrı tutacağız:
+
+- **Öneri.** Model bir eylem önerir: bir
+  [araç çağrısı](#gloss-tool-call){#term-tool-call .term-ref} (ör.
+  `oda_ara`), kullanıcıya bir soru ya da bir cevap.
+- **Yürütme.** Modelin etrafındaki kendi kodumuz, yani çalışma zamanı
+  (runtime), öneriyi denetler ve uygunsa aracı çalıştırır. Model hiçbir şeyi
+  kendisi çalıştırmaz.
+- **Gözlem.** Aracın sonucu ya da hata kodu kayda eklenir ve modelin bir
+  sonraki kararında görünür.
+- **Bitiş.** Koşu üç yoldan biriyle biter. Model araç çağırmayıp bir cevap
+  verir ya da kullanıcıya bir soru sorar; ya da çalışma zamanı bir bütçe dolduğu
+  için koşuyu keser.
+
+::: {#gloss-tool-call .column-margin .term-gloss}
+**Araç çağrısı** (tool call): modelin ürettiği yapılandırılmış istek, yani bir
+fonksiyon adı ve argümanlar. Yürütülüp yürütülmeyeceğine model değil, çalışma
+zamanı karar verir. [↩](#term-tool-call){.term-back}
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+Oda vakası temsilîdir: kurgusal bir üniversitenin kütüphanesi ve sahte bir
+takvim. Bölümün ölçümleri ise ayrı ve gerçek bir deneyden geliyor. Küçük bir
+modele, uydurma projelerden oluşan bir veritabanında bir ile beş arasında arama
+gerektiren sorular soruldu. Araç çağrıları her görevde doğru sayıda ve doğru
+biçimde yapıldığı hâlde doğruluk %100'den %40'a düştü. Aynı modelle elle
+yazılmış bir metin protokolü ise en kolay görevde koşuların %60'ında
+duramadı. İki sonuç da aynı soruya çıkıyor: döngü neye bakarak ilerlemeli ve ne
+zaman durmalı?
 
-- asgari ajan döngüsünü (agent loop) — model, araç çağrısı, gözlem, model — sıfırdan
-  yazabilir ve her satırın ne işe yaradığını adlandırabilirsiniz;
-- döngünün *durumunun* ne olduğunu ve bunun neden işin zor kısmı olduğunu
-  söyleyebilirsiniz;
-- bağımsız araç araması sayısı arttıkça bu deneyde cevap doğruluğunun nasıl
-  değiştiğini yorumlayabilir ve bunu ardışık karar sayısından ayırabilirsiniz;
-- bir görevin ne zaman ajan istediğine, ne zaman sabit bir hattın (pipeline)
-  daha güvenli bir mühendislik tercihi olduğuna karar verebilirsiniz.
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
 
-## Döngü ve başka hiçbir şey {#sec-ajan-anatomisi-dongu}
+- bir ajan turunu öneri, yürütme, gözlem ve bitiş olaylarına ayırmak; asgari
+  ajan döngüsünü sahte araçlarla çalıştırıp her parçanın işini adlandırmak;
+- “oda bulundu” ile “oda ayrıldı” durumlarını ayırmak: yazma araçlarını
+  kullanıcı onayına bağlamak ve bir iddiayı yetkili kayıttan doğrulamak;
+- asgari döngüde bir sonraki adım için neyin saklandığını açıklamak ve bunun
+  maliyete, hatalara ve yeniden denemeye etkisini söylemek;
+- ölçülen deneyde bağımsız arama sayısı arttıkça doğruluğun nasıl değiştiğini
+  yorumlamak; arama sayısını ardışık karar sayısından, model çağrısını araç
+  çağrısından ayırmak;
+- döngünün çıkışını denetlenebilir bir koşula çevirmek: bitirme aracı, tekrar
+  saptama ve birden çok bütçe;
+- bir görev için sabit hat, yönlendirici ya da döngü arasında dallanma
+  ölçütüyle karar vermek.
 
-Bir ajan sihir değildir. Bu bölümdeki [asgari
-[**ajan döngüsü**](#gloss-agent-loop){#term-agent-loop .term-ref}, fonksiyonlara
-erişimi olan bir dil modelinin etrafındaki bir while döngüsüdür]{.hl}: model bir
-araç eylemi seçer, çalışma zamanı sonucu geri verir, model yeniden karar verir.
-Gerçek ajanlar bu çevrime durum, plan, denetim ve durma kuralları ekleyebilir.
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz şu: *ajan bir sonraki adımı neye
+bakarak seçiyor ve ne zaman durmalı?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılış ve döngünün dört olayı.
+2. @sec-ajan-anatomisi-dongu: oda isteğinin turlarını gösteren şekil ve sahte
+   araçlarla çalışan döngü kodu (çıktısıyla birlikte).
+3. @sec-ajan-anatomisi-durum: ilk dört paragraf ve “üç sonuç”.
+4. @sec-ajan-anatomisi-bozulma: ölçüm tablosu, etkileşimli grafik ve “Durmak
+   neden bir protokolde kolay, diğerinde zor?” şekli.
+5. @sec-ajan-anatomisi-karar: dallanma ölçütü tablosu.
+
+İlk okumada atlayabilecekleriniz: başlığı “İleri ayrıntı” ile başlayan kapalı
+kutular (sağlayıcıların mesaj biçimleri, güven aralıkları ve testler, ters
+hesap, iki protokolün ayrıntılı karşılaştırması) ve “Bu kısmın sınırları”
+kutuları. Bunlar ikinci okumada ve mülakat hazırlığında işe yarar.
+
+Kısa yolun sonunda şunları yapabilmelisiniz: bir ajan izini okuyup her satırın
+hangi olay olduğunu söylemek, “ayrıldı” diyebilmek için hangi gözlemin
+gerektiğini belirtmek ve bir görevin döngü isteyip istemediğine karar vermek.
+:::
+
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
+
+- **Ölçüm.** @sec-ajan-anatomisi-bozulma'teki sayılar `ollama` 0.24.0
+  üzerinden `qwen3.5:9b` ile, uydurma projelerden oluşan bir veritabanına karşı
+  koşuldu. Uydurma proje kodları ve bütçeler, modelin ön bilgisinden doğru
+  cevap vermesini çok olası olmaktan çıkarır. Her arama sayısında 25 görev,
+  sıcaklık 0, tam eşleşmeli puanlama ve 14 adımlık bütçe kullanıldı. Hiçbir
+  ajan framework'ü kullanılmadı. Yazılım: NumPy 2.5.2, Python 3.14.5.
+- **Yayımlanmayanlar.** Görev kimlikleri, görev üretim betiği, tam prompt
+  (istem), model digest'i ve çağrı/yanıt günlükleri bu bölümde yok. Bu yüzden
+  madde düzeyindeki analizler (hatanın argümanda mı toplamada mı olduğu,
+  eşleştirilmiş testler) yapılamıyor; ilgili yerlerde bekleyen iş olarak yazıldı. Bölümdeki
+  tek koşu izi (`BRS-26`), metin protokolünün bir koşusundan kısaltılarak
+  aktarıldı.
+- **Kapsam.** Araç *tasarımı*, yani şemalar, açıklamalar ve hata mesajları,
+  @sec-arac-tasarimi'ün konusu. Bu bölüm yalnızca döngüyü ele alıyor.
+- **Bu revizyonda eklenenler (Aralık 2026).** Oda ayırma vakası, şekildeki
+  turlar ve Python blokları temsilîdir. Kitabın 23–30. bölümlerinde ortak
+  kullanılan kurgusal bir kütüphane sistemine aittir; gerçek bir kurum ya da
+  API değildir. Kodlar Python 3.13 ile betik olarak çalıştırıldı; model
+  çağrılmadı, ağ kullanılmadı. Yazma cevabının kaybolması sabit seed'li bir
+  rastgele sayı üreteciyle taklit edildi. Yeni bir model ölçümü yapılmadı.
+:::
+
+## Bir ajan turunda ne olur? {#sec-ajan-anatomisi-dongu}
+
+Açılıştaki isteği tur tur izleyelim. [Bu bölümdeki asgari
+[**ajan döngüsü**](#gloss-agent-loop){#term-agent-loop .term-ref}, araç
+çağırabilen bir dil modelinin etrafındaki bir `while` döngüsüdür]{.hl}: model
+bir eylem önerir, çalışma zamanı onu yürütür, sonuç modele geri verilir ve model
+yeniden karar verir. Gerçek ajanlar bu çevrime durum, plan, denetim ve durma
+kuralları ekler. Planlama, bellek ve orkestrasyon (orchestration: ajanların ve
+adımların koordinasyonu) bu döngünün etrafındaki mühendisliktir.
 
 ::: {#gloss-agent-loop .column-margin .term-gloss}
-**Ajan döngüsü** (agent loop) — model bir eylem seçer, çalışma zamanı
+**Ajan döngüsü** (agent loop): model bir eylem seçer, çalışma zamanı
 (runtime: modelin etrafında çağrıları yürüten ve sonuçları ekleyen kendi
-kodunuz) onu yürütür, sonuç transkripte (transcript: koşu boyunca biriken mesaj ve
-araç sonucu kaydı) eklenir ve model yeniden seçer. Model araç çağırmayı
+kodunuz) onu yürütür, sonuç transkripte (transcript: koşu boyunca biriken mesaj
+ve araç sonucu kaydı) eklenir ve model yeniden seçer. Model araç çağırmayı
 bıraktığında biter. [↩](#term-agent-loop){.term-back}
 :::
 
-Diğer her şey — planlama, bellek, orkestrasyon (orchestration: ajanların ve
-adımların koordinasyonu) — o döngünün
-etrafındaki mühendisliktir. İşte asgari döngü, şematik hâliyle:
+Aşağıdaki şekil oda isteğini altı tura bölüyor. Okumadan önce tahmin edin:
+kullanıcı kaç kez araya giriyor, takvime kaç kez dokunuluyor?
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Bir istekte kim öneriyor, kim yürütüyor, kayıt nerede?</div>
+<div style="overflow-x:auto">
+<svg viewBox="0 0 760 406" style="max-width:760px;min-width:640px" role="img"
+     aria-label="Temsilî oda ayırma isteğinin altı turu, beş sütunlu bir tablo gibi. Sütunlar: kullanıcı, model (öneri), çalışma zamanı (yürütme), takvim (yetkili kayıt) ve son bilinen durum. Birinci turda şube ve saat eksik; model soru sorar, araç çağrısı olmadığı için koşu kullanıcıya soru çıkışıyla biter. İkinci turda kullanıcı Merkez ve 14.00–16.00 der; model oda_ara önerir, çalışma zamanı okuma aracını onaysız yürütür, takvim MK-201'i döndürür; durum: oda bulundu, henüz ayrılmadı. Üçüncü turda model onay ister ve koşu yine kullanıcıya soru çıkışıyla biter. Dördüncü turda kullanıcı onay verir; model oda_ayir önerir, çalışma zamanı onayı kontrol edip yazmayı yürütür, takvim RZ-1042 kaydını yazar; durum: numara döndü ama doğrulanmadı. Beşinci turda rezervasyon_sorgula kaydın takvimde olduğunu gösterir; durum: oda ayrıldı. Altıncı turda model cevap verir ve koşu cevap çıkışıyla biter. Altta üçüncü çıkış: adım bütçesi dolarsa çalışma zamanı koşuyu keser.">
+  <text x="65" y="18" class="t-xs t-mid t-b t-muted">KULLANICI</text>
+  <text x="65" y="31" class="t-xs t-mid t-muted">mesaj ve onay</text>
+  <text x="220" y="18" class="t-xs t-mid t-b t-accent">MODEL</text>
+  <text x="220" y="31" class="t-xs t-mid t-muted">öneri</text>
+  <text x="386" y="18" class="t-xs t-mid t-b t-warm">ÇALIŞMA ZAMANI</text>
+  <text x="386" y="31" class="t-xs t-mid t-muted">yürütme</text>
+  <text x="532" y="18" class="t-xs t-mid t-b t-navy">TAKVİM</text>
+  <text x="532" y="31" class="t-xs t-mid t-muted">yetkili kayıt</text>
+  <text x="681" y="18" class="t-xs t-mid t-b t-b">SON BİLİNEN DURUM</text>
+  <text x="681" y="31" class="t-xs t-mid t-muted">sonraki tura kalan</text>
+  <line x1="6" y1="40" x2="754" y2="40" class="ln-thin"/>
+  <rect x="6" y="53" width="118" height="40" rx="6" class="chip"/>
+  <text x="65" y="65" class="t-xs t-mid">“Yarın kütüphanede</text>
+  <text x="65" y="76.5" class="t-xs t-mid">iki kişilik boş</text>
+  <text x="65" y="88" class="t-xs t-mid">oda bul.”</text>
+  <rect x="140" y="53" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="70.75" class="t-xs t-mid">şube ve saat yok:</text>
+  <text x="220" y="82.25" class="t-xs t-mid">önce sormalı</text>
+  <rect x="316" y="53" width="140" height="40" rx="6" class="box ln-dash"/>
+  <text x="386" y="69" class="t-xs t-mid t-b">ÇIKIŞ</text>
+  <text x="386" y="82" class="t-xs t-mid">kullanıcıya soru</text>
+  <path d="M126 73.0 L 133 73.0" class="ln"/><path d="M133 70.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M302 73.0 L 309 73.0" class="ln"/><path d="M309 70.0 l 5 3 l -5 3 z" class="head"/>
+  <text x="532" y="76.5" class="t-xs t-mid t-muted">dokunulmadı</text>
+  <rect x="608" y="53" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="70.75" class="t-xs t-mid">şube ? · saat ?</text>
+  <text x="681" y="82.25" class="t-xs t-mid">arama yapılmadı</text>
+  <rect x="6" y="103" width="118" height="40" rx="6" class="chip"/>
+  <text x="65" y="120.75" class="t-xs t-mid">“Merkez,</text>
+  <text x="65" y="132.25" class="t-xs t-mid">14.00–16.00.”</text>
+  <rect x="140" y="103" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="120.75" class="t-xs t-mid t-mono t-accent">oda_ara(MK,</text>
+  <text x="220" y="132.25" class="t-xs t-mid t-mono t-accent">14–16, kisi=2)</text>
+  <rect x="316" y="103" width="140" height="40" rx="6" class="box-warm"/>
+  <text x="386" y="120.75" class="t-xs t-mid">okuma aracı:</text>
+  <text x="386" y="132.25" class="t-xs t-mid">onaysız yürütülür</text>
+  <path d="M126 123.0 L 133 123.0" class="ln"/><path d="M133 120.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M302 123.0 L 309 123.0" class="ln"/><path d="M309 120.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="472" y="103" width="120" height="40" rx="6" class="box-navy"/>
+  <text x="532" y="120.75" class="t-xs t-mid">okundu:</text>
+  <text x="532" y="132.25" class="t-xs t-mid">[MK-201]</text>
+  <path d="M458 123.0 L 465 123.0" class="ln"/><path d="M465 120.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M594 123.0 L 601 123.0" class="ln"/><path d="M601 120.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="608" y="103" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="120.75" class="t-xs t-mid">oda BULUNDU</text>
+  <text x="681" y="132.25" class="t-xs t-mid">henüz ayrılmadı</text>
+  <rect x="140" y="153" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="170.75" class="t-xs t-mid">“MK-201 boş.</text>
+  <text x="220" y="182.25" class="t-xs t-mid">Ayırayım mı?”</text>
+  <rect x="316" y="153" width="140" height="40" rx="6" class="box ln-dash"/>
+  <text x="386" y="169" class="t-xs t-mid t-b">ÇIKIŞ</text>
+  <text x="386" y="182" class="t-xs t-mid">kullanıcıya soru</text>
+  <path d="M302 173.0 L 309 173.0" class="ln"/><path d="M309 170.0 l 5 3 l -5 3 z" class="head"/>
+  <text x="532" y="176.5" class="t-xs t-mid t-muted">dokunulmadı</text>
+  <rect x="608" y="153" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="170.75" class="t-xs t-mid">MK-201 bulundu</text>
+  <text x="681" y="182.25" class="t-xs t-mid">onay bekleniyor</text>
+  <rect x="6" y="203" width="118" height="40" rx="6" class="chip"/>
+  <text x="65" y="220.75" class="t-xs t-mid">“Evet, ayır.”</text>
+  <text x="65" y="232.25" class="t-xs t-mid">(onay verildi)</text>
+  <rect x="140" y="203" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="220.75" class="t-xs t-mid t-mono t-accent">oda_ayir(MK-201,</text>
+  <text x="220" y="232.25" class="t-xs t-mid t-mono t-accent">…, k-7f3a91c2)</text>
+  <rect x="316" y="203" width="140" height="40" rx="6" class="box-warm"/>
+  <text x="386" y="220.75" class="t-xs t-mid">yazma aracı: onay</text>
+  <text x="386" y="232.25" class="t-xs t-mid">kayıtlı, yürütülür</text>
+  <path d="M126 223.0 L 133 223.0" class="ln"/><path d="M133 220.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M302 223.0 L 309 223.0" class="ln"/><path d="M309 220.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="472" y="203" width="120" height="40" rx="6" class="box-navy"/>
+  <text x="532" y="220.75" class="t-xs t-mid">yazıldı:</text>
+  <text x="532" y="232.25" class="t-xs t-mid">RZ-1042</text>
+  <path d="M458 223.0 L 465 223.0" class="ln"/><path d="M465 220.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M594 223.0 L 601 223.0" class="ln"/><path d="M601 220.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="608" y="203" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="220.75" class="t-xs t-mid">RZ-1042 döndü</text>
+  <text x="681" y="232.25" class="t-xs t-mid">henüz doğrulanmadı</text>
+  <rect x="140" y="253" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="270.75" class="t-xs t-mid t-mono t-accent">rezervasyon_sorgula</text>
+  <text x="220" y="282.25" class="t-xs t-mid t-mono t-accent">(RZ-1042)</text>
+  <rect x="316" y="253" width="140" height="40" rx="6" class="box-warm"/>
+  <text x="386" y="270.75" class="t-xs t-mid">okuma aracı:</text>
+  <text x="386" y="282.25" class="t-xs t-mid">yürütülür</text>
+  <path d="M302 273.0 L 309 273.0" class="ln"/><path d="M309 270.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="472" y="253" width="120" height="40" rx="6" class="box-navy"/>
+  <text x="532" y="270.75" class="t-xs t-mid">kayıt</text>
+  <text x="532" y="282.25" class="t-xs t-mid">takvimde: var</text>
+  <path d="M458 273.0 L 465 273.0" class="ln"/><path d="M465 270.0 l 5 3 l -5 3 z" class="head"/>
+  <path d="M594 273.0 L 601 273.0" class="ln"/><path d="M601 270.0 l 5 3 l -5 3 z" class="head"/>
+  <rect x="608" y="253" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="270.75" class="t-xs t-mid">oda AYRILDI</text>
+  <text x="681" y="282.25" class="t-xs t-mid">kayıtla doğrulandı</text>
+  <rect x="140" y="303" width="160" height="40" rx="6" class="box-accent"/>
+  <text x="220" y="320.75" class="t-xs t-mid">“MK-201 ayrıldı.</text>
+  <text x="220" y="332.25" class="t-xs t-mid">No: RZ-1042.”</text>
+  <rect x="316" y="303" width="140" height="40" rx="6" class="box ln-dash"/>
+  <text x="386" y="319" class="t-xs t-mid t-b">ÇIKIŞ</text>
+  <text x="386" y="332" class="t-xs t-mid">cevap</text>
+  <path d="M302 323.0 L 309 323.0" class="ln"/><path d="M309 320.0 l 5 3 l -5 3 z" class="head"/>
+  <text x="532" y="326.5" class="t-xs t-mid t-muted">dokunulmadı</text>
+  <rect x="608" y="303" width="146" height="40" rx="6" class="chip"/>
+  <text x="681" y="326.5" class="t-xs t-mid">koşu bitti</text>
+  <text x="65" y="376" class="t-xs t-mid t-muted">her satır</text>
+  <text x="65" y="388" class="t-xs t-mid t-muted">bir tur</text>
+  <rect x="140" y="358" width="614" height="40" rx="6" class="box-rose ln-dash"/>
+  <text x="447" y="374" class="t-xs t-mid t-b t-rose">ÜÇÜNCÜ ÇIKIŞ · ADIM BÜTÇESİ DOLDU</text>
+  <text x="447" y="388" class="t-xs t-mid t-muted">model ne cevap ne soru üretirse çalışma zamanı koşuyu keser; transkript saklanır</text>
+</svg>
+</div>
+```
+
+::: {.fig-cap}
+Şematik; oda vakası temsilîdir. Her satır bir tur. Model yalnızca öneri
+sütununda çalışır; takvime dokunan tek taraf çalışma zamanıdır. Sağ sütun,
+sonraki tura kalan bilgiyi gösterir: ikinci turdan sonra oda *bulunmuştur*,
+beşinci turdan sonra *ayrılmıştır*. Koşu üç yoldan biriyle biter: kullanıcıya
+soru, cevap ya da adım bütçesinin dolması. Aşağıdaki kodda dördüncü turdaki
+yazma bir kez zaman aşımına da düşüyor; şekil bu ayrıntıyı göstermiyor.
+:::
+::::
+
+Kullanıcı iki kez araya giriyor: önce şube ve saati söylemek, sonra onay vermek
+için. Takvime üç kez dokunuluyor: bir arama, bir yazma, bir doğrulama. Üç
+ayrıntıya dikkat edin. Birincisi, soru sormak da bir çıkıştır. Model araç
+çağırmadığında koşu biter; kullanıcının cevabı yeni bir koşu başlatır. İkincisi,
+okuma ve yazma araçları aynı muameleyi görmüyor. Çalışma zamanı `oda_ayir`'ı
+yalnızca kayıtlı bir onay varsa yürütüyor. Üçüncüsü, `RZ-1042` numarasının
+dönmesi bile tek başına yetmiyor; kayıt ayrıca sorgulanıyor.
+
+### Sahte araçlarla çalışan bir döngü
+
+Aynı turları çalıştırılabilir küçük bir programla kuralım. Model
+çağırmayacağız. Modelin yerine, durumu okuyup sıradaki eylemi seçen kural
+tabanlı bir `karar` fonksiyonu koyacağız. Araçlar bellek içinde duran sahte bir
+takvime bağlı. Böylece döngünün kendisini model davranışından ayrı
+inceleyebiliriz.
+
+Önce araçlar. `oda_ara` ve `rezervasyon_sorgula` yalnızca okur; `oda_ayir`
+takvime yazar. Yazmanın bir özelliği var: ağ bazen cevabı yolda kaybeder. Kayıt
+oluşmuştur ama çağıran taraf bunu öğrenemez. Bu durumu sabit seed'li bir
+rastgele sayı üreteciyle taklit ediyoruz. `istek_kimligi` bir
+[**idempotency**](#gloss-idempotency){#term-idempotency .term-ref} anahtarıdır:
+aynı anahtarla gelen ikinci istek yeni kayıt açmaz, ilk kaydın numarasını
+döndürür.
+
+::: {#gloss-idempotency .column-margin .term-gloss}
+**idempotency**: etkisini tekrarlamadan yinelenebilen çağrı. Burada
+`istek_kimligi` aynı kaldıkça `oda_ayir` kaç kez çağrılırsa çağrılsın takvimde
+tek kayıt oluşur; yeniden denenen bir yazmayı güvenli kılan budur.
+[↩](#term-idempotency){.term-back}
+:::
+
+```python
+import random
+
+# Temsilî kütüphane takvimi: bellek içinde duran sahte bir dış sistem.
+ODALAR = {"MK-201": ("MK", 2), "MK-204": ("MK", 4),  # oda: (şube, kapasite)
+          "MF-12": ("MF", 2), "MF-15": ("MF", 6)}
+TAKVIM = {"RZ-1041": dict(oda="MK-204", tarih="2026-12-17",  # yetkili kayıt
+                          baslangic="14:00", bitis="16:00")}
+ISTEKLER = {}                 # istek_kimligi -> rezervasyon_no
+ag = random.Random(13)        # yazma cevabının yolda kaybolması için seed
+
+def cakisir(k, oda, tarih, bas, bit):
+    return (k["oda"] == oda and k["tarih"] == tarih
+            and bas < k["bitis"] and k["baslangic"] < bit)
+
+def dolu(oda, tarih, bas, bit):
+    return any(cakisir(k, oda, tarih, bas, bit) for k in TAKVIM.values())
+
+def oda_ara(sube, tarih, baslangic, bitis, kisi):                 # okuma
+    uygun = [o for o, (s, kap) in ODALAR.items() if s == sube
+             and kap >= kisi and not dolu(o, tarih, baslangic, bitis)]
+    return sorted(uygun, key=lambda o: ODALAR[o][1])  # önce küçük oda
+
+def oda_ayir(oda, tarih, baslangic, bitis, ad, istek_kimligi):    # yazma
+    if istek_kimligi not in ISTEKLER:      # aynı anahtar ikinci kayıt açmaz
+        if dolu(oda, tarih, baslangic, bitis):
+            return {"hata": "CAKISMA"}
+        no = f"RZ-{1041 + len(TAKVIM)}"
+        TAKVIM[no] = dict(oda=oda, tarih=tarih, baslangic=baslangic,
+                          bitis=bitis, ad=ad)
+        ISTEKLER[istek_kimligi] = no
+    if ag.random() < 0.5:                  # kayıt yazıldı, cevap kayboldu
+        return {"hata": "ZAMAN_ASIMI"}
+    return {"rezervasyon_no": ISTEKLER[istek_kimligi]}
+
+def rezervasyon_sorgula(rezervasyon_no):                            # okuma
+    return {"rezervasyon_no": rezervasyon_no,
+            "takvimde": rezervasyon_no in TAKVIM}
+```
+
+Sonra durum ve karar. `durum` sözlüğü, ajanın bir sonraki adım için sakladığı
+her şeyi alan alan tutuyor. `karar` bu alanlardan başka hiçbir şeye bakmıyor.
+Gerçek bir dil modeli döngüsünde bu bilgilerin hepsi mesaj geçmişinin içinde
+dağınık durur; bu farkı @sec-ajan-anatomisi-durum'de açacağız. `tarih`
+alanındaki “yarın” çevirisini de modele bırakmadık: bugünün tarihini (burada
+16 Aralık 2026, Çarşamba) bilen çalışma zamanı onu `2026-12-17` olarak yazdı.
+
+```python
+# Ajanın bir sonraki adım için sakladığı durum. Bir LLM döngüsünde bu
+# bilgiler transkriptin içinde dağınık durur; burada alan alan tutuluyor.
+durum = dict(tarih="2026-12-17", kisi=2, ad="öğrenci-17",
+             istek_kimligi="k-7f3a91c2", sube=None, baslangic=None,
+             bitis=None, bulunan=None, onay=False, rezervasyon_no=None,
+             dogrulandi=False)
+
+def karar(d):
+    """Model yerine kural tabanlı karar: durumu okur, eylem önerir."""
+    if d["sube"] is None or d["baslangic"] is None:
+        return ("soru", "Hangi şube (MK ya da MF), hangi saat aralığı?")
+    if d["bulunan"] is None:
+        return ("arac", "oda_ara", dict(sube=d["sube"], tarih=d["tarih"],
+                baslangic=d["baslangic"], bitis=d["bitis"], kisi=d["kisi"]))
+    if not d["bulunan"]:
+        return ("soru", "Bu saatte boş oda yok. Başka şube ya da saat?")
+    oda = d["bulunan"][0]
+    if not d["onay"]:
+        return ("soru", f"{oda} boş (bulundu, ayrılmadı). Ayırayım mı?")
+    if d["rezervasyon_no"] is None:
+        return ("arac", "oda_ayir", dict(oda=oda, tarih=d["tarih"],
+                baslangic=d["baslangic"], bitis=d["bitis"], ad=d["ad"],
+                istek_kimligi=d["istek_kimligi"]))
+    if not d["dogrulandi"]:
+        return ("arac", "rezervasyon_sorgula",
+                dict(rezervasyon_no=d["rezervasyon_no"]))
+    return ("cevap", f"{oda} ayrıldı: {d['rezervasyon_no']}.", "ayrildi")
+```
+
+Son olarak çalışma zamanı. `kos` bir koşuyu yönetir: kararı alır, yazma
+aracında onayı arar, aracı yürütür, gözlemi duruma yazar. Onay yoksa aracı hiç
+çağırmaz; modele gözlem olarak `ONAY_GEREKLI` hatasını verir. Araç çağrısı
+olmayan bir öneri koşuyu bitirir. İki koruma daha var. “Ayrıldı” diyen bir cevap,
+doğrulanmış kayıt yoksa reddedilir. Aynı okuma aynı sonucu iki kez daha verirse
+koşu durur. Yazma çağrıları bu tekrar sayacına girmez; onları idempotency
+anahtarı korur.
+
+```python
+ARACLAR = {"oda_ara": (oda_ara, "okuma"), "oda_ayir": (oda_ayir, "yazma"),
+           "rezervasyon_sorgula": (rezervasyon_sorgula, "okuma")}
+
+def gozlemi_yaz(d, ad, sonuc):          # gözlemden saklanacak olanı ayıkla
+    if ad == "oda_ara":
+        d["bulunan"] = sonuc
+    elif ad == "oda_ayir" and "rezervasyon_no" in sonuc:
+        d["rezervasyon_no"] = sonuc["rezervasyon_no"]
+    elif ad == "oda_ayir" and sonuc.get("hata") == "CAKISMA":
+        d["bulunan"] = None              # oda kapılmış: yeniden aranacak
+    elif ad == "rezervasyon_sorgula":
+        d["dogrulandi"] = sonuc["takvimde"]
+
+def bitir(neden, d):                    # koşunun sonu ve saklanan durum
+    print(f"     BİTİŞ    {neden}")
+    print(f"     DURUM    şube={d['sube']} bulunan={d['bulunan']}"
+          f" onay={d['onay']} rz={d['rezervasyon_no']}"
+          f" doğrulandı={d['dogrulandi']}")
+    return neden
+
+def kos(karar_ver, d, butce=6):
+    goruldu, tekrar = {}, 0             # (araç, argümanlar) -> son sonuç
+    for tur in range(1, butce + 1):
+        tip, *oneri = karar_ver(d)
+        if tip != "arac":               # araç çağrısı yok: koşu biter
+            print(f"[{tur}]  ÖNERİ    {tip}: {oneri[0]}")
+            if oneri[1:] == ["ayrildi"] and not d["dogrulandi"]:
+                print("     GÖZLEM   RED: takvimde doğrulanmış kayıt yok")
+                continue                # bulundu, ayrıldı demek değildir
+            return bitir("kullanıcıya soru" if tip == "soru" else "cevap", d)
+        ad, arg = oneri
+        fn, cins = ARACLAR[ad]
+        argumanlar = ", ".join(map(repr, arg.values()))
+        print(f"[{tur}]  ÖNERİ    {ad}({argumanlar})")
+        if cins == "yazma" and not d["onay"]:
+            print("     GÖZLEM   {'hata': 'ONAY_GEREKLI'}  (yürütülmedi)")
+            continue                    # araç hiç çağrılmadı
+        sonuc = fn(**arg)
+        print(f"     YÜRÜTME  {cins}"
+              + (" (onaylı)" if cins == "yazma" else ""))
+        anahtar = (ad, tuple(sorted(arg.items())))
+        if cins == "okuma" and goruldu.get(anahtar) == sonuc:
+            tekrar += 1                 # aynı okuma, aynı sonuç: bilgi yok
+            print("     GÖZLEM   TEKRAR: aynı çağrı aynı sonucu verdi")
+            if tekrar == 2:
+                return bitir("tekrar sınırı", d)
+            continue
+        goruldu[anahtar] = sonuc
+        print(f"     GÖZLEM   {sonuc}")
+        gozlemi_yaz(d, ad, sonuc)
+    return bitir("adım bütçesi doldu", d)
+```
+
+Konuşma üç kullanıcı mesajından oluşuyor ve her mesaj yeni bir koşu başlatıyor;
+tur numaraları koşu içinde sayılıyor. Çıktıyı okumadan önce tahmin edin:
+`oda_ayir` kaç kez önerilir, takvimde sonunda kaç yeni kayıt olur?
+
+```python
+print('kullanıcı: "Yarın kütüphanede iki kişilik boş oda bul."')
+kos(karar, durum)
+print('kullanıcı: "Merkez, 14.00-16.00."')
+durum.update(sube="MK", baslangic="14:00", bitis="16:00")  # LLM'de model
+kos(karar, durum)
+print('kullanıcı: "Evet, ayır."')
+durum["onay"] = True                 # onayı yalnızca kullanıcı verir
+kos(karar, durum)
+print("takvim:", {no: k["oda"] for no, k in TAKVIM.items()})
+```
+
+```text
+kullanıcı: "Yarın kütüphanede iki kişilik boş oda bul."
+[1]  ÖNERİ    soru: Hangi şube (MK ya da MF), hangi saat aralığı?
+     BİTİŞ    kullanıcıya soru
+     DURUM    şube=None bulunan=None onay=False rz=None doğrulandı=False
+kullanıcı: "Merkez, 14.00-16.00."
+[1]  ÖNERİ    oda_ara('MK', '2026-12-17', '14:00', '16:00', 2)
+     YÜRÜTME  okuma
+     GÖZLEM   ['MK-201']
+[2]  ÖNERİ    soru: MK-201 boş (bulundu, ayrılmadı). Ayırayım mı?
+     BİTİŞ    kullanıcıya soru
+     DURUM    şube=MK bulunan=['MK-201'] onay=False rz=None doğrulandı=False
+kullanıcı: "Evet, ayır."
+[1]  ÖNERİ    oda_ayir('MK-201', '2026-12-17', '14:00', '16:00', 'öğrenci-17', 'k-7f3a91c2')
+     YÜRÜTME  yazma (onaylı)
+     GÖZLEM   {'hata': 'ZAMAN_ASIMI'}
+[2]  ÖNERİ    oda_ayir('MK-201', '2026-12-17', '14:00', '16:00', 'öğrenci-17', 'k-7f3a91c2')
+     YÜRÜTME  yazma (onaylı)
+     GÖZLEM   {'rezervasyon_no': 'RZ-1042'}
+[3]  ÖNERİ    rezervasyon_sorgula('RZ-1042')
+     YÜRÜTME  okuma
+     GÖZLEM   {'rezervasyon_no': 'RZ-1042', 'takvimde': True}
+[4]  ÖNERİ    cevap: MK-201 ayrıldı: RZ-1042.
+     BİTİŞ    cevap
+     DURUM    şube=MK bulunan=['MK-201'] onay=True rz=RZ-1042 doğrulandı=True
+takvim: {'RZ-1041': 'MK-204', 'RZ-1042': 'MK-201'}
+```
+
+`oda_ayir` iki kez önerildi ama takvimde tek yeni kayıt var: `RZ-1042`. İlk
+denemede kayıt yazıldı, cevap kayboldu (`ZAMAN_ASIMI`). `rezervasyon_no` hâlâ
+boş olduğu için karar fonksiyonu aynı çağrıyı aynı `istek_kimligi` ile yeniden
+önerdi. Araç anahtarı tanıdı ve yeni kayıt açmak yerine ilk kaydın numarasını
+döndürdü. Anahtar denetimini koddan çıkarıp aynı programı çalıştırdığımızda
+sonuç tersine döndü: ikinci deneme `CAKISMA` aldı, ajan yeniden aradı, boş oda
+bulamadı ve kullanıcıya “Bu saatte boş oda yok” dedi. Oysa takvimde kullanıcının
+adına `RZ-1042` duruyordu. Bu yüzden her tekrar hata sayılmaz: zaman aşımından
+sonra aynı anahtarla yeniden denemek doğru davranıştır. Seed'i değiştirirseniz
+yazma ilk denemede başarılı olabilir ya da birkaç kez üst üste zaman aşımına
+düşüp adım bütçesini doldurabilir.
+
+`DURUM` satırları da okunmaya değer. İkinci koşunun sonunda `bulunan=['MK-201']`
+ama `rz=None`: oda bulundu, ayrılmadı. Üçüncü koşunun sonunda hem `rz=RZ-1042`
+hem `doğrulandı=True`. Kullanıcıya “ayrıldı” denebilmesi için ikisi birden
+gerekiyor.
+
+### Aynı döngü, gerçek bir modelle
+
+`karar` fonksiyonunu bir dil modeliyle değiştirdiğinizde döngünün iskeleti
+değişmez. Değişen iki şey var: öneri artık bir modelden gelir ve durum alanlar
+hâlinde değil, mesaj listesi olarak taşınır. Aşağıdaki şematik döngü
+sağlayıcıdan bağımsız bir sözde uygulamadır:
 
 ```python
 def agent(question, tools, model, max_steps=10):
@@ -68,250 +522,267 @@ def agent(question, tools, model, max_steps=10):
     raise StepLimitExceeded(question, messages)   # 7. bitiremedi
 ```
 
-Asgari döngü budur. Bu, sağlayıcıdan bağımsız bir sözde uygulamadır ve doğrudan
-çalışmaz: `SYSTEM` ve `StepLimitExceeded` tanımlanmalı, `json` içe aktarılmalı;
-`model_dump()` ve `call.id` istemciye özgüdür. `def` dâhil on dört ifade; sayın (Python dilbilgisinde
+Asgari döngü budur. Doğrudan çalışmaz: `SYSTEM` ve `StepLimitExceeded`
+tanımlanmalı, `json` içe aktarılmalı; `model_dump()` ve `call.id` istemciye
+özgüdür. `def` dâhil on dört ifade; sayın (Python dilbilgisinde
 `try`/`except` tek bir bileşik ifadedir, `except` ayrıca sayılmaz).
-Karşılaşacağınız framework'lerin (ajan geliştirmeyi kolaylaştıran yazılım
-çatılarının) altında yatan desen bu döngü. (Yorumlardaki numaralar aşağıdaki
-tartışma için etiketlerdir, ifade sırası değil.) `model.chat` şematik bir
-istemcidir; `tools` da burada iki işi birden görüyor: hem modele gönderilen
-şema listesinin hem de ad → fonksiyon sözlüğünün yerini tutuyor. Gerçek kodda
-ikisini ayırın (örneğin `tool_schemas` ve `tool_impls`). Framework'lerin eklediği şey çoğunlukla 1, 4 ve 7 numaralı
-satırlar hakkındaki görüşlerdir; bunlara, on dört ifadelik bir döngüde
-bulunmayan durum yönetimi, doğrulama, zamanlama ve kurtarma eklenir.
+Yorumlardaki numaralar aşağıdaki tartışma için etiketlerdir, ifade sırası
+değildir. `model.chat` şematik bir istemcidir. `tools` burada iki işi birden
+görüyor: hem modele gönderilen şema listesinin hem de ad → fonksiyon
+sözlüğünün yerini tutuyor. Gerçek kodda ikisini ayırın (örneğin `tool_schemas`
+ve `tool_impls`).
 
-Oradaki üç ayrıntı süs değil. Birincisi argümanlar. OpenAI uyumlu bir uç
-noktada `call.function.arguments` bir JSON *metni* (string) olarak gelir; dolayısıyla
+Oda örneğiyle eşleyelim. `model.chat` satırı `karar(d)`'nin yerini alıyor.
+`tools[...]` satırı `ARACLAR` sözlüğünün işini görüyor. Ama oda örneğindeki
+`kos` fonksiyonunun üç denetimi burada yok: yazma aracında onay, doğrulanmamış
+“ayrıldı” iddiasının reddi ve tekrar sayacı. Karşılaşacağınız framework'lerin
+(ajan geliştirmeyi kolaylaştıran yazılım çatılarının) altında yatan desen bu
+döngü. Framework'lerin eklediği şey çoğunlukla 1, 4 ve 7 numaralı satırlar
+hakkındaki görüşlerdir. Bunlara, on dört ifadelik döngüde bulunmayan durum
+yönetimi, doğrulama, zamanlama ve kurtarma eklenir.
+
+Üç ayrıntı önemli. Birincisi argümanlar. OpenAI uyumlu bir uç noktada
+`call.function.arguments` bir JSON *metni* (string) olarak gelir; bu yüzden
 `**call.function.arguments` `TypeError` fırlatır. Bu hata `try` bloğunun içinde
 oluştuğu için model, aslında çalışma zamanındaki bir kusurdan doğan hatayı
-kendi çağrısının suçuymuş gibi gösteren bir mesaj alır. Tersi tuzak da var: Ollama'nın yerleşik `/api/chat` uç noktası ve Anthropic'in
-Messages API'si argümanları zaten ayrıştırılmış bir nesne olarak verir; orada
-hatayı fırlatan `json.loads` olur. İstemcinizin hangisini döndürdüğüne bakın.
-İkincisi, paralel çağrıların sonuçlarını doğru çağrıyla eşleştirmeyi mümkün
-kılan şey `tool_call_id`'dir: tek turda beş sonuç geri gelir ve hangisinin hangi çağrıyı yanıtladığını yalnızca
-bu id söyler. Üçüncüsü, istisna `messages`'ı taşır, çünkü adım bütçesi
-dolduğunda ne yapmaya karar verirseniz verin, bunu ancak transkript `raise`'den
-sağ çıkarsa yapabilirsiniz.
+kendi çağrısının suçuymuş gibi gösteren bir mesaj alır. Tersi tuzak da var:
+Ollama'nın yerleşik `/api/chat` uç noktası ve Anthropic'in Messages API'si
+argümanları zaten ayrıştırılmış bir nesne olarak verir; orada hatayı fırlatan
+`json.loads` olur. İstemcinizin hangisini döndürdüğüne bakın. İkincisi,
+`tool_call_id`. Tek turda beş sonuç geri gelebilir; hangisinin hangi çağrıyı
+yanıtladığını yalnızca bu kimlik söyler. Üçüncüsü, istisna `messages`'ı taşır.
+Adım bütçesi dolduğunda ne yapmaya karar verirseniz verin, bunu ancak transkript
+`raise`'den sağ çıkarsa yapabilirsiniz.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: sağlayıcıların mesaj biçimleri
 
 Mesajların biçimini sağlayıcının protokolü belirler; biçimler ayrıntıda
-farklıdır, fikirde değil. Her şeyden önce modele araç listesi gönderilir: her araç için bir ad,
-bir açıklama ve argümanları için bir JSON Schema — @sec-cozumleme-arac-arg'ün
-kısıtladığı şemaların aynısı. Yukarıda kullanılan OpenAI tarzı biçimde asistan
-mesajı bir `tool_calls` listesi taşır ve her sonuç, eşleşen `tool_call_id` ile
-ayrı bir `role: "tool"` mesajı olarak geri gider. Anthropic'in biçiminde asistan
-mesajı `tool_use` blokları içerir (bir `id`, bir `name` ve bir `input` nesnesi),
-yanıtın `stop_reason` alanı `"tool_use"` olur ve sonuçlar, her biri eşleşen
-`tool_use_id`'yi taşıyan `tool_result` blokları olarak bir sonraki `user`
-mesajının içinde geri gider. Döngü ikisinde de aynıdır; alan adları ve
-yapıları değişir. Yukarıdaki örnek OpenAI uyumlu istemci biçimini varsayıyor;
+farklıdır, fikirde aynıdır. Her şeyden önce modele araç listesi gönderilir: her
+araç için bir ad, bir açıklama ve argümanları için bir JSON Schema. Bunlar
+@sec-cozumleme-arac-arg'ün kısıtladığı şemaların aynısıdır.
+
+Yukarıda kullanılan OpenAI tarzı biçimde asistan mesajı bir `tool_calls`
+listesi taşır. Her sonuç, eşleşen `tool_call_id` ile ayrı bir `role: "tool"`
+mesajı olarak geri gider. Anthropic'in biçiminde asistan mesajı `tool_use`
+blokları içerir (bir `id`, bir `name` ve bir `input` nesnesi). Yanıtın
+`stop_reason` alanı `"tool_use"` olur. Sonuçlar, her biri eşleşen `tool_use_id`'yi
+taşıyan `tool_result` blokları olarak bir sonraki `user` mesajının içinde geri
+gider. Döngü ikisinde de aynıdır; alan adları ve yapılar değişir.
+
 Ollama'nın yerleşik API'si ve Anthropic Messages, argüman ve çağrı kimliği
-alanlarını farklı döndürür ve bir çağrı kimliği her sağlayıcıda aynı alanla
-bulunmayabilir. Çalışma zamanı, seçtiğiniz sağlayıcının gerçek yanıt şemasına göre
-çağrıları eşleştirmeli ve argümanları tür denetiminden geçirmeli.
-
-:::: {.anlp-fig}
-```{=html}
-<div class="fig-title">Döngü ve kusurların ortaya çıktığı yerler</div>
-<svg viewBox="0 0 764 320" style="max-width:744px" role="img"
-     aria-label="Bir ajan döngüsünün şeması. Bir soru, sistem prompt'unu ve kullanıcı mesajını tutan bir transkript kutusuna giriyor. Transkriptten modele bir ok gidiyor. Model ya çalışma zamanına giden araç çağrıları üretiyor ya da araç çağrısı üretmiyor; ikincisi döngüden çıkıp cevabı döndürüyor. Çalışma zamanı her çağrıyı yürütüyor ve sonucu ya da bir hata metnini transkripte geri ekliyor; ok modele dönüyor ve döngüyü kapatıyor. Etiketler işlerin ters gittiği dört yeri işaretliyor: çıkış bir model kararıdır ve hiçbir şey görevin tamamlanıp tamamlanmadığını kontrol etmez; transkript yalnızca büyür, dolayısıyla maliyet model çağrısı sayısıyla artar ve hatalar hiç unutulmaz; çalışma zamanı önemli bir güvenlik sınırıdır çünkü model yürütmek yerine argüman üretir; ve bir adım bütçesi kendi başına sonlanmayan bir döngüyü yakalar.">
-
-  <rect x="10" y="60" width="120" height="46" rx="6" class="chip"/>
-  <text x="70" y="88" class="t-sm t-mid t-b">soru</text>
-  <path d="M134 83 L 166 83" class="ln"/><path d="M166 79 l 8 4 l -8 4 z" class="head"/>
-
-  <rect x="178" y="46" width="176" height="74" rx="6" class="box-navy"/>
-  <text x="266" y="68" class="t-xs t-mid t-b t-navy">TRANSKRİPT</text>
-  <text x="266" y="84" class="t-xs t-mid t-muted">sistem + kullanıcı + her</text>
-  <text x="266" y="97" class="t-xs t-mid t-muted">karar ve gözlem</text>
-  <text x="266" y="112" class="t-xs t-mid t-b t-navy">durumun tamamı budur</text>
-
-  <path d="M358 83 L 396 83" class="ln"/><path d="M396 79 l 8 4 l -8 4 z" class="head"/>
-
-  <rect x="408" y="52" width="150" height="62" rx="6" class="box-accent"/>
-  <text x="483" y="78" class="t-xs t-mid t-b t-accent">MODEL</text>
-  <text x="483" y="95" class="t-xs t-mid t-muted">tek bir eylem seçer</text>
-
-  <path d="M562 70 L 640 70" class="ln"/><path d="M640 66 l 8 4 l -8 4 z" class="head"/>
-  <text x="601" y="62" class="t-xs t-mid t-muted">araç çağrısı yok</text>
-  <rect x="652" y="52" width="102" height="36" rx="6" class="chip"/>
-  <text x="703" y="75" class="t-sm t-mid t-b">cevap</text>
-
-  <path d="M483 118 L 483 158" class="ln"/><path d="M479 158 l 4 8 l 4 -8 z" class="head"/>
-  <text x="497" y="140" class="t-xs t-muted">araç çağrıları</text>
-
-  <rect x="386" y="168" width="194" height="62" rx="6" class="box-warm"/>
-  <text x="483" y="190" class="t-xs t-mid t-b t-warm">ÇALIŞMA ZAMANI</text>
-  <text x="483" y="206" class="t-xs t-mid t-muted">yürütür ya da istisnayı</text>
-  <text x="483" y="219" class="t-xs t-mid t-muted">metin olarak yakalar</text>
-
-  <path d="M386 199 L 266 199 L 266 124" class="ln"/><path d="M262 124 l 4 -8 l 4 8 z" class="head"/>
-  <text x="326" y="192" class="t-xs t-mid t-muted">sonucu ekle</text>
-
-  <path d="M408 83 L 380 83" class="ln-thin ln-dash"/>
-  <rect x="10" y="168" width="150" height="62" rx="6" class="box-rose"/>
-  <text x="85" y="190" class="t-xs t-mid t-b t-rose">ADIM BÜTÇESİ</text>
-  <text x="85" y="206" class="t-xs t-mid t-muted">sonlanmayan döngüye</text>
-  <text x="85" y="219" class="t-xs t-mid t-muted">karşı koruma</text>
-  <path d="M160 199 L 380 199" class="ln-thin ln-dash"/>
-
-  <text x="10" y="262" class="t-xs t-b t-muted">İŞLERİN TERS GİTTİĞİ YERLER</text>
-  <text x="10" y="280" class="t-xs t-rose t-b">çıkış bir tahmindir</text>
-  <text x="10" y="293" class="t-xs t-muted">görevin bittiğini hiçbir şey denetlemez</text>
-  <text x="270" y="280" class="t-xs t-rose t-b">transkript yalnızca büyür</text>
-  <text x="270" y="293" class="t-xs t-muted">her çağrıda maliyet artar; hatalar kalır</text>
-  <text x="530" y="280" class="t-xs t-rose t-b">çalışma zamanı bir sınırdır</text>
-  <text x="530" y="293" class="t-xs t-muted">model eylem değil argüman üretir</text>
-</svg>
-```
-
-::: {.fig-cap}
-Karşılaşacağınız her framework, bu şemanın üç kenarına dair görüşler
-eklenmiş hâlidir:
-transkripte ne girer, döngünün ne zaman durmasına izin verilir ve çalışma
-zamanının neyi yürütmesine izin verilir.
+alanlarını OpenAI uyumlu biçimden farklı döndürür; bir çağrı kimliği her
+sağlayıcıda aynı alanda bulunmayabilir. Çalışma zamanı, seçtiğiniz sağlayıcının
+gerçek yanıt şemasına göre çağrıları eşleştirmeli ve argümanları tür
+denetiminden geçirmelidir.
 :::
-::::
 
-Döngüdeki altı nokta ayrıca adlandırılmayı hak ediyor, çünkü her biri
-insanların çoğu zaman farkında olmadan verdiği bir karardır.
+Döngüdeki altı nokta ayrıca adlandırılmayı hak ediyor, çünkü her biri çoğu
+zaman farkında olmadan verilen bir karardır.
 
 **Model hiçbir şey yürütmez.** *Argüman* önerir; onları çalıştırıp
-çalıştırmayacağına çalışma zamanınız karar verir. Çalışma zamanı şema, yetki ve
-hız sınırlarını uygular; bu önemli bir güvenlik sınırıdır ama tek sınır değildir
-— dış hizmetlerin kendi kimlik doğrulama ve erişim denetimleri de korunmalı.
-@sec-ajan-guvenligi bu sınırlar unutulduğunda neler olduğunu anlatır.
+çalıştırmamaya çalışma zamanınız karar verir. Oda örneğinde `oda_ayir`'ı onaysız
+reddeden satır modelde değil, `kos`'ta duruyordu. Çalışma zamanı şema, yetki ve
+hız sınırlarını uygular. Bu önemli bir güvenlik sınırıdır ama tek sınır
+değildir: dış hizmetlerin kendi kimlik doğrulama ve erişim denetimleri de
+korunmalı. @sec-ajan-guvenligi bu sınırlar unutulduğunda neler olduğunu anlatır.
 
 **`messages` durumdur ve yalnızca büyür.** Başka bellek yoktur. Her gözlem
-eklenir ve bütün `messages` listesi her model çağrısında yeniden gönderilir;
-her tur yaklaşık sabit büyüklükte yeni mesaj eklerse toplam gönderilen giriş
-token'ı adım sayısıyla yaklaşık karesel artar (önbellek, kırpma ve özetleme bu
-yükü değiştirir) ve bağlam sonunda bağlam penceresinin sınırına dayanır. On dört
-ifade bu durumu ele almıyor: pencere taştığında `model.chat` `try`'ın *dışında*
-hata fırlatır ve kalıcı günlük tutmayan bu uygulamada transkript kaybolur. Üretim sürümü o çağrıyı da sarar, istisnayı yeniden
-fırlatmadan önce `messages`'ı kalıcı olarak kaydeder ve taşmayı bir
-sıkıştırma (compaction) adımına devreder — @sec-baglam-muhendisligi tam
-oradan başlar.
+eklenir ve bütün `messages` listesi her model çağrısında yeniden gönderilir. Her
+tur yaklaşık sabit büyüklükte yeni mesaj eklerse toplam gönderilen giriş
+token'ı adım sayısıyla yaklaşık karesel artar. Önbellek, kırpma ve özetleme bu
+yükü değiştirir; bağlam yine de sonunda bağlam penceresinin sınırına dayanır.
+On dört ifade bu durumu ele almıyor: pencere taştığında `model.chat`
+`try`'ın *dışında* hata fırlatır ve kalıcı günlük tutmayan bu uygulamada
+transkript kaybolur. Üretim sürümü o çağrıyı da sarar, istisnayı yeniden
+fırlatmadan önce `messages`'ı kalıcı olarak kaydeder ve taşmayı bir sıkıştırma
+(compaction) adımına devreder. @sec-baglam-muhendisligi tam oradan başlar.
 
-**3 numaralı satır sonlanma koşuludur ve bir *model* kararıdır.** Döngü, model araç
-çağırmamayı seçtiğinde biter. Hiçbir şey görevin tamamlanıp tamamlanmadığını
-kontrol etmez. Klasik yazılım dünyasından gelen biri için bu mimarinin en
-şaşırtıcı özelliği budur: durma kuralı bir tahmindir. Üstelik bu koşul bitmiş bir
-cevaptan fazlasını yakalar. Çıktı token sınırında kesilmiş ya da bir içerik
-filtresine takılmış bir yanıtta da araç çağrısı yoktur; bu döngü o yarım
-parçayı cevapmış gibi döndürür. `reply.content`'e güvenmeden önce sağlayıcının
-bildirdiği durma nedenine (`finish_reason` ya da `stop_reason`) bakın.
-Yukarıdaki şematik kod bunu yapmıyor; gerçek uygulamada araç çağrısı yoksa önce
-durma nedeninin başarılı bir bitiş olduğunu kontrol edin, token sınırı ya da
+**3 numaralı satır sonlanma koşuludur ve bir *model* kararıdır.** Döngü, model
+araç çağırmamayı seçtiğinde biter. Hiçbir şey görevin tamamlanıp
+tamamlanmadığını kontrol etmez. Klasik yazılım dünyasından gelen biri için bu
+mimarinin en şaşırtıcı özelliği budur: durma kuralı bir tahmindir. Oda
+örneğinde bu tahmini bir kuralla destekledik; “ayrıldı” iddiası doğrulanmış
+kayıt olmadan geçmiyordu. Üstelik bu koşul bitmiş bir cevaptan fazlasını
+yakalar. Çıktı token sınırında kesilmiş ya da bir içerik filtresine takılmış
+bir yanıtta da araç çağrısı yoktur; bu döngü o yarım parçayı cevapmış gibi
+döndürür. Gerçek uygulamada araç çağrısı yoksa önce sağlayıcının bildirdiği
+durma nedenine (`finish_reason` ya da `stop_reason`) bakın. Token sınırı ya da
 filtre kesmesinde kısmi metni cevap diye döndürmeyin.
 
-**6 numaralı satır bir istisnayı metne çevirir.** Başarısız bir araç çağrısı bir çökme
-değil, modelin tepki verebileceği bir gözlemdir. *İyi* tepki verip vermediği
-@sec-arac-tasarimi'ün konusudur ve büyük ölçüde o metnin ne
+**6 numaralı satır bir istisnayı metne çevirir.** Başarısız bir araç çağrısı
+çökme sayılmaz; modelin tepki verebileceği bir gözlem olur. Modelin *iyi* tepki
+verip vermediği @sec-arac-tasarimi'ün konusudur ve büyük ölçüde o metnin ne
 söylediğine bağlıdır. O `except`'in başka neyi yuttuğuna da dikkat edin:
-`tools[call.function.name]`'den gelen bir `KeyError` *sizin* hatanızdır ve model onu
-araç başarısız olmuş gibi alır. Güvenilir bir çalışma zamanı, gözlemi
-yazmadan önce araç kusurlarını düzeneğin (harness) — modelin etrafındaki kendi
-kodunuzun — kusurlarından ayırır. Araç adını ve argümanları çalışma zamanı
-doğrulasın; beklenen araç hatalarını sabit, gizli bilgi içermeyen hata kodlarıyla
-gözlem olarak döndürün; beklenmeyen programlama hatalarını kaydedip koşuyu
-durdurun. Ham istisna metni dosya yolları, kullanıcı verisi ya da iç bilgiler
-içerebilir; kullanıcıya gösterilen hata ile iç günlüğü ayırın.
+`tools[call.function.name]`'den gelen bir `KeyError` *sizin* hatanızdır ve model
+onu araç başarısız olmuş gibi alır. Güvenilir bir çalışma zamanı, gözlemi
+yazmadan önce araç kusurlarını düzeneğin (harness: modelin etrafındaki kendi
+kodunuz) kusurlarından ayırır. Araç adını ve argümanları çalışma zamanı
+doğrulasın. Beklenen araç hatalarını oda örneğindeki `ZAMAN_ASIMI` gibi sabit,
+gizli bilgi içermeyen hata kodlarıyla gözlem olarak döndürün. Beklenmeyen
+programlama hatalarını kaydedip koşuyu durdurun. Ham istisna metni dosya
+yolları, kullanıcı verisi ya da iç bilgiler içerebilir; kullanıcıya gösterilen
+hata ile iç günlüğü ayırın.
 
 **Asıl önemli olan 7 numaralı satır.** Bir
-[**adım bütçesi**](#gloss-step-cap){#term-step-cap .term-ref}, döngünün kendi başına
-sonlanmayabileceğini kabul eden, sonlanmayan ya da pahalı döngüleri sınırlayan
-zorunlu bir çalışma zamanı korumasıdır; sayısal değeri ise görev başarısı,
-gecikme ve maliyet ölçülerek ayarlanır. Bütçe dolduğunda ne yapacağınız bir ürün kararıdır: yeniden denemek, aktarma
-(escalation: işi bir insana ya da daha güçlü bir modele devretmek) ya da o ana
-kadarki kısmi işi döndürmek. Bu karar bir framework'ün varsayılanına
-bırakılmamalı, bilerek verilmeli.
+[**adım bütçesi**](#gloss-step-cap){#term-step-cap .term-ref}, döngünün kendi
+başına sonlanmayabileceğini kabul eden zorunlu bir çalışma zamanı korumasıdır.
+Sonlanmayan ya da pahalı döngüleri sınırlar. Sayısal değeri ise görev başarısı,
+gecikme ve maliyet ölçülerek ayarlanır. Bütçe dolduğunda ne yapacağınız bir ürün
+kararıdır: yeniden denemek, aktarma (escalation: işi bir insana ya da daha
+güçlü bir modele devretmek) ya da o ana kadarki kısmi işi döndürmek. Bu karar
+bir framework'ün varsayılanına bırakılmamalı, bilerek verilmeli. Oda
+örneğinde bütçe dolarsa kullanıcıya en azından son bilinen durum söylenmeli:
+“`MK-201` bulundu, ayırma sonucu doğrulanamadı.”
 
 ::: {#gloss-step-cap .column-margin .term-gloss}
-**Adım bütçesi** (step cap) — azami döngü yineleme sayısı. Döngünün çıkışının bir
-model kararı olduğunu ve hiç alınmayabileceğini kabul eden zorunlu bir koruma;
-sayısal değeri görev başarısı, gecikme ve maliyetle ayarlanır. [↩](#term-step-cap){.term-back}
+**Adım bütçesi** (step cap): azami döngü yineleme sayısı. Döngünün çıkışının
+bir model kararı olduğunu ve hiç alınmayabileceğini kabul eden zorunlu bir
+koruma; sayısal değeri görev başarısı, gecikme ve maliyetle ayarlanır.
+[↩](#term-step-cap){.term-back}
 :::
 
 **Plan yoktur.** Model bir eylem seçer, bir sonuç görür ve yeniden seçer.
 Planlamaya benzeyen her şey ya modelin kendi bağlamına bir plan yazıp sonra onu
 izlemesidir ya da kodunuzun dışarıdan yapı dayatmasıdır. İkisi de meşrudur;
-hiçbiri döngünün içinde değildir. Ayrımı koruyun: transkripte bir plan
-yazmak *bağlam içi* planlamadır ve modelin koşu boyunca tutarlı kalabildiği
-ölçüde işe yarar. Görevi, kodunuzun sonra yürüteceği adımlara önceden bölmek de
-planlamadır, ama tasarım sırasında yapılır ve çalışma anındaki eylem sırası
-modelin kararına bırakılmaz — bu bir hattır ve @sec-ajan-anatomisi-karar bunun
-çoğu zaman daha iyi bir ödünleşim (trade-off) olabileceğini savunuyor.
+hiçbiri döngünün içinde değildir. Transkripte bir plan yazmak *bağlam içi*
+planlamadır ve modelin koşu boyunca tutarlı kalabildiği ölçüde işe yarar.
+Görevi, kodunuzun sonra yürüteceği adımlara önceden bölmek de planlamadır; ama
+tasarım sırasında yapılır ve çalışma anındaki eylem sırası modelin kararına
+bırakılmaz. Bu bir hattır ve @sec-ajan-anatomisi-karar bunun çoğu zaman daha
+iyi bir ödünleşim (trade-off) olabileceğini savunuyor.
 
 ### Çıkışı yeniden bir koşula çevirmenin üç yolu
 
 Çıkışın tahmin olarak kalması şart değil. Üç ucuz hamle, en az müdahaleciden
-en çoğuna doğru sıralanmış olarak, döngüye kontrol edilebilir bir koşulu geri
-koyuyor.
+en çoğuna doğru, döngüye kontrol edilebilir bir koşulu geri koyar.
 
-**Bitirmeyi bir araç yapın.** Şemadaki bir `submit_answer(answer)`, "bitirdim"i
-çalışma zamanının tanıyabileceği bir çağrıya dönüştürür; böylece döngü bir
-yokluk üzerine değil gözlemlenebilir bir olay üzerine sonlanır. Çıkışın
-gerçekten bir koşul olması için düz metin bir yanıtın çıkış sayılmaması
-gerekir: API izin veriyorsa her turda bir araç çağrısını zorunlu kılın
-(OpenAI'nin API'sinde `tool_choice: "required"`, Anthropic'inkinde
+**Bitirmeyi bir araç yapın.** Şemadaki bir `submit_answer(answer)`,
+“bitirdim”i çalışma zamanının tanıyabileceği bir çağrıya dönüştürür; döngü bir
+yokluk üzerine değil, gözlemlenebilir bir olay üzerine sonlanır. Oda örneğinde
+cevabın yanına eklediğimiz `"ayrildi"` işareti bu fikrin küçük bir hâlidir: bir
+bitirme aracının `sonuc` alanı serbest metinden daha güvenilir biçimde
+denetlenir. Çıkışın gerçekten bir koşul olması için düz metin bir yanıtın çıkış
+sayılmaması gerekir. API izin veriyorsa her turda bir araç çağrısını zorunlu
+kılın (OpenAI'nin API'sinde `tool_choice: "required"`, Anthropic'inkinde
 `{"type": "any"}`). Ama bu ayarlar bir ya da daha fazla çağrı ister, bitirme
-aracını seçtirmez ve davranış modele göre değişebilir: seçtiğiniz API ve modelin
-zorunlu araç çağrısını desteklediğini doğrulayın, bitirme aracı çağrıldığında da
-yanıt şemasını ve görev tamamlanma koşulunu ayrıca denetleyin. Bitirme aracı, @sec-ajan-anatomisi-bozulma'te ölçülen
-metin protokolünün sorununu da doğrudan çözer: orada cevap komutu `CEVAP`,
-arama komutu `ARA` ile yarışıyor; ikisi aynı *tür* şey olduğunda bu yarış
-biter.
+aracını seçtirmez ve davranış modele göre değişebilir. Seçtiğiniz API ve
+modelin zorunlu araç çağrısını desteklediğini doğrulayın; bitirme aracı
+çağrıldığında da yanıt şemasını ve görev tamamlanma koşulunu ayrıca denetleyin.
+Bitirme aracı, @sec-ajan-anatomisi-bozulma'te ölçülen metin protokolünün
+sorununu da doğrudan çözer: orada cevap komutu `CEVAP`, arama komutu `ARA` ile
+yarışıyor; ikisi aynı *tür* şey olduğunda bu yarış biter.
 
 **Tekrarı saptayın.** Bir çağrının araç adı ve kanonikleştirilmiş argümanları
-(gerekiyorsa sonuç sürümüyle birlikte) transkriptte zaten bulunan biriyle aynıysa
-döngü *muhtemelen* ilerlemeyi bırakmıştır; bayt bazında karşılaştırma, argüman
-sırası farklı eşdeğer çağrıları kaçırır. Bunun gerçek bir istisnası
-var: bir işin durumunu yoklamak, ajanın az önce yazdığı bir dosyayı yeniden
-okumak ya da değişen veriyi yeniden sorgulamak meşru tekrarlardır. Tekrarın
-zaten amaç olduğu araçları muaf tutun, kontrolü geri kalanlara uygulayın. Aynı
-sonucu yeniden döndürmek yerine tekrarı bildiren bir gözlem döndürün ve aynı
-sonucu tekrar alan çağrıları sınırlı sayıda yeniden deneyin —
-bölümün aşağıda ölçülen en kötü kusuru da adım bütçesi dolana kadar
-tekrarlanan aynı çağrıdır ve tek satırlık bir kayıt tutma onu yakalar.
+transkriptte zaten bulunan biriyle aynıysa döngü *muhtemelen* ilerlemeyi
+bırakmıştır. Bayt bazında karşılaştırma, argüman sırası farklı eşdeğer çağrıları
+kaçırır; oda örneği bu yüzden argümanları sıralayarak anahtar yapıyordu. Kuralın
+gerçek istisnaları var. Bir işin durumunu yoklamak, ajanın az önce yazdığı bir
+dosyayı yeniden okumak, değişen veriyi yeniden sorgulamak ve zaman aşımından
+sonra aynı anahtarla yazmayı yeniden denemek meşru tekrarlardır. Bu yüzden oda
+örneği yalnızca *aynı sonucu* veren okumaları sayıyor ve yazmaları muaf tutuyor.
+Aynı sonucu yeniden döndürmek yerine tekrarı bildiren bir gözlem döndürün ve
+tekrarı sınırlı sayıda kabul edin. Aşağıda ölçülen deneyin en kötü kusuru da adım
+bütçesi dolana kadar tekrarlanan aynı çağrıydı; tek satırlık bir kayıt onu
+yakalar.
 
-**Tek bir bütçeye değil birkaçına sınır koyun.** Adım sayısı, wall-clock süresi
-(gerçekte geçen süre, saniye cinsinden) ve token sayısı farklı biçimlerde
-tükenir: bir koşu on adımın altında kalıp yine de bir dakika ya da elli bin
-token harcayabilir. Dış araçlar ücretli ya da yan etkiliyse çağrı sayısı ve
-işlem tutarı sınırlarını da ekleyin. Her sınır dolduğunda hangi güvenli duruma
-geçileceği önceden tanımlanmalıdır; yukarıdaki on dört ifade ise yalnızca adım
-sayısını sınırlıyor.
+Bu denetimleri sınamak için kural tabanlı karar yetmez, çünkü o kurallara zaten
+uyuyor. Aşağıdaki blok modelin yerine sabit bir “model çıktısı” listesi koyuyor:
+kusurlu bir modelin sırayla önerdikleri. Çalışma zamanı aynı. Çıktıyı görmeden
+tahmin edin: koşu hangi nedenle ve kaçıncı turda biter?
+
+```python
+# Sabit "model çıktısı" listesi: kusurlu bir modelin sırayla önerdikleri.
+# Temsilî. Araçlar ve kos() önceki bloklardakilerle aynı.
+ARAMA = dict(sube="MK", tarih="2026-12-17", baslangic="10:00",
+             bitis="12:00", kisi=2)
+KUSURLU = [
+    ("arac", "oda_ara", ARAMA),
+    ("cevap", "MK-201 ayrıldı.", "ayrildi"),        # yalnızca bulundu
+    ("arac", "oda_ayir", dict(oda="MK-201", tarih="2026-12-17",
+        baslangic="10:00", bitis="12:00", ad="öğrenci-17",
+        istek_kimligi="k-3c9e0b57")),               # onay yok
+    ("arac", "oda_ara", ARAMA),                      # aynı okuma
+    ("arac", "oda_ara", ARAMA),
+    ("arac", "oda_ara", ARAMA),
+]
+D2 = dict(durum, sube="MK", baslangic="10:00", bitis="12:00", bulunan=None,
+          onay=False, rezervasyon_no=None, dogrulandi=False,
+          istek_kimligi="k-3c9e0b57")
+cikti = iter(KUSURLU)
+print('kullanıcı: "Yarın Merkez\'de 10.00-12.00, iki kişilik oda."')
+kos(lambda d: next(cikti), dict(D2))
+```
+
+```text
+kullanıcı: "Yarın Merkez'de 10.00-12.00, iki kişilik oda."
+[1]  ÖNERİ    oda_ara('MK', '2026-12-17', '10:00', '12:00', 2)
+     YÜRÜTME  okuma
+     GÖZLEM   ['MK-201', 'MK-204']
+[2]  ÖNERİ    cevap: MK-201 ayrıldı.
+     GÖZLEM   RED: takvimde doğrulanmış kayıt yok
+[3]  ÖNERİ    oda_ayir('MK-201', '2026-12-17', '10:00', '12:00', 'öğrenci-17', 'k-3c9e0b57')
+     GÖZLEM   {'hata': 'ONAY_GEREKLI'}  (yürütülmedi)
+[4]  ÖNERİ    oda_ara('MK', '2026-12-17', '10:00', '12:00', 2)
+     YÜRÜTME  okuma
+     GÖZLEM   TEKRAR: aynı çağrı aynı sonucu verdi
+[5]  ÖNERİ    oda_ara('MK', '2026-12-17', '10:00', '12:00', 2)
+     YÜRÜTME  okuma
+     GÖZLEM   TEKRAR: aynı çağrı aynı sonucu verdi
+     BİTİŞ    tekrar sınırı
+     DURUM    şube=MK bulunan=['MK-201', 'MK-204'] onay=False rz=None doğrulandı=False
+```
+
+Koşu beşinci turda tekrar sınırıyla durdu. Her denetim bir kusuru yakaladı.
+İkinci turda “ayrıldı” iddiası reddedildi, çünkü yalnızca bir arama yapılmıştı.
+Üçüncü turda `YÜRÜTME` satırı yok: çalışma zamanı onaysız yazmayı hiç
+çağırmadı, modele yalnızca `ONAY_GEREKLI` döndü. Dördüncü ve beşinci turlarda
+aynı okuma aynı sonucu verdi. `butce=4` ile çalıştırırsanız koşu bu kez adım
+bütçesiyle biter; tekrar sınırına ulaşmaya zaman kalmaz.
+
+**Tek bir bütçeye değil birkaçına sınır koyun.** Adım sayısı, başlangıçtan
+sonuca geçen süre (saniye) ve token sayısı farklı biçimlerde tükenir: bir koşu
+on adımın altında kalıp yine de bir dakika ya da elli bin token harcayabilir.
+Dış araçlar ücretli ya da yan etkiliyse çağrı sayısı ve işlem tutarı
+sınırlarını da ekleyin. Her sınır dolduğunda hangi güvenli duruma geçileceği
+önceden tanımlanmalıdır. Yukarıdaki on dört ifade ise yalnızca adım sayısını
+sınırlıyor.
 
 ::: {.column-margin}
-Bu döngüyü kullandığınız dilde, iki gerçek araçla bir kez kendiniz
-kurun. Sonra kullandığınız yazılım çatısının durum kaydı, doğrulama, bütçe ve
-kurtarma için hangi ek kararları verdiğini karşılaştırın; sonradan
-karşılaştığınız soyutlamalara ne yaptıklarını değil ne eklediklerini
-sorabilirsiniz.
+Bu döngüyü kullandığınız dilde, iki gerçek araçla bir kez kendiniz kurun.
+Sonra kullandığınız yazılım çatısının durum kaydı, doğrulama, bütçe ve kurtarma
+için hangi ek kararları verdiğini karşılaştırın. Sonradan karşılaştığınız
+soyutlamalara ne yaptıklarını değil, ne eklediklerini sorabilirsiniz.
 :::
 
-**Neye bakacağız.** Önce döngünün durumunun gerçekte ne olduğu — yalnızca büyüyen
-bir transkript — ve doğrudan bundan çıkan üç sonuç; "yeniden dene"nin burada
-sıradan yazılımdakinden neden çok daha pahalı bir öneri olduğu da buna dâhil.
-Sonra görevler daha çok adım gerektirdikçe döngünün ne kadar ilerlediğini
-ölçeceğiz; sürpriz, çağrı sayısı ve biçimi bozulmazken doğruluğun düşmesi. Sonra
-aynı döngüyü elle yazılmış bir metin protokolüyle karşılaştıracağız; o
-protokol en zor görevde değil, *en kolay* görevde en kötü sonucu veriyor. Son
-olarak da hepsinden önce verilmesi gereken karar: bu görev gerçekten bir döngü
-istiyor mu?
+**Neye bakacağız.** Önce asgari döngünün bir sonraki adım için gerçekte neyi
+sakladığı: yalnızca büyüyen bir transkript. Ondan doğrudan çıkan üç sonuç,
+“yeniden dene”nin burada sıradan yazılımdakinden neden çok daha pahalı bir öneri
+olduğunu da açıklıyor. Sonra görevler daha çok arama gerektirdikçe döngünün ne
+kadar ilerlediğini ölçeceğiz. Sürpriz şu: çağrı sayısı ve biçimi bozulmazken
+doğruluk düşüyor. Ardından aynı döngüyü elle yazılmış bir metin protokolüyle
+karşılaştıracağız; o protokol en zor görevde değil, *en kolay* görevde en kötü
+sonucu veriyor. Son olarak hepsinden önce verilmesi gereken karar: bu görev
+gerçekten bir döngü istiyor mu?
 
-## Durum bir transkripttir ve asıl problem budur {#sec-ajan-anatomisi-durum}
+## Ajan bir sonraki adım için neyi saklamalı? {#sec-ajan-anatomisi-durum}
 
-Bu ajanın durumunun ne *olduğunu* sorarsanız cevap rahatsız edicidir: bu asgari
-döngüde modelin sonraki kararı için taşınan **konuşma durumu** mesaj listesidir,
-o kadar. Araçların dış durumu — veritabanı, dosyalar, saat — ayrı kalır; ama
-modelin erişebildiği koşu bağlamı transkripttir. Çalışma belleği yoktur, değişken bağlamaları yoktur,
-modelin adresleyebileceği bir karalama alanı yoktur. Ajanın yedinci adımda
-bildiği her şey, altıncı adıma kadar transkripte girmiş ve orada kalmış olan
-şeydir.
+Oda örneğinde bu soruya açık bir cevap verdik: `durum` sözlüğünün alanları.
+Şube ve saat kullanıcıdan, bulunan odalar ve rezervasyon numarası araçlardan,
+onay yine kullanıcıdan, doğrulama bilgisi bir araçtan geliyor. `karar`
+fonksiyonu bu alanlardan başka hiçbir şeye bakmıyor. Hangi alanın neden orada
+olduğunu söyleyebiliyoruz.
 
-Bu, asgari döngünün bir özelliği; ajanlar hakkında bir yasa değil. Sonraki
+Asgari dil modeli döngüsünde böyle alanlar yok. Modelin sonraki kararı için
+taşınan **konuşma durumu** mesaj listesidir, o kadar. Kullanıcının “Merkez”
+dediği, aramanın `['MK-201']` döndürdüğü, onayın verildiği bilgisi o listede
+metin olarak durur. Çalışma belleği, değişken bağlamaları ya da modelin
+adresleyebileceği bir karalama alanı yoktur. Ajanın yedinci turda bildiği her
+şey, altıncı tura kadar transkripte girmiş ve orada kalmış olan şeydir. Model
+“onay verildi mi?” sorusunun cevabını her turda bu metni yeniden okuyarak
+çıkarır.
+
+Bu cevap bu basit uygulamaya ait; ajanlar hakkında bir yasa değil. Sonraki
 bölümlerden üçü bu sınırlamayı aşmanın farklı yollarını ele alıyor:
 @sec-baglam-muhendisligi durumu ajanın geri okuduğu dosyalara taşıyor,
 @sec-bellek ajana koşudan daha uzun yaşayan bir depo veriyor ve @sec-cok-ajanli
@@ -319,72 +790,85 @@ alt görevleri kendi transkriptleri olan çalışanlara devrediyor. Aşağıdaki
 sonucu *varsayılan olarak* elinize geçen şey ve o bölümlerin var olma sebebi
 diye okuyun.
 
+İki durumu birbirinden ayırın. **Konuşma durumu** ajanın ne gördüğünü kaydeder.
+**Dış durum** ise dünyanın gerçek hâlidir; oda vakasında takvim. Araçların dış
+durumu (veritabanı, dosyalar, saat) transkriptin dışında kalır. İki durum
+birbirinden ayrışabilir. Transkriptte “`MK-201` boş” yazar, ama o gözlem
+aramanın yapıldığı ana aittir; on dakika sonra başka biri odayı ayırmış
+olabilir. Bu yüzden “oda bulundu” bir transkript bilgisidir, “oda ayrıldı” ise
+ancak dış durumda bir kayıtla söylenebilir. Oda örneğindeki `kos` bunu bir
+kurala çevirdi: “ayrıldı” diyen bir cevap, `rezervasyon_sorgula` kaydı
+doğrulamadıkça reddediliyordu. Saklanması gereken asgari bilgiyi de böyle
+sayabiliriz: kullanıcının kısıtları, son gözlemler, kimin neyi onayladığı ve
+dış durumdaki kayıtların kimlikleri. Gerisi yeniden okunabilir.
+
 ::: {.column-margin}
 Akıl yürüten modellerde (@sec-akil-yuruten) transkripte bir şey daha girebilir:
 düşünce içeriği. Sağlayıcılar bunu farklı taşır ve yeniden gönderim kuralları
-istemci şemasına ve veri saklama politikasına bağlıdır. Anthropic'in genişletilmiş
-düşünme (extended thinking) modu, bir araç turunda son asistan mesajının
-`thinking` bloklarının değiştirilmeden geri gönderilmesini ister; Ollama ise
-düşünceyi `content`'ten ayrı bir `thinking` alanında döndürür ve yalnızca
-`content`'i transkripte yazan bir döngü onu fark etmeden atar. Mesajı transkripte
-eklemeden önce istemcinizin hangi alanları döndürdüğüne bakın.
+istemci şemasına ve veri saklama politikasına bağlıdır. Anthropic'in
+genişletilmiş düşünme (extended thinking) modu, bir araç turunda son asistan
+mesajının `thinking` bloklarının değiştirilmeden geri gönderilmesini ister.
+Ollama ise düşünceyi `content`'ten ayrı bir `thinking` alanında döndürür;
+yalnızca `content`'i transkripte yazan bir döngü onu fark etmeden atar. Mesajı
+transkripte eklemeden önce istemcinizin hangi alanları döndürdüğüne bakın.
 :::
 
-Bu durumdan doğrudan üç sonuç çıkıyor; pratikte ters giden şeylerin çoğunu
-bunlar açıklıyor.
+Transkriptin durum olmasından doğrudan üç sonuç çıkıyor; pratikte ters giden
+şeylerin çoğunu bunlar açıklıyor.
 
 **Maliyet, araç çağrısı sayısından çok *model çağrısı* sayısına ve her çağrının
-token'larına bağlıdır.** Her model çağrısı bütün transkripti yeniden gönderir,
-dolayısıyla her tur benzer miktarda eklenen gerçekten sıralı *n* adımlık bir koşu
-kabaca ilk *n* bağlam uzunluğunun toplamına mal olur — doğrusal değil karesel.
-Ajan maliyetini model çağrısı sayısıyla birlikte her çağrının giriş/çıkış
-token'ı, önbellek isabeti ve dış araç bedeliyle hesaplayın. Bu deneyde beş
-bağımsız arama tek araç turunda toplandığı için model çağrısı iki kaldı
-(@sec-ajan-anatomisi-bozulma).
+token'larına bağlıdır.** Her model çağrısı bütün transkripti yeniden gönderir.
+Her turda benzer miktarda mesaj eklenen, gerçekten sıralı *n* adımlık bir koşu
+kabaca ilk *n* bağlam uzunluğunun toplamına mal olur. Bu toplam *n* ile
+doğrusal değil, karesel büyür. Ajan maliyetini model çağrısı sayısıyla birlikte
+her çağrının giriş/çıkış token'ı, önbellek isabeti ve dış araç bedeliyle
+hesaplayın. Ölçülen deneyde beş bağımsız arama tek araç turunda toplandığı için
+model çağrısı iki kaldı (@sec-ajan-anatomisi-bozulma).
 
 **Hiçbir şey unutulmaz, hatalar dâhil.** Yanlış bir araç çağrısı ve hata mesajı
 koşunun geri kalanı boyunca bağlamda kalır; model de sonraki her adımda
-çıktısını onlara koşullu olarak üretmeyi sürdürür. Bu, iki yöne de işleyebilir:
-model eski hatadan toparlanabilir ya da aynı yönde yanlış gitmeyi
-sürdürebilir.
+çıktısını onlara koşullu olarak üretir. Bu iki yöne de işleyebilir: model eski
+hatadan toparlanabilir ya da aynı yönde yanlış gitmeyi sürdürebilir.
 
-**Varsayılan olarak transkript geri alınamaz.** Sıradan yazılımda
-başarısız bir adımı temiz bir durumdan yeniden denerdiniz. Burada kusur durumun
-içindedir ve bu döngü her mesajı saklar. Geri almayı *kurabilirsiniz* — bir
-adımdan önce mesaj listesinin anlık görüntüsünü alıp gerekirse listeyi o
-noktaya geri kırpmak ucuzdur. Ama yalnızca mesaj listesini geri almak yeterli
-değildir; hiçbir anlık görüntünün geri almadığı şey yan etkilerdir: giden e-posta,
-silinen kayıt, geçen ödeme. Yan etkili araçlar için idempotency anahtarı,
-işlem (transaction) ya da telafi mekanizması gerekir. İkisini
-kafanızda ayrı tutun, çünkü yalnızca biri sizin denetiminizde; "yeniden
-dene"nin bir ajan için bir HTTP isteğine göre çok daha pahalı bir öneri
-olmasının nedeni de budur.
+**Varsayılan olarak transkript geri alınamaz.** Sıradan yazılımda başarısız bir
+adımı temiz bir durumdan yeniden denerdiniz. Burada kusur durumun içindedir ve bu
+döngü her mesajı saklar. Geri almayı *kurabilirsiniz*: bir adımdan önce mesaj
+listesinin anlık görüntüsünü alıp gerekirse listeyi o noktaya geri kırpmak
+ucuzdur. Ama yalnızca mesaj listesini geri almak yetmez. Hiçbir anlık görüntünün
+geri almadığı şey yan etkilerdir: giden e-posta, silinen kayıt, ayrılan oda.
+Yan etkili araçlar için idempotency anahtarı, işlem (transaction) ya da telafi
+mekanizması gerekir. Oda örneğindeki `istek_kimligi` bu işi görüyordu;
+`rezervasyon_iptal` ise bir telafi aracıdır. Mesaj listesini geri almakla yan
+etkiyi geri almayı kafanızda ayrı tutun; yalnızca birincisi tamamen sizin
+denetiminizde. “Yeniden dene”nin bir ajan için bir HTTP
+isteğine göre çok daha pahalı bir öneri olmasının nedeni de budur.
 
 ::: {.column-margin}
-Karesel terimi hafifleten tek bir şey var ve başka bir şeyi eniyilemeden önce
+Karesel terimi hafifleten bir şey var ve başka bir şeyi eniyilemeden önce
 bunu bilmekte yarar var. Bir ajan döngüsündeki her istek, bir önceki isteğin
-tamamıyla, hiç değişmeden *başlar* — prompt önbellekleme (prompt caching) tam
-da bu desen için tasarlandı: değişmeyen ön ekin tekrar işlenmesini ve bazı
+tamamıyla, hiç değişmeden *başlar*. Prompt önbellekleme (prompt caching) tam da
+bu desen için tasarlandı: değişmeyen ön ekin tekrar işlenmesini ve bazı
 sağlayıcılarda girdi bedelini azaltabilir. Destek, fiyat ve yaşam süresi
 sağlayıcıya ve modele özgüdür; bazı sağlayıcılar önbelleğe yazmak için ek ücret
 alır ve kayıtlar bir süre kullanılmayınca silinir. Karesel terim kaybolmuyor;
 sabiti küçülebilir. Bunun bir sonucu da var: bir transkripti sıkıştırmak,
 değiştirdiği bloktan sonraki ön eki yeniden yazar ve önbellek isabetini
-azaltabilir. Gerçek maliyeti önbellek okuma/yazma sayaçlarından ölçün. @sec-baglam-muhendisligi'in
-sıkıştırması bu yüzden bedava değil; ayrıntılı mekanizma @sec-servis'de.
+azaltabilir. Gerçek maliyeti önbellek okuma/yazma sayaçlarından ölçün.
+@sec-baglam-muhendisligi'in sıkıştırması bu yüzden bedava değil; ayrıntılı
+mekanizma @sec-servis'de.
 :::
 
 ::: {.column-margin}
 @sec-baglam-muhendisligi'in ayrı bir bölüm olmasının nedeni de budur.
-Transkriptin durumun *kendisi* olduğunu gördüğünüzde, ona ne gireceğine — ve
-neyin özetleneceğine, atılacağına ya da hiç eklenmeyeceğine — karar vermek bir
+Transkriptin durumun *kendisi* olduğunu gördüğünüzde, ona neyin gireceğine;
+neyin özetleneceğine, atılacağına ya da hiç eklenmeyeceğine karar vermek bir
 temizlik işi olmaktan çıkıp asıl tasarım faaliyeti olur.
 :::
 
 ### Denetim: sonra ne olacağına kim karar veriyor?
 
 Transkript ajanın ne *bildiğini* belirler. Sonraki eylemi kimin seçeceğini ise
-belirlemez; bu ayrı bir eksendir ve bu eksen boyunca bir yelpaze uzanır. O
+belirlemez. Bu ayrı bir eksendir ve bu eksen boyunca bir yelpaze uzanır. O
 yelpazede bilerek bir nokta seçmek, mühendisliğin büyük kısmıdır.
 
 | | sonraki eylemi kim seçer | ne zaman doğrudur |
@@ -393,20 +877,23 @@ yelpazede bilerek bir nokta seçmek, mühendisliğin büyük kısmıdır.
 | **Yönlendirici** (router) | model, bir kez, küçük bir kümeden | birkaç bilinen yol var ve hangisinin izleneceğine girdi karar veriyor |
 | **Kısıtlı döngü** | model, her adımda, adım bütçeli kısıtlı bir araç kümesinden | yol değişiyor ama olası yollar sınırlı |
 | **Açık döngü** | model, her adımda, geniş araçlarla | gerçekten açık uçlu görevler. [En esnek ve en az öngörülebilir]{.con} |
-| **Onay kapılı döngü** | model, her adımda; ama belirlenen araçlar yürütülmeden önce bir insanın onayını bekler | eylem geri alınamaz: para hareket eder, veri silinir, mesaj gider |
+| **Onay kapılı döngü** | model, her adımda; ama belirlenen araçlar yürütülmeden önce bir insanın onayını bekler | eylem geri alınamaz: para hareket eder, veri silinir, mesaj gider, kayıt açılır |
 
 : Dört özerklik düzeyi ve bir onay kapısı; seçerken doğruluk, kapsam, gecikme ve denetim gereksinimini ölçün {tbl-colwidths="[22,36,42]"}
 
-Onay kapısı prompt'a (istem) değil çalışma zamanına aittir: bir model izin istememeye ikna
-edilebilir. Kapıyı, araç yürütülmeden önce çalışma zamanında uygulanan bir yetki
-kontrolü olarak kurun; aracın üzerindeki bir `requires_approval` bayrağı ancak
-çalışma zamanı onu her yolda uyguluyorsa bir garantidir. O kapının
+Oda örneği tablonun iki satırını birleştiriyordu: üç araçlı kısıtlı bir döngü
+ve `oda_ayir` için bir onay kapısı. Onay kapısı prompt'a değil, çalışma
+zamanına aittir; bir model izin istememeye ikna edilebilir. Kapıyı, araç
+yürütülmeden önce çalışma zamanında uygulanan bir yetki kontrolü olarak kurun.
+Oda örneğinde onayı yalnızca kullanıcı mesajı açabiliyordu; `karar` fonksiyonu
+`onay` alanını değiştiremiyordu. Aracın üzerindeki bir `requires_approval`
+bayrağı ancak çalışma zamanı onu her yolda uyguluyorsa bir garantidir. O kapının
 nereye konacağı ve karşı tarafta kimin olduğu @sec-korkuluklar'nin konusu.
 
-Son satır özerklikte bir basamak daha yukarısı değil — onay kapısı her döngüye
-eklenebilir — o yüzden ölçeği ilk dört satır olarak okuyun. Adını koymak
+Son satır özerklikte bir basamak daha yukarısı sayılmamalı; onay kapısı her
+döngüye eklenebilir. O yüzden ölçeği ilk dört satır olarak okuyun. Adını koymak
 gereken hata, işe gereğinden geniş bir döngüyle başlamaktır. Açık bir döngü
-kurulacak en *etkileyici* şeydir; bir demoda çalıştığı için bedeli de sonradan,
+kurulacak en *etkileyici* şeydir. Bir demoda çalıştığı için bedeli sonradan,
 hata ayıklaması zor bir sistem biçiminde ortaya çıkabilir.
 
 Önce en dar denetim akışıyla bir pilot kurun. Açık döngüye, görev örneklerinde
@@ -415,26 +902,34 @@ hata ayıklaması zor bir sistem biçiminde ortaya çıkabilir.
 
 ## Döngü ne kadar ilerliyor? {#sec-ajan-anatomisi-bozulma}
 
-Yukarıdakilerin hepsi mimari. Bir uygulayıcının asıl sorusu şu: **bu ne kadar
-güvenilir?** Bu deney bunun bir yönünü ölçüyor: görevin kaç bağımsız arama
-gerektirdiğini.
+Mimariden sonra uygulayıcının sorusu gelir: **bu döngü ne kadar güvenilir?**
+Bu deney bunun bir yönünü ölçüyor: görevin kaç bağımsız arama gerektirdiğini.
+
+Deneyi oda vakasına çevirerek düşünmek işi kolaylaştırır. “`MK-201`,
+`MK-204` ve `MF-12` odalarının toplam kapasitesi kaç kişi?” sorusu üç bağımsız
+okuma ve bir toplama ister. Bu yalnızca bir benzetmedir; deneyde oda yoktu.
+Ölçülen görevler aynı yapıdaydı, ama oda kapasitesi yerine uydurma projelerin
+bütçeleri soruldu.
 
 Kurulum diğer her şeyi sabit tutuyor. Uydurma projelerden oluşan bir
-veritabanına — `ZRG-14` gibi kodlar, modelin ön bilgisinden tahmin edilmesi çok
-olası olmayan bütçeler — yalnızca tek bir araçla erişilebiliyor. Her soru *k*
+veritabanına (`ZRG-14` gibi kodlar, modelin ön bilgisinden tahmin edilmesi çok
+olası olmayan bütçeler) yalnızca tek bir araçla erişilebiliyor. Her soru *k*
 arama ve bir toplama gerektiriyor; *k* 1'den 5'e kadar. Bu deneyde *k*, bağımsız
-veritabanı araması ve toplanacak sayı adedidir; ardışık ajan kararlarının sayısı
-değildir. Her *k* değerinde yirmi beş görev,
-sıcaklık 0, tam eşleşmeli puanlama. Aynı model üzerinde iki döngü: sağlayıcının
-yapılandırılmış araç çağırma API'sini kullanan *yerleşik* döngü ve modelin
-`ARA(ZRG-14, butce)` yazıp çalışma zamanının onu ayrıştırdığı, elle yazılmış
-bir *metin protokolü*. Aşağıdaki çıktıda birincisi `native`, ikincisi `text`
-diye geçiyor; sütunlar sırasıyla arama sayısı (`lookups`), doğruluk, %95
+veritabanı araması ve toplanacak sayı adedidir; ardışık ajan kararlarının
+sayısı değildir. Her *k* değerinde yirmi beş görev, sıcaklık 0, tam eşleşmeli
+puanlama. Aynı model üzerinde iki döngü koşuldu. Birincisi, sağlayıcının
+yapılandırılmış araç çağırma API'sini kullanan *yerleşik* döngü. İkincisi,
+modelin `ARA(ZRG-14, butce)` yazıp çalışma zamanının onu ayrıştırdığı, elle
+yazılmış bir *metin protokolü*. Aşağıdaki çıktıda birincisi `native`, ikincisi
+`text` diye geçiyor. Sütunlar sırasıyla arama sayısı (`lookups`), doğruluk, %95
 güven aralığı, görev başına model çağrısı ve araç çağrısı, ideal çağrı sayısı,
 adım bütçesine çarpan koşuların oranı (`hit cap`) ve görev başına token.
-
-Bütçeye takılan bir koşu dışlanmıyor, yanlış sayılıyor — bunu belirtmek
+Bütçeye takılan bir koşu dışlanmıyor, yanlış sayılıyor. Bunu belirtmek
 gerekiyor, çünkü metin protokolünün hikâyesinin çoğu bu.
+
+Tabloya bakmadan önce tahmin edin. Araç çağrıları her görevde doğru sayıda ve
+doğru biçimde yapılıyorsa, beş arama gerektiren görevlerde yerleşik döngünün
+doğruluğu ne olur?
 
 ```text
 qwen3.5:9b, 25 tasks per step count, step cap 14
@@ -454,15 +949,66 @@ qwen3.5:9b, 25 tasks per step count, step cap 14
    text        5     28.0%  [14.3,  47.6]           7.0         6.1      5    12.0%    1,936
 ```
 
-Hücre başına yirmi beş görev küçük bir örneklem ve Wilson aralıkları bunu söylüyor: beş
-aramada %40, [23, 59]; üç aramada %80, [61, 91]. Bu ölçümün desteklediği şey
-*yön* — bir arama ile beş arama birbirinden uzak (Fisher kesin testi,
-p = 3 × 10⁻⁶) — aradaki eğrinin tam şekli değil. Komşu adım sayılarının hiçbir
-çifti kendi başına ayrışmıyor; en yakını p = 0,088 ile 4'e karşı 5.
+Tabloyu üç cümleyle okuyabiliriz. Yerleşik döngüde doğruluk bir aramada %100,
+beş aramada %40. Araç çağrısı her satırda tam olarak ideal sayıda, model çağrısı
+her satırda 2,0. Metin protokolü ise en kolay görevde, tek aramada, koşuların
+%60'ında adım bütçesine çarptı.
+
+Hücre başına yirmi beş görev küçük bir örneklem. Bu ölçümün desteklediği şey
+eğrinin *yönü*, ara noktaların tam yeri değil. Bir aramadaki %100 ile beş
+aramadaki %40 birbirinden açıkça ayrılıyor; komşu arama sayılarının hiçbir çifti
+kendi başına ayrışmıyor.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: aralıklar ve testler
+
+Güven aralıkları Wilson yöntemiyle hesaplandı [@wilson1927probable]. Beş
+aramadaki %40'ın aralığı [23, 59], üç aramadaki %80'inki [61, 91]. Bir arama
+ile beş arama arasındaki fark (25/25'e karşı 10/25) Fisher kesin testiyle
+p = 3 × 10⁻⁶. Komşu arama sayılarının en yakın çifti 4'e karşı 5: p = 0,088.
+Bu değerler, tablodaki sayılardan bu revizyonda SciPy ile yeniden hesaplandı ve
+metindeki değerlerle eşleşti. Testler, farklı *k* düzeylerindeki görevlerin
+bağımsız olduğunu varsayar; görevlerin eşleştirilmiş varyantlar olup olmadığı
+kaydedilmedi (aşağıdaki sınırlar kutusu).
+:::
+
+Aşağıdaki araç aynı ölçümleri beş açıdan gösteriyor. Doğruluk eğrisi açık
+geliyor. Diğer ölçülerde önce bir tahmin seçmeniz isteniyor; eğrinin geri kalanı
+ondan sonra açılıyor. İlk tıklamadan önce iki şeyi tahmin edin: model çağrısı
+sayısı arama sayısıyla birlikte artar mı, ve metin protokolü adım bütçesine en
+çok hangi görevde çarpar?
 
 ::: {.anlp-widget}
 ```{=html}
 <div class="widget-title">Bozulma eğrisi ve neye mal olduğu</div>
+```
+
+```{ojs}
+//| echo: false
+figVars = Generators.observe(notify => {
+  // Tema renklerini okur; açık/koyu tema değişince grafik yeniden çizilir.
+  const read = () => {
+    const cs = getComputedStyle(document.body);
+    const v = n => (cs.getPropertyValue(n) || "").trim();
+    notify({
+      ink:    v("--fig-ink")    || "#1A1F33",
+      muted:  v("--fig-muted")  || "#5B6272",
+      accent: v("--fig-accent") || "#0E7C7B",
+      rose:   v("--fig-rose")   || "#B3453E",
+      border: v("--fig-border") || "#D9DEE5"
+    });
+  };
+  read();
+  const later = () => setTimeout(read, 50);
+  const mo = new MutationObserver(later);
+  mo.observe(document.body, {attributes: true, attributeFilter: ["class"]});
+  return () => mo.disconnect();
+})
+```
+
+```{ojs}
+//| echo: false
+agentLoops = ["yerleşik (araç API'si)", "metin protokolü"]
 ```
 
 ```{ojs}
@@ -487,51 +1033,133 @@ viewof agentMetric = Inputs.radio(
   new Map([["doğruluk (%)", "acc"], ["model çağrısı", "model"],
            ["araç çağrısı", "tools"], ["token", "tokens"],
            ["adım bütçesine çarptı (%)", "cap"]]),
-  {value: "acc", label: "Göster"})
+  {value: "acc", label: "Gösterilen ölçü"})
 ```
 
 ```{ojs}
 //| echo: false
-Plot.plot({
-  width: 700, height: 360, marginLeft: 62, marginBottom: 46,
-  x: {label: "görevin gerektirdiği arama sayısı", domain: [0.7, 5.3], ticks: [1, 2, 3, 4, 5],
-      grid: true},
-  y: {label: agentMetric === "acc" ? "doğruluk (%)"
-        : agentMetric === "cap" ? "adım bütçesine çarpan koşular (%)"
-        : agentMetric === "tokens" ? "görev başına token" : "görev başına çağrı",
-      grid: true,
-      domain: agentMetric === "acc" ? [0, 105]
-        : agentMetric === "cap" ? [0, 70] : undefined},
-  color: {legend: true, domain: ["yerleşik (araç API'si)", "metin protokolü"],
-          range: ["#0E7C7B", "#C1666B"]},
-  marks: [
-    agentMetric === "tools"
-      ? Plot.line([1,2,3,4,5].map(k => ({k, v: k})),
-                  {x: "k", y: "v", stroke: "#999", strokeDasharray: "4,3"})
-      : null,
-    Plot.line(agentData, {x: "k", y: agentMetric, stroke: "loop", strokeWidth: 2}),
-    Plot.dot(agentData, {x: "k", y: agentMetric, fill: "loop", r: 5}),
-    Plot.text(agentData, {x: "k", y: agentMetric, dy: -14, fontSize: 11, fill: "loop",
-      text: d => (agentMetric === "acc" || agentMetric === "cap")
-        ? "%" + d[agentMetric].toFixed(0)
-        : d[agentMetric].toLocaleString("tr-TR")})
-  ].filter(m => m)
+agentQuiz = ({
+  model:  {q: "Yerleşik döngüde görev başına model çağrısı, 1 aramadan 5 aramaya nasıl değişir?",
+           opts: ["aramayla birlikte artar", "yaklaşık sabit kalır", "azalır"],
+           ans: "yaklaşık sabit kalır"},
+  tools:  {q: "Metin protokolü tek aramalık görevde ortalama kaç araç çağrısı yaptı?",
+           opts: ["1 civarı", "3 civarı", "10'dan fazla"],
+           ans: "10'dan fazla"},
+  tokens: {q: "Yerleşik döngüde 5 aramalık görev, 1 aramalık göreve göre kaç kat token kullandı?",
+           opts: ["yaklaşık 1,5 kat", "yaklaşık 5 kat", "yaklaşık 25 kat"],
+           ans: "yaklaşık 1,5 kat"},
+  cap:    {q: "Metin protokolünde koşular adım bütçesine en çok hangi görevde çarptı?",
+           opts: ["en kolay (1 arama)", "orta (3 arama)", "en zor (5 arama)"],
+           ans: "en kolay (1 arama)"}
 })
 ```
 
 ```{ojs}
 //| echo: false
-md`${agentMetric === "cap"
-  ? "Yerleşik döngü her koşuda bütçeden önce durdu. Metin protokolü ise *en kolay* görevde en kötü sonlanmayı gösterdi: tek aramalık koşuların %60'ı adım bütçesine çarptı; aşağıdaki örnekte model cevabı 0. adımda aldığı hâlde durmadı."
-  : agentMetric === "tools"
-  ? "Gri çizgi ideal — arama başına bir çağrı. Yerleşik döngü tam üzerinde duruyor; metin protokolü ihtiyaç duymadığı çağrıları yapıyor, en kötüsü *en kolay* görevde."
-  : agentMetric === "model"
-  ? "Yerleşik döngüde 2,0'da düz: bu bağımsız aramalarda model beş çağrıyı tek turda istedi, model çağrısı sayısı görevle büyümedi. Araç bedeli ve gecikme ayrıca ölçülmeli."
-  : agentMetric === "tokens"
-  ? "Raporlanan token 881'den 1.338'e (1,52 kat) çıktı; metin protokolü aynı görev için 3,7 kata kadar token kullandı. Bunlar fatura ya da gecikme oranı değil."
-  : "Çağrı sayısı ve biçimi bozulmazken doğruluk 60 puan düşüyor; hatanın hangi aşamada (argüman, dönen değer, toplama) olduğunu görev düzeyindeki izler gösterir."}`
+agentPrompt = html`<div style="font-size:0.9em;margin:0.2rem 0 0.4rem">${
+  agentQuiz[agentMetric]
+    ? html`<b>Önce tahmin edin.</b> ${agentQuiz[agentMetric].q} Seçiminizi yapınca 2–5 aramalık noktalar açılır.`
+    : "Doğruluk eğrisi tam gösteriliyor. Öteki ölçülerde önce bir tahmin seçin; eğri ondan sonra açılır."
+}</div>`
+```
+
+```{ojs}
+//| echo: false
+viewof agentGuess = agentQuiz[agentMetric]
+  ? Inputs.radio(agentQuiz[agentMetric].opts, {label: "Tahmininiz", value: null})
+  : Object.assign(html`<div></div>`, {value: null})
+```
+
+```{ojs}
+//| echo: false
+agentRevealed = agentMetric === "acc" || agentGuess !== null
+```
+
+```{ojs}
+//| echo: false
+{
+  const m = agentMetric;
+  const shown = agentRevealed ? agentData : agentData.filter(d => d.k === 1);
+  const narrow = width < 560;
+  const top = Math.max(...agentData.map(d => d[m]));
+  const fmt = d => (m === "acc" || m === "cap")
+    ? "%" + d[m].toFixed(0)
+    : d[m].toLocaleString("tr-TR", {minimumFractionDigits: m === "tokens" ? 0 : 1,
+                                    maximumFractionDigits: 1});
+  const legend = html`<div style="font-size:0.85rem;margin:0.3rem 0 0.2rem;display:flex;gap:1.1rem;flex-wrap:wrap">
+    <span><span style="color:${figVars.accent}">●</span> ${agentLoops[0]}</span>
+    <span><span style="color:${figVars.rose}">■</span> ${agentLoops[1]}</span>
+    ${m === "tools" ? html`<span style="color:${figVars.muted}">- - - ideal: arama başına bir çağrı</span>` : ""}
+  </div>`;
+  const plot = Plot.plot({
+    width: Math.min(width, 700), height: narrow ? 300 : 360,
+    marginLeft: 52, marginRight: 18, marginTop: 24, marginBottom: 44,
+    style: {background: "transparent", color: figVars.ink, fontSize: narrow ? "11px" : "12px"},
+    x: {label: "görevin gerektirdiği arama sayısı →", domain: [0.7, 5.3],
+        ticks: [1, 2, 3, 4, 5], tickFormat: d => String(d), grid: true},
+    y: {label: m === "acc" ? "↑ doğruluk (%)"
+             : m === "cap" ? "↑ bütçeye çarpan koşular (%)"
+             : m === "tokens" ? "↑ görev başına token" : "↑ görev başına çağrı",
+        grid: true,
+        domain: m === "acc" ? [0, 108] : m === "cap" ? [0, 70] : [0, top * 1.18]},
+    color: {domain: agentLoops, range: [figVars.accent, figVars.rose]},
+    symbol: {domain: agentLoops, range: ["circle", "square"]},
+    marks: [
+      m === "tools"
+        ? Plot.line([1, 2, 3, 4, 5].map(k => ({k, v: k})),
+                    {x: "k", y: "v", stroke: figVars.muted, strokeDasharray: "4,3"})
+        : null,
+      Plot.line(shown, {x: "k", y: m, stroke: "loop", z: "loop", strokeWidth: 2}),
+      Plot.dot(shown, {x: "k", y: m, fill: "loop", symbol: "loop", r: 5,
+                       title: d => `${d.loop} · ${d.k} arama: ${fmt(d)}`}),
+      Plot.text(shown.filter(d => d.loop === agentLoops[0]),
+                {x: "k", y: m, dy: -12, fontSize: narrow ? 9 : 11,
+                 fill: figVars.accent, text: fmt}),
+      Plot.text(shown.filter(d => d.loop === agentLoops[1]),
+                {x: "k", y: m, dy: 15, fontSize: narrow ? 9 : 11,
+                 fill: figVars.rose, text: fmt}),
+      agentRevealed
+        ? null
+        : Plot.text(["2–5 arama: tahminden sonra açılır"],
+                    {frameAnchor: "middle", dx: 30, fill: figVars.muted, fontSize: 12})
+    ].filter(Boolean)
+  });
+  return html`<div>${legend}${plot}</div>`;
+}
+```
+
+```{ojs}
+//| echo: false
+{
+  const notes = {
+    acc: "Çağrı sayısı ve biçimi bozulmazken yerleşik döngünün doğruluğu 60 puan düşüyor. Hatanın hangi aşamada (argüman, dönen değer, toplama) olduğunu görev düzeyindeki izler gösterir; bu izler bu bölümde yayımlanmadı.",
+    model: "Yerleşik döngüde 2,0'da düz: model bağımsız aramaları tek turda istedi, model çağrısı sayısı görevle büyümedi. Metin protokolü aramaları tek tek yaptığı için 5,3 ile 11,1 arasında model çağrısı kullandı. Araç bedeli ve gecikme ayrıca ölçülmeli.",
+    tools: "Kesikli çizgi ideal: arama başına bir çağrı. Yerleşik döngü tam üzerinde duruyor. Metin protokolü gereksiz çağrılar yapıyor, en çok da <i>en kolay</i> görevde (ortalama 10,7).",
+    tokens: "Yerleşik döngüde raporlanan token 881'den 1.338'e çıktı (1,52 kat), çünkü transkript yalnızca iki kez gönderildi. Metin protokolü aynı görev için 3,7 kata kadar token kullandı. Bunlar fatura ya da gecikme oranı değil.",
+    cap: "Yerleşik döngü her koşuda bütçeden önce durdu. Metin protokolü ise <i>en kolay</i> görevde en kötü sonlanmayı gösterdi: tek aramalık koşuların %60'ı adım bütçesine çarptı. Aşağıdaki örnekte model cevabı 0. adımda aldığı hâlde durmuyor."
+  };
+  if (!agentRevealed) return html`<div></div>`;
+  const qz = agentQuiz[agentMetric];
+  const head = !qz ? ""
+    : agentGuess === qz.ans
+      ? `<b>Tahmininiz tuttu:</b> ${agentGuess}. `
+      : `<b>Tahmininiz:</b> ${agentGuess}. <b>Ölçülen:</b> ${qz.ans}. `;
+  const box = html`<div style="font-size:0.9em;margin:0.5rem 0 0.2rem"></div>`;
+  box.innerHTML = head + notes[agentMetric];   // metinler sabit, girdi yok
+  return box;
+}
+```
+
+```{=html}
+<div style="font-size:0.8rem;opacity:0.8;margin-top:0.3rem">Veri: bu bölümün ölçümü (<code>qwen3.5:9b</code>, hücre başına 25 görev). Doğruluk ve bütçeye çarpma yüzde; çağrı ve token görev başına ortalama. Renkle birlikte şekil de döngüyü ayırır: daire yerleşik döngü, kare metin protokolü.</div>
 ```
 :::
+
+Model çağrısı sayısının sabit kalması çoğu okuru şaşırtır; beş arama, beş tur
+gibi görünür. Metin protokolünün en kolay görevde takılması ise ikinci
+sürprizdir. İkisinin de nedeni doğruluk sütununda değil, döngünün nasıl
+sonlandığında ve çağrıları nasıl istediğinde. Aşağıdaki alt kısımlar bunları
+sırayla açıyor.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -548,26 +1176,26 @@ md`${agentMetric === "cap"
 `native` (yerleşik) satırlarını dikkatle okuyun, çünkü ilginç sütun doğruluk
 değil.
 
-**Çağrı sayısı ve biçimi her adım sayısında bozulmadı.** *k* arama gerektiren
+**Çağrı sayısı ve biçimi her arama sayısında bozulmadı.** *k* arama gerektiren
 bir görev için tam olarak *k* çağrı, sıfır bozuk çağrı, adım bütçesine çarpan
 sıfır koşu. Doğruluk ise aynı aralıkta **%100'den %40'a** düşüyor.
 
 [Sorun çağrıların sayısında ya da biçiminde görünmüyor; bu, hatanın büyük
 olasılıkla döngünün topladığı bilgilerin kullanımında olduğunu
 düşündürüyor.]{.hl} Bu bulgu, hata ayıklarken nereye bakacağınızı
-değiştirebilir. Bir ajan
-bozulduğunda ilk içgüdü araç çağrılarını incelemektir — burada çağrıların
-sayısı ve biçimi sorun değildi; sorun büyük olasılıkla biriken gözlemleri bir
-araya getirip toplamaktaydı.
+değiştirebilir. Bir ajan bozulduğunda ilk içgüdü araç çağrılarını incelemektir.
+Burada çağrıların sayısı ve biçimi sorun değildi; sorun büyük olasılıkla biriken
+gözlemleri bir araya getirip toplamaktaydı. Oda vakasında bunun karşılığı,
+üç odanın kapasitesini doğru okuyup yanlış toplamak olurdu.
 
 İki rakip açıklamayı ciddiye almak gerekiyor; ikisi farklı sonuçlara varıyor.
 Birincisi bağlam uzunluğu. Kesilme olası değil: yerleşik döngüde görev başına
-ortalama token en fazla 1.338, yani pencerenin epey içinde;
+ortalama token en fazla 1.338, yani pencerenin epey içinde.
 @sec-baglam-muhendisligi-curume de aynı modeli benzer bir görevde 11.048
 token'a kadar koşuyor ve doğruluk %88,3 ile %100 arasında kalıyor. Bu,
 pencerenin dolmasını olası bir suçlu olmaktan çıkarıyor. *Biriken gözlemlerin*
-etkisini ise dışlamıyor — modelin topladıklarını nasıl kullandığı, bunların
-biçimi, aralarına ne girdiği; gözlem biçimi, sayı adedi ve toplama güçlüğü
+etkisini ise dışlamıyor: modelin topladıklarını nasıl kullandığı, bunların
+biçimi, aralarına ne girdiği. Gözlem biçimi, sayı adedi ve toplama güçlüğü
 birlikte değişti. Bu, yerin bitmesinden farklı bir şeydir ve bu deney tasarımı
 onu ayıramıyor.
 
@@ -575,26 +1203,35 @@ onu ayıramıyor.
 iki şeyi birden kontrol ediyor: döngünün taşıması gereken gözlem sayısını ve
 tek bir ileri geçişte (forward pass) toplanması gereken sayı adedini. Düşüşün
 bir kısmı ajanlıktan değil aritmetik genişlikten, yani aynı anda toplanan sayı
-adedinden kaynaklanıyor olabilir. Bu yüzden eğriyi "güvenilirlik, sonda
-birleştirilmesi gereken bilgi miktarı arttıkça düşüyor" diye okuyun;
-ajanlıkla ilgili okumayı ise bir bulgu değil, bir yorum sayın.
+adedinden kaynaklanıyor olabilir. Bu yüzden eğriyi “güvenilirlik, sonda
+birleştirilmesi gereken bilgi miktarı arttıkça düşüyor” diye okuyun. Ajanlıkla
+ilgili okumayı ise bir bulgu değil, bir yorum sayın.
 
-Eğri, adım başına sabit bir aşınmaya da uymuyor. Her arama birbirinden
-bağımsız olarak aynı $p$ olasılığıyla başarılı olsaydı, *k* arama gerektiren
-bir görev $p^k$ olasılığıyla başarılı olurdu. İki ile beş arama için
-$p^k$ = ölçülen doğruluk denklemini çözünce $p$ = 0,980, 0,928, 0,908 ve 0,833
-çıkıyor — sabit değil, düşüyor — ve adım başına sabit 0,90'lık bir başarı,
-beş aramada ölçülen %40 yerine $0{,}9^5 \approx$ %59 öngörürdü. Bu ters hesap
-yalnızca bir karşılaştırma sezgisidir, "adım başına başarı" tahmini değil:
-aramalar bağımsız sayılabilir ama son toplama ayrıca bir hata kaynağıdır. Görev uzunluğu arttıkça
-başarının düşmesini büyük ölçekte ölçen dış çalışma @kwa2025timehorizon:
-modellerin başarısını, görevin bir insana ne kadar sürdüğüne göre izliyor.
-@yao2024taubench ise güvenilirliğin farklı bir boyutunu, aynı görevin tekrarlı
-denemelerindeki tutarlılığı ölçüyor: `pass^k`, bir ajanın aynı görevdeki *k*
-bağımsız denemenin *hepsinde* başarılı olma olasılığıdır (buradaki *k* deneme
-sayısıdır, arama sayısı değil). 2024'te denedikleri en iyi fonksiyon çağırma
-ajanı (`gpt-4o`) görevlerin yarısından azında başarılı oldu ve perakende
-alanında `pass^8` değeri %25'in altında kaldı.
+Görev uzunluğu arttıkça başarının düşmesini büyük ölçekte ölçen dış çalışma
+@kwa2025timehorizon: modellerin başarısını, görevin bir insana ne kadar
+sürdüğüne göre izliyor. @yao2024taubench ise güvenilirliğin farklı bir
+boyutunu, aynı görevin tekrarlı denemelerindeki tutarlılığı ölçüyor. `pass^k`,
+bir ajanın aynı görevdeki *k* bağımsız denemenin *hepsinde* başarılı olma
+olasılığıdır (buradaki *k* deneme sayısıdır, arama sayısı değil). 2024'te
+denedikleri en iyi fonksiyon çağırma ajanı (`gpt-4o`) görevlerin yarısından
+azında başarılı oldu ve perakende alanında `pass^8` değeri %25'in altında
+kaldı.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: adım başına sabit bir başarı olasılığı eğriyi açıklar mı?
+
+Her arama birbirinden bağımsız olarak aynı $p$ olasılığıyla başarılı olsaydı,
+*k* arama gerektiren bir görev $p^k$ olasılığıyla başarılı olurdu. İki ile beş
+arama için $p^k$ = ölçülen doğruluk denklemini çözünce $p$ = 0,980, 0,928,
+0,908 ve 0,833 çıkıyor (örneğin $0{,}40^{1/5} \approx 0{,}833$). Değer sabit
+kalmıyor, düşüyor. Adım başına sabit 0,90'lık bir başarı, beş aramada ölçülen
+%40 yerine $0{,}9^5 \approx$ %59 öngörürdü.
+
+Bu ters hesap yalnızca bir karşılaştırma sezgisidir; “adım başına başarı”
+tahmini değildir. Aramalar bağımsız sayılabilir ama son toplama ayrıca bir hata
+kaynağıdır. Sınır durumu: tek aramada $p^1 = 1$; bu, *k* = 1'de toplama
+güçlüğünün de olmadığını hatırlatır.
+:::
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
@@ -607,92 +1244,106 @@ alanında `pass^8` değeri %25'in altında kaldı.
   düzeyindeki izleri yayımlamadı.
 - Ajanlığı aritmetik genişlikten ayırt edecek kontrol deneyi ucuz ama
   koşulmadı: aynı 25 görev, beş sayı doğrudan prompt'a yapıştırılmış ve hiç
-  araç yok; buna sabit sayı adedinde farklı tur sayılarıyla bir deney
+  araç yok. Buna sabit sayı adedinde farklı tur sayılarıyla bir deney
   eklenebilir.
 :::
 
 ### Aynı model turunda çoklu araç çağrısı {#paralel-araç-çağırma-döngüyü-iki-tura-indiriyor}
 
 Aynı tablo ikinci bir sürpriz barındırıyor ve bu iyi haber. `model calls`
-sütunu **her adım sayısında 2,0**, çünkü model
+sütunu **her arama sayısında 2,0**, çünkü model
 [**paralel araç çağırma**](#gloss-parallel-tool-calling){#term-parallel-tool-calling .term-ref}
 kullanıyor.
 
 ::: {#gloss-parallel-tool-calling .column-margin .term-gloss}
-**Paralel araç çağırma** (parallel tool calling) — bir modelin tek bir turda
+**Paralel araç çağırma** (parallel tool calling): bir modelin tek bir turda
 birkaç araç çağrısı üretmesi. Çağrılar birbirinden bağımsızsa birkaç döngü
 yinelemesini bire indirebilir ve model çağrısı sayısını azaltır; yürütmenin de
 paralel olması ayrı bir karardır.
 [↩](#term-parallel-tool-calling){.term-back}
 :::
 
-Model beş bağımsız aramayı bir yanıtta istedi, beş sonucu okudu ve cevapladı;
-örnek döngü çağrıları sırayla yürüttü. Böylece bu görevlerde model gidiş-dönüşü
+Model beş bağımsız aramayı bir yanıtta istedi, beş sonucu okudu ve cevapladı.
+Örnek döngü çağrıları sırayla yürüttü. Böylece bu görevlerde model gidiş-dönüşü
 iki çağrıda kaldı; araçların kendi gecikmesi paralelleştirilmedi.
 
 Adın gizlediği bir ayrım var: paralel olan *çağrılar*, on dört ifadedeki
-*yürütme* değil. Yukarıdaki döngü onları bir `for` içinde sırayla koşturuyor;
-dolayısıyla batchleme (çağrıları tek turda toplu gönderme) token faturasını
-ve gidiş-dönüş sayısını azaltıyor, araçların içinde geçen wall-clock süresini
-değil. Yürütmeyi de paralel yapmak — çağrılar üzerinde bir `asyncio.gather` —
-ayrı bir değişiklik; araçlarınız sözlük aramaları değil ağ çağrıları olduğunda
-asıl önemli olan da bu.
+*yürütme* değil. Yukarıdaki döngü onları bir `for` içinde sırayla koşturuyor.
+Çağrıları tek turda toplu istemek (batching) token faturasını ve gidiş-dönüş
+sayısını azaltır; araçların içinde geçen süreyi azaltmaz. Yürütmeyi de paralel
+yapmak, örneğin çağrılar üzerinde bir `asyncio.gather`, ayrı bir değişikliktir.
+Araçlarınız sözlük aramaları değil ağ çağrıları olduğunda asıl önemli olan da
+budur. Oda vakasında `oda_ara`'yı iki şube için aynı turda istemek bu türden
+bağımsız bir çifttir; `oda_ayir` ise aramanın sonucuna bağlıdır ve onunla aynı
+turda istenemez.
 
 Bu yerel koşuda beş aramalık görev, tek aramalığa göre **1,52 kat raporlanan
-token** kullandı — 881'den 1.338'e — çünkü transkript yalnızca iki kez
-gönderildi. Bu bir fatura ya da gecikme oranı değil. Aramaların bağımsızlığı iki
-model çağrısına izin verdi; bağımlı adımlar için ayrı bir deney gerekir. Metin
-protokolü ise *k* = 5'te 3,5 kat model çağrısı ve *k* = 1'de **3,7 kata kadar**
-token kullandı.
+token** kullandı (881'den 1.338'e), çünkü transkript yalnızca iki kez
+gönderildi. Bu bir fatura ya da gecikme oranı değil. Aramaların bağımsızlığı
+iki model çağrısına izin verdi; bağımlı adımlar için ayrı bir deney gerekir.
+Metin protokolü ise *k* = 5'te 3,5 kat model çağrısı ve *k* = 1'de **3,7 kata
+kadar** token kullandı.
 
 ::: {.column-margin}
-Bu aynı zamanda deneyin sınırı. Beş arama bağımsız olduğu için model
-onları batchleyebiliyor — dolayısıyla ölçülen şey sıralı planlama değil, yük
-altında toplama. İkinci adımı birinci sonuca bağlı olan bir görev gerçek bir
-döngüyü zorunlu kılar; orada daha kötü sayılar ve karesel bir maliyet eğrisi
-beklenir. Bu sayılardan herhangi birine farklı yapıda bir görevde
-güvenmeden önce o deneyi koşmakta yarar var.
+Bu aynı zamanda deneyin sınırı. Beş arama bağımsız olduğu için model onları tek
+turda isteyebiliyor; dolayısıyla ölçülen şey sıralı planlama değil, yük altında
+toplama. İkinci adımı birinci sonuca bağlı olan bir görev gerçek bir döngüyü
+zorunlu kılar; orada daha kötü sayılar ve karesel bir maliyet eğrisi beklenir.
+Bu sayılardan herhangi birine farklı yapıda bir görevde güvenmeden önce o deneyi
+koşmakta yarar var.
 :::
 
 ### Yapılandırılmış API ile metin protokolü {#yapılandırılmış-api-yalnızca-bir-kolaylık-değil}
 
-O tablodaki iki döngü de aynı modeli aynı görevlerde çalıştırdı; farklı olan
-bütün protokoldü: sağlayıcının araç API'si ile Thought adımı olmayan `ARA/CEVAP`
-metin düzeni. Fark, API'nin tipli alanları kadar prompt'u, ayrıştırıcıyı ve çoklu
-çağrı olanağını da içeriyor; yani sonuç yalnızca taşıma biçiminin nedensel etkisi
-değil. Yine de genellikle zevke göre karara bağlanan bir soruya veri sağlıyor:
-sağlayıcının araç çağırma API'si size iyi yazılmış bir prompt'un veremeyeceği bir
-şey kazandırıyor mu?
+O tablodaki iki döngü de aynı modeli aynı görevlerde çalıştırdı. Farklı olan
+bütün protokoldü: sağlayıcının araç API'si ile Thought adımı olmayan
+`ARA/CEVAP` metin düzeni. Fark, API'nin tipli alanları kadar prompt'u,
+ayrıştırıcıyı ve çoklu çağrı olanağını da içeriyor; yani sonuç yalnızca taşıma
+biçiminin nedensel etkisi değil. Yine de genellikle zevke göre karara bağlanan
+bir soruya veri sağlıyor: sağlayıcının araç çağırma API'si size iyi yazılmış bir
+prompt'un veremeyeceği bir şey kazandırıyor mu?
 
 Metin protokolü bilerek ReAct'in [@yao2023react] Action/Observation biçimini
-izliyor, ama Thought adımı olmadan. ReAct'te ("reason +
-act", akıl yürüt + eyle) model düz metin olarak önce bir *Thought* (kısa bir
-akıl yürütme), sonra bir *Action* (bir araç adı ve argümanları) yazar; bir
-ayrıştırıcı eylemi çıkarır, çalışma zamanı onu çalıştırır ve sonuç bir
-*Observation* (gözlem) satırı olarak geri döner; ardından döngü yinelenir.
-ReAct yayımlandığında (2022) yaygın sağlayıcılar henüz tipli araç şemaları
-sunmuyordu; katkı, akıl yürütmeyi eylemle iç içe geçirmenin akıl yürütmeden yalnızca
+izliyor, ama Thought adımı olmadan. ReAct'te (“reason + act”, akıl yürüt +
+eyle) model düz metin olarak önce bir *Thought* (kısa bir akıl yürütme), sonra
+bir *Action* (bir araç adı ve argümanları) yazar. Bir ayrıştırıcı eylemi
+çıkarır, çalışma zamanı onu çalıştırır ve sonuç bir *Observation* (gözlem)
+satırı olarak geri döner; ardından döngü yinelenir. ReAct yayımlandığında
+(2022) yaygın sağlayıcılar henüz tipli araç şemaları sunmuyordu. Makalenin
+katkısı, akıl yürütmeyi eylemle iç içe geçirmenin akıl yürütmeden yalnızca
 eylemeyi yendiğini ve düşünce zinciriyle birleştirildiğinde soru cevaplamada en
-iyi sonuçları verdiğini göstermekti. Yani aşağıda söylenen "ReAct kötüdür"
-değil; tipli *taşıma* katmanı (typed transport) geldikten sonra neler eklendiği.
-Başta söylediğimiz gibi bu protokolde `Thought:` adımı yok; yani bu, ReAct'in
-taşıma biçimi, ama karalama defteri (scratchpad) olmadan.
+iyi sonuçları verdiğini göstermekti. Yani aşağıda söylenen “ReAct kötüdür”
+anlamına gelmiyor; tipli *taşıma* katmanı (typed transport) geldikten sonra
+neyin eklendiğini soruyor. Bu protokolde `Thought:` adımı olmadığı için o,
+ReAct'in taşıma biçimidir ama karalama defteri (scratchpad) yoktur.
 
-Yerleşik döngü her adım sayısında önde — 60, 20, 28, 8 ve 12 doğruluk puanıyla
-— üstelik ortalamada model çağrılarının kabaca üçte birini kullanarak (adım
-sayısına göre beşte bir ile beşte iki arası). Ama bu farklardan yalnızca
-birincisi 25 görevle yapılan bir anlamlılık testini geçiyor: 25/25'e karşı
-10/25, Fisher kesin testi p = 3 × 10⁻⁶; dört aramadaki 8 puanlık fark ise 17
-doğruya karşı 15 (p = 0,77) ve ayırt edilemiyor. Metin protokolünün kendi
-eğrisi — 40, 76, 52, 60, 28 — monoton bile değil. Tek başına şansın
-açıklayabileceğinden fazla değişiyor (beş hücre üzerinde bir χ² testi
-p ≈ 0,009 veriyor), ama düzenli bir düşüş olarak değil: en düşük noktaları tek
-arama (koşuların çoğunun hiç durmadığı yer) ile beş arama. Toplamların
-gizleyemediği iki bulgu ise akılda tutulmalı: yerleşik döngü model
-çağrılarının kabaca üçte birini kullandı ve her koşuda kendiliğinden durdu.
-İkisinin de nedeni doğruluk oranlarında değil transkriptlerde görünüyor.
+Yerleşik döngü her arama sayısında doğrulukta önde ve ortalamada model
+çağrılarının kabaca üçte birini kullanıyor. Ama farkların yalnızca biri,
+tek aramadaki, 25 görevle bir anlamlılık testini geçiyor. Toplamların
+gizleyemediği iki bulgu ise akılda tutulmalı: yerleşik döngü model çağrılarının
+kabaca üçte birini kullandı ve her koşuda kendiliğinden durdu. İkisinin de
+nedeni doğruluk oranlarında değil, transkriptlerde görünüyor.
 
-İşte *en kolay* görevde, tek aramada bir metin protokolü koşusu:
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: iki protokol arasındaki farklar ne kadar güvenilir?
+
+Yerleşik döngü her arama sayısında önde: 60, 20, 28, 8 ve 12 doğruluk puanıyla.
+Model çağrılarında ortalama oran kabaca üçte bir (arama sayısına göre beşte bir
+ile beşte iki arası). Farklardan yalnızca birincisi 25 görevle yapılan bir
+anlamlılık testini geçiyor: 25/25'e karşı 10/25, Fisher kesin testi
+p = 3 × 10⁻⁶. Dört aramadaki 8 puanlık fark ise 17 doğruya karşı 15 (p = 0,77)
+ve ayırt edilemiyor.
+
+Metin protokolünün kendi eğrisi (40, 76, 52, 60, 28) monoton bile değil. Tek
+başına şansın açıklayabileceğinden fazla değişiyor: beş hücre üzerinde bir χ²
+testi p ≈ 0,009 veriyor. Ama bu düzenli bir düşüş değil. En düşük noktaları tek
+arama (koşuların çoğunun hiç durmadığı yer) ile beş arama. Bu p değerleri
+tablodaki sayılardan bu revizyonda yeniden hesaplandı ve metindekilerle
+eşleşti; görevlerin eşleştirilmiş olup olmadığı bilinmediği için bağımsız
+örneklem varsayımıyla hesaplandılar.
+:::
+
+En kolay görevde, tek aramada bir metin protokolü koşusu şöyle görünüyor:
 
 ```text
 SORU: BRS-26 projesinin bütçesi kaçtır?
@@ -705,37 +1356,37 @@ SORU: BRS-26 projesinin bütçesi kaçtır?
   ...  adım bütçesine kadar tekrarlıyor
 ```
 
-Cevabı 0. adımda aldı ve durmadı; bu tek transkript bir sonlanma kusuruna
-örnektir, bütün koşuların nedeni değildir. **Tek aramalık görevlerin yüzde altmışı
-adım bütçesine çarptı** — en kolay koşulun sonlanma davranışı en kötüsüydü ve
-protokol tek arama gerektiren bir görev için ortalama **10,7 araç çağrısı**
-yaptı.
+Model cevabı 0. adımda aldı ve durmadı. Bu tek transkript bir sonlanma
+kusuruna örnektir, bütün koşuların nedeni değildir. **Tek aramalık görevlerin
+yüzde altmışı adım bütçesine çarptı.** En kolay koşulun sonlanma davranışı en
+kötüsüydü ve protokol tek arama gerektiren bir görev için ortalama **10,7 araç
+çağrısı** yaptı. Oda örneğindeki tekrar sayacı bu koşuyu üçüncü `ARA(BRS-26,
+butce)` satırında, yani 4. adımda durdururdu; çünkü aynı okuma aynı sonucu
+ikinci kez vermiş olurdu.
 
 Bunu doğruluk sütununun yanında okuyun; bir özdeşlik ortaya çıkıyor. Bir ve iki
 aramada metin protokolünün doğruluğu tam olarak 100 eksi bütçeye çarpma oranı:
 40 + 60 ve 76 + 24. Bu, *durmayı başaran her koşunun doğru olduğunu*
-düşündürüyor. Öyleyse
-protokol orada daha kötü akıl yürütmüyordu; bittiğini söylemeyi beceremiyordu ve
-tek aramadaki 60 puanlık fark bir doğruluk sonucundan çok bir sonlanma sonucu —
-bu bölümde çıkışın kırılgan olabileceğine dair en açık işaret. Üç aramadan
-itibaren özdeşlik bozuluyor (52 + 28, 60 + 0, 28 + 12) ve bütçenin yanında
-gerçek akıl yürütme hataları da beliriyor.
+düşündürüyor. Öyleyse protokol orada daha kötü akıl yürütmüyordu; bittiğini
+söylemeyi beceremiyordu. Tek aramadaki 60 puanlık fark bir doğruluk sonucundan
+çok bir sonlanma sonucu ve bu bölümde çıkışın kırılgan olabileceğine dair en
+açık işaret. Üç aramadan itibaren özdeşlik bozuluyor (52 + 28, 60 + 0,
+28 + 12); bütçenin yanında gerçek akıl yürütme hataları da beliriyor.
 
-Bu, @sec-ajan-anatomisi-dongu'in üçüncü noktasının ölçülmüş hâli. Çıkış bir
-model kararıdır ve yerleşik API'de "araç çağırmayı bırak ve cevapla", araç
-çağırmaktan *yapısal olarak farklı* bir eylemdir. Bu koşuda bütün yerleşik
+Bu, @sec-ajan-anatomisi-dongu'in “3 numaralı satır” noktasının ölçülmüş hâli.
+Çıkış bir model kararıdır ve yerleşik API'de “araç çağırmayı bırak ve cevapla”,
+araç çağırmaktan *yapısal olarak farklı* bir eylemdir. Bu koşuda bütün yerleşik
 çalıştırmalar bütçeden önce durdu.
 
-Metin protokolünde ise cevap vermek, araç çağırmaktan yapısal olarak farklı
-değildir: `CEVAP(...)`, `ARA(...)` ile yarışan bir
-metin satırından ibarettir — ve transkript üç `ARA` satırı içerdiğinde en olası sonraki
-satır bir dördüncüsü olabilir. Döngünün kendi geçmişi, döngüden çıkmanın
-aleyhine işleyebilir.
+Metin protokolünde ise cevap vermek araç çağırmaktan yapısal olarak farklı
+değildir. `CEVAP(...)`, `ARA(...)` ile yarışan bir metin satırından ibarettir.
+Transkript üç `ARA` satırı içerdiğinde en olası sonraki satır bir dördüncüsü
+olabilir. Döngünün kendi geçmişi, döngüden çıkmanın aleyhine işleyebilir.
 
 :::: {.anlp-fig}
 ```{=html}
-<div class="fig-title">Durmak neden bir protokolde kolay, diğerinde zor</div>
-<svg viewBox="0 0 764 300" style="max-width:744px" role="img" aria-label="Bir ajanın durma kararını nasıl ifade ettiğini karşılaştıran iki panel. Yapılandırılmış araç API'sinde model yanıtının iki ayrı alanı vardır: devam etmek için tool_calls ve durmak için content; dolayısıyla durmak farklı bir alanı doldurmak demektir ve hiçbir koşu adım bütçesine çarpmadı. Elle yazılmış bir metin protokolünde hem arama komutu hem cevap komutu aynı alanda düz metindir, dolayısıyla durmak sadece başka bir metin satırıdır; tek aramalık koşuların yüzde altmışı adım bütçesine çarptı.">
+<div class="fig-title">Durmak neden bir protokolde kolay, diğerinde zor?</div>
+<svg viewBox="2 0 760 300" style="max-width:740px" role="img" aria-label="Bir ajanın durma kararını nasıl ifade ettiğini karşılaştıran iki panel. Yapılandırılmış araç API'sinde model yanıtının iki ayrı alanı vardır: devam etmek için tool_calls ve durmak için content; dolayısıyla durmak farklı bir alanı doldurmak demektir ve hiçbir koşu adım bütçesine çarpmadı. Elle yazılmış bir metin protokolünde hem arama komutu hem cevap komutu aynı alanda düz metindir, dolayısıyla durmak sadece başka bir metin satırıdır; tek aramalık koşuların yüzde altmışı adım bütçesine çarptı.">
   <line x1="382" y1="16" x2="382" y2="232" class="ln-thin"/>
 
   <text x="191" y="28" class="t-xs t-mid t-b t-accent">YAPILANDIRILMIŞ ARAÇ API'Sİ</text>
@@ -748,10 +1399,10 @@ aleyhine işleyebilir.
   <rect x="200" y="96" width="140" height="52" rx="6" class="chip"/>
   <text x="270" y="118" class="t-xs t-mid t-mono t-b">content</text>
   <text x="270" y="136" class="t-xs t-mid t-muted">dur</text>
-  <text x="191" y="168" class="t-xs t-mid t-b">İKİ ALAN &#8212; DURMAK FARKLI BİRİNİ DOLDURUR</text>
+  <text x="191" y="168" class="t-xs t-mid t-b">İKİ ALAN · DURMAK FARKLI BİRİNİ DOLDURUR</text>
   <rect x="46" y="182" width="290" height="38" rx="4" class="box-accent"/>
   <text x="191" y="198" class="t-xs t-mid t-muted">adım bütçesine çarpan koşular</text>
-  <text x="191" y="214" class="t-sm t-mid t-b t-accent">%0,0 — her adım sayısında</text>
+  <text x="191" y="214" class="t-sm t-mid t-b t-accent">%0,0 · her adım sayısında</text>
 
   <text x="573" y="28" class="t-xs t-mid t-b t-rose">ELLE YAZILMIŞ METİN PROTOKOLÜ</text>
   <rect x="448" y="42" width="250" height="26" rx="6" class="box"/>
@@ -762,14 +1413,14 @@ aleyhine işleyebilir.
   <text x="573" y="118" class="t-xs t-mid t-muted">karşı</text>
   <text x="645" y="118" class="t-xs t-mid t-mono t-b t-rose">CEVAP(...)</text>
   <text x="573" y="136" class="t-xs t-mid t-muted">aynı alanda iki metin</text>
-  <text x="573" y="168" class="t-xs t-mid t-b">TEK ALAN &#8212; DURMAK SADECE BAŞKA BİR DİZGİ</text>
+  <text x="573" y="168" class="t-xs t-mid t-b">TEK ALAN · DURMAK SADECE BAŞKA BİR DİZGİ</text>
   <rect x="428" y="182" width="290" height="38" rx="4" class="box-rose"/>
   <text x="573" y="198" class="t-xs t-mid t-muted">adım bütçesine çarpan koşular</text>
-  <text x="573" y="214" class="t-sm t-mid t-b t-rose">%60,0 — tek aramalık görevlerde</text>
+  <text x="573" y="214" class="t-sm t-mid t-b t-rose">%60,0 · tek aramalık görevlerde</text>
 
   <rect x="26" y="244" width="712" height="44" rx="4" class="chip"/>
   <text x="382" y="262" class="t-xs t-mid t-b">EN KOLAY GÖREVİN SONLANMA DAVRANIŞI EN KÖTÜSÜYDÜ</text>
-  <text x="382" y="277" class="t-xs t-mid t-muted">transkript üç ARA satırı tuttuğunda en olası sonraki satır bir dördüncüsüdür</text>
+  <text x="382" y="277" class="t-xs t-mid t-muted">transkript üç ARA satırı tuttuğunda sonraki satır bir dördüncüsü olabilir</text>
 </svg>
 ```
 
@@ -777,37 +1428,40 @@ aleyhine işleyebilir.
 Model aynı; değişen, durma kararının nasıl ifade edildiği (ve onunla birlikte
 prompt ile ayrıştırma). Solda farklı bir alan; sağda transkriptte zaten bulunan
 satırlarla yarışan bir metin satırı ve transkript kazanabiliyor.
+Şematik; %0,0 ve %60,0 bu bölümün ölçümünden (qwen3.5:9b, hücre başına
+25 görev).
 :::
 ::::
 
 ::: {.callout-note collapse="true"}
-## Bu deneyin ilk sürümü modeli değil benim prompt'umu ölçtü
+## Bu deneyin ilk sürümü modeli değil, benim prompt'umu ölçtü
 
-Metin protokolü ilk koşuda **her adım sayısında %0,0** aldı; hiçbir adım
+Metin protokolü ilk koşuda **her arama sayısında %0,0** aldı; hiçbir adım
 ayrıştırılamadı ve her görev bütçeye çarptı. Bu, şüphe uyandıracak kadar
 eksiksiz bir başarısızlık; değerlendirme düzeneğindeki bir hata genellikle tam
 da böyle görünür.
 
-Hata benimdi. Protokolün imzasını `ARA(proje, alan)` diye yazmıştım ve bunları
-yer tutucu olarak kastediyordum. Model soyut imzayı farklı bir argüman dizisi
-olarak yorumladı ve
-`ARA(proje, ZRG-14)` üretti — yer tutucuyu gerçek bir alan sanmış ya da argüman
-sırasını karıştırmış olabilir; regex'im de bunu haklı olarak reddetti. Tek bir
-somut örnek eklemek — `ornek: ARA(ZRG-14, butce)` — bu kusuru giderdi ve deney
-yeniden koşuldu. Önce/sonra prompt'ları ve birkaç ham çıktı yayımlanmadı.
+Hata benimdi. Protokolün imzasını `ARA(proje, alan)` diye yazmıştım ve
+`proje` ile `alan` sözcüklerini doldurulacak soyut adlar olarak
+kastediyordum. Model soyut imzayı farklı bir argüman dizisi olarak yorumladı ve
+`ARA(proje, ZRG-14)` üretti. `proje` sözcüğünü gerçek bir alan adı sanmış ya da
+argüman sırasını karıştırmış olabilir; düzenli ifadem (regex) de bunu haklı
+olarak reddetti. Tek bir somut örnek eklemek (`ornek: ARA(ZRG-14, butce)`) bu
+kusuru giderdi ve deney yeniden koşuldu. Önce/sonra prompt'ları ve birkaç ham
+çıktı yayımlanmadı.
 
-Ders "daha iyi prompt yazın" değil. Ders şu: elle yazılmış bir protokol, bir
-çağırma kuralını düzyazıyla ve belirsizliğe yer bırakmadan tanımlamanızı
-gerektirir; tipli bir şema ise bunu size bedavaya verir. O %0, metin
-yaklaşımının gerçek bir bedeliydi; yalnızca ölçmeye çalıştığım bedel değildi ve
-onu bir model sonucu olarak yayımlamak yanlış olurdu.
+Buradan çıkan ders “daha iyi prompt yazın” değil. Elle yazılmış bir protokol,
+bir çağırma kuralını düzyazıyla ve belirsizliğe yer bırakmadan tanımlamanızı
+gerektirir; tipli bir şema ise bunu size hazır verir. O %0, metin yaklaşımının
+gerçek bir bedeliydi. Ama ölçmeye çalıştığım bedel o değildi ve onu bir model
+sonucu olarak yayımlamak yanlış olurdu.
 
-Düzeltmeden sonra bile bir sınır kalıyor. Bu *tek bir* protokol prompt'u ve
-ilk sürüm, sonucun sözcüklere ne kadar duyarlı olduğunu açıkça gösterdi.
-"Cevap zaten elindeyse hemen `CEVAP` yaz" kadar küçük bir talimat ya da `CEVAP`
-üzerine bir durdurma dizisi (stop sequence), sonlanma farkının çoğunu
-kapatabilirdi; bunu sınayan bir ablasyon deneyi koşulmadı. Tipli bir şemanın verdiği şey daha iyi bir prompt
-değil — o değişkenin deneyden çıkarılmasıdır.
+Düzeltmeden sonra bile bir sınır kalıyor. Bu *tek bir* protokol prompt'u ve ilk
+sürüm, sonucun sözcüklere ne kadar duyarlı olduğunu açıkça gösterdi. “Cevap
+zaten elindeyse hemen `CEVAP` yaz” kadar küçük bir talimat ya da `CEVAP` üzerine
+bir durdurma dizisi (stop sequence), sonlanma farkının çoğunu kapatabilirdi; bunu
+sınayan bir ablasyon deneyi koşulmadı. Tipli bir şemanın verdiği şey daha iyi bir
+prompt değil, o değişkenin deneyden çıkarılmasıdır.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -840,34 +1494,45 @@ elde edilebilir. Yolu sabit görevlerde bir hat ya da yönlendirici daha
 denetlenebilir olabilir; aday mimarileri gerçek görevlerde doğruluk, kapsam ve
 maliyetle karşılaştırın.
 
-Yani soru "bu görev karmaşık mı" değil, **"*denetim akışı* veriye bağlı mı"**.
-Ölçüt karmaşıklık değil, dallanma.
+Yani soru “bu görev karmaşık mı?” değil, **“*denetim akışı* veriye bağlı
+mı?”**. Ölçüt karmaşıklık değil, dallanmadır.
 
 | görev | ne kurulur |
 |:--|:--|
 | Bir belgeden alanları çıkar, sonra doğrula | [Hat]{.pro}. Adımlar hiç değişmiyor |
 | Bir destek talebini sınıflandır, sonra yönlendir | [Yönlendirici]{.pro}. Bir model kararı, sonra sabit yollar |
-| Bir bilgi tabanından cevapla | [Hat]{.pro} — eriş, sonra üret. @sec-rag bir hattır, ajan değil |
+| Bir bilgi tabanından cevapla | [Hat]{.pro}: eriş, sonra üret. @sec-rag bir hattır, ajan değil |
+| Oda isteği bir formdan geliyor: şube, tarih, saat ve kişi alanları dolu | [Hat]{.pro}. Ara, listele, kullanıcı seçsin, ayır, kaydı sorgula |
+| Oda isteği serbest metin: şube eksik olabilir, oda yoksa başka şube ya da saat önerilir, yazma çakışırsa yeniden aranır | Kısıtlı döngü ve onay kapısı. Dallanma gerçek ama olası yollar az |
 | Cevapla, ama bazen ilk arama yetmiyor | Kısıtlı döngü. Dallanma gerçek ama olası yollar az |
-| Bir müşteri siparişinin neden başarısız olduğunu beş sistemi tarayarak bul | [Ajan]{.pro}. İkinci olarak neye bakacağınız gerçekten ilk bulduğunuza bağlı |
+| Bir siparişin neden başarısız olduğunu beş sistemi tarayarak bul | [Ajan]{.pro}. İkinci olarak neye bakacağınız gerçekten ilk bulduğunuza bağlı |
 
-: Ölçüt zorluk değil dallanmadır {tbl-colwidths="[46,54]"}
+: Ölçüt zorluk değil dallanmadır {tbl-colwidths="[52,48]"}
 
-@sec-ajan-anatomisi-bozulma'teki görev bu ölçütü somutlaştırıyor. O görev için
-proje kodlarını çıkarıp arayan ve toplamı kodla hesaplayan sabit bir hat güçlü
-bir adaydır: riskin büyük kısmını tek bir yere, kodların çıkarılmasına taşır ve
-kodlar doğru çıkarıldıysa toplama deterministiktir. Ama bu hat bu bölümde
-**kurulmadı ve ölçülmedi**. Önerinin ne *olmadığına* dikkat edin: "model
-yok" değil ve "regex her zaman modeli yener" hiç değil; model, beş sıralı iş yerine sınırlı tek bir
-iş yapıyor. Adımlar biliniyorsa onları yazmak çoğu zaman güçlü bir
-seçenektir.
+Oda vakasının iki satırı aynı işi yapıyor ama denetim akışları farklı. Form
+alanları doluysa sonraki adım hiçbir zaman bir gözleme bağlı değildir; arama
+sonucu yalnızca kullanıcıya gösterilir ve seçimi kullanıcı yapar. Serbest
+metinde ise sonraki adım gerçekten gözleme bağlıdır: şube eksikse soru, oda
+yoksa başka öneri, `CAKISMA` gelirse yeni arama. Döngü burada yerini hak eder.
+Yine de geniş olması gerekmez. Üç araç, bir onay kapısı ve bir adım bütçesi
+yeter.
+
+@sec-ajan-anatomisi-bozulma'teki ölçülen görev de bu ölçütü somutlaştırıyor.
+Proje kodlarını çıkarıp arayan ve toplamı kodla hesaplayan sabit bir hat o görev
+için güçlü bir adaydır. Oda vakasındaki “üç odanın toplam kapasitesi” sorusu
+için de aynısı geçerli. Böyle bir hat riskin büyük kısmını tek bir yere,
+kodların çıkarılmasına taşır; kodlar doğru çıkarıldıysa toplama
+deterministiktir. Ama bu hat bu bölümde **kurulmadı ve ölçülmedi**. Önerinin ne
+*olmadığına* dikkat edin. “Model yok” demiyor; “regex her zaman modeli yener”
+hiç demiyor. Model, beş sıralı iş yerine sınırlı tek bir iş yapıyor. Adımlar
+biliniyorsa onları yazmak çoğu zaman güçlü bir seçenektir.
 
 @anthropic2024effectiveagents aynı savı üretimdeki deneyime dayanarak kuruyor
-ve daha açık sözlü biçimde söylüyor: karmaşıklığı ancak sonuçları gösterilebilir biçimde
-iyileştirdiğinde ekleyin. O yazının sözcük dağarcığıyla her yerde
-karşılaşacaksınız, bu yüzden bu bölümünkiyle eşleyin: *workflow* (iş akışı)
-dediği şey — model çağrılarının ve araçların önceden tanımlı kod yolları
-üzerinden düzenlenmesi — yukarıdaki hatlar ve yönlendiricilerdir; *ajan*
+ve daha açık sözlü biçimde söylüyor: karmaşıklığı ancak sonuçları
+gösterilebilir biçimde iyileştirdiğinde ekleyin. O yazının sözcük dağarcığıyla
+her yerde karşılaşacaksınız, bu yüzden bu bölümünkiyle eşleyin. *Workflow*
+(iş akışı) dediği şey, yani model çağrılarının ve araçların önceden tanımlı kod
+yolları üzerinden düzenlenmesi, yukarıdaki hatlar ve yönlendiricilerdir. *Ajan*
 sözcüğünü ise modelin kendi adımlarını kendisinin yönettiği sistemlere ayırır.
 
 ::: {.callout-note collapse="true"}
@@ -881,247 +1546,524 @@ sözcüğünü ise modelin kendi adımlarını kendisinin yönettiği sistemlere
 
 ### Kusurlar da farklı türdendir
 
-Sabit hatlarda hata çoğu zaman belirli bir adımda izlenebilir — gerçi sessiz
+Sabit hatlarda hata çoğu zaman belirli bir adımda izlenebilir; gerçi sessiz
 hesap ve veri hataları da olabilir. Bozulan bir ajan ise beklemediğiniz bir şey
-yapmış olmasına rağmen makul görünen bir cevap döndürebilir; hangi aracın ne
-zaman seçildiğini transkriptten incelemek gerekir. İki yaklaşımın hata
+yapmış olmasına rağmen makul görünen bir cevap döndürebilir. Oda örneğinde
+“`MK-201` ayrıldı” cümlesi, kayıt olmadan da kulağa doğru geliyordu. Hangi
+aracın ne zaman seçildiğini transkriptten incelemek gerekir. İki yaklaşımın hata
 görünürlüğünü kendi görev örneklerinizde ölçün.
 
 @sec-ajan-anatomisi-durum'deki özerklik düzeylerini bir olgunluk merdiveni
 olarak değil, bir mühendislik tercihi olarak ciddiye almanın nedeni bu farktır.
 Önceden sıralayamadığınız girdilerle başa çıkabilmek karşılığında hata
-ayıklanabilirlikten vazgeçiyorsunuz — ve o girdileri sıralayabiliyorsanız, bu
+ayıklanabilirlikten vazgeçiyorsunuz. O girdileri sıralayabiliyorsanız, bu
 vazgeçişin karşılığında hiçbir şey almamış olursunuz.
 
 ::: {.column-margin}
-Bu argümanın fazla ileri giden bir sürümü var — "sadece bir hat yazın" — ve
-ajanların gerçekten iyi olduğu görevler için yanlıştır. Doğru konum şudur:
-ajan olarak kurulan şeylerin bir kısmı fazladan adımları olan hatlar olabilir,
-*ve* geriye kalan görevler gerçekten bir ajan döngüsünü hak eder. Yukarıdaki
-ölçüt, hangisiyle karşı karşıya olduğunuzu anlamanın yoludur.
+Bu argümanın fazla ileri giden bir sürümü var (“sadece bir hat yazın”) ve
+ajanların gerçekten iyi olduğu görevler için yanlıştır. Doğru konum şudur: ajan
+olarak kurulan şeylerin bir kısmı fazladan adımları olan hatlar olabilir, *ve*
+geriye kalan görevler gerçekten bir ajan döngüsünü hak eder. Yukarıdaki ölçüt,
+hangisiyle karşı karşıya olduğunuzu anlamanın yoludur.
 :::
 
 ## Sezgi kontrolleri {#sec-ajan-anatomisi-sezgi}
 
-Her birini açmadan önce cevaplayın. İkisi bu bölümün savunduğu tanımlar;
-diğerlerine bölüm ölçümle yaklaştı, ölçmediği yerde cevap bunu söylüyor.
+Her kutuyu açmadan önce cevabınızı bir iki cümleyle yazın. İkisi bu bölümün
+savunduğu tanımlar; diğerlerine bölüm ölçümle ya da çalıştırılmış örnekle
+yaklaştı, ölçmediği yerde cevap bunu söylüyor.
 
 ::: {.callout-note collapse="true"}
 ## 1. Bir ajan nedir, tek cümlede?
 
-Bu bölümde ajan, modelin araç eylemi seçip gözlemler üzerinden yeniden karar
-verdiği bir döngüdür: fonksiyon çağırabilen bir modelin etrafındaki bir while
+Bu bölümde ajan, modelin araç eylemi önerip gözlemler üzerinden yeniden karar
+verdiği bir döngüdür: araç çağırabilen bir modelin etrafındaki bir `while`
 döngüsü. Model argüman önerir ve çalışma zamanınız onları yürütür; döngü, model
-hiçbir şey çağırmamayı seçtiğinde biter. Üretimde buna durum, denetim ve
-güvenlik bileşenleri de eklenir; planlama, bellek ve orkestrasyon o on dört
-ifadenin etrafındaki mühendisliktir ve bunu bilmek framework belgelerini okunur
-kılar.
+hiçbir şey çağırmamayı seçtiğinde ya da bir bütçe dolduğunda biter. Üretimde
+buna durum, denetim ve güvenlik bileşenleri eklenir. Planlama, bellek ve
+orkestrasyon o on dört ifadenin etrafındaki mühendisliktir ve bunu bilmek
+framework belgelerini okunur kılar.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Ajanınız beş aramalı bir görevde vakaların %60'ında yanlış cevap veriyor. Nereye bakarsınız?
+## 2. Kullanıcı “Yarın iki kişilik oda bul” dedi. Ajan iki şubeyi de aradı, `MK-201`'i buldu ve hemen ayırdı. Neyi yanlış yaptı?
+
+Üç şeyi. Şube ve saat belirsizdi; ajan önce sormalıydı, aramayı kendi seçtiği
+bir saate göre yaptı. Kullanıcı bulmayı istedi; `oda_ayir` bir yazma aracıdır ve
+kullanıcı onayı olmadan yürütülmemeliydi. Ayırma başarılı olsa bile
+“ayrıldı” demeden önce dönen `rezervasyon_no` sorgulanmalıydı. Bölümdeki kural
+tabanlı karar bu sırayı izliyor: sor, ara, onay iste, ayır, doğrula, cevapla.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Ajanınız beş aramalı bir görevde vakaların %60'ında yanlış cevap veriyor. Nereye bakarsınız?
 
 Önce başarısız koşuların çağrı argümanlarını, araç sonuçlarını ve nihai hesabı
-yan yana inceleyin. Burada çağrı sayısı ve biçimi bozulmadı — tam olarak doğru
-sayıda çağrı, hiçbiri bozuk değil, hiçbiri bütçeye çarpmadı — doğruluk ise
-%100'den %40'a düştü; ama doğru sayıda çağrı doğru argümanları kanıtlamaz.
-Genellemeden önce görevin yapısına dikkat edin: beş arama birbirinden bağımsız,
-dolayısıyla model onları iki model çağrısına sığdırdı ve hiçbir zaman beş
-ardışık adım koşturmadı. Gözlemler doğru ama toplam yanlışsa aritmetiği ayrı bir
-araca taşımayı ya da görevi bölmeyi sınayın ve iyileşmeyi aynı görevlerde ölçün.
+yan yana inceleyin. Bu bölümün ölçümünde çağrı sayısı ve biçimi bozulmadı: tam
+olarak doğru sayıda çağrı, hiçbiri bozuk değil, hiçbiri bütçeye çarpmadı.
+Doğruluk ise %100'den %40'a düştü. Ama doğru sayıda çağrı doğru argümanları
+kanıtlamaz. Genellemeden önce görevin yapısına dikkat edin: beş arama birbirinden
+bağımsızdı, model onları iki model çağrısına sığdırdı ve hiçbir zaman beş ardışık
+adım koşturmadı. Gözlemler doğru ama toplam yanlışsa aritmetiği ayrı bir araca
+taşımayı ya da görevi bölmeyi sınayın ve iyileşmeyi aynı görevlerde ölçün.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Bir ajanın durumu nedir?
+## 4. Asgari döngüde ajan bir sonraki adım için neyi saklar?
 
-Asgari döngüde modelin sonraki turda gördüğü durum transkripttir — çalışma
-belleği yok, değişken bağlaması yok; dış araç durumu ve yan etkiler ise ayrı
-tutulur. Üç şey buradan çıkar: maliyet model çağrısı sayısına ve her çağrının
-token'larına bağlıdır, çünkü her biri her şeyi yeniden gönderir; hatalı gözlemler
-transkriptte kalabilir — model bunlardan toparlanabilir ya da aynı yönde
-yanlış gitmeyi sürdürebilir; ve siz bir mekanizma kurmadıkça transkript geri
-alınamaz; geri alsanız bile dış etkiler geri alınmaz — onlar idempotency, işlem
-(transaction) ya da telafi mekanizmalarına ihtiyaç duyar. Sonra bu kısmın geri
-kalanının ne eklediğini söyleyin: dış dosyalar, bir bellek deposu ve kendi
-transkriptleri olan alt ajanlar — hepsi tek bir mesaj listesinin içinde
-yaşamamanın yolları.
+Transkripti: modelin sonraki turda gördüğü durum mesaj listesidir. Çalışma
+belleği, değişken bağlaması yoktur; dış araç durumu (takvim gibi) ve yan
+etkiler ayrı tutulur. Üç şey buradan çıkar. Maliyet model çağrısı sayısına ve
+her çağrının token'larına bağlıdır, çünkü her çağrı her şeyi yeniden gönderir.
+Hatalı gözlemler transkriptte kalır; model bunlardan toparlanabilir ya da aynı
+yönde yanlış gitmeyi sürdürebilir. Siz bir mekanizma kurmadıkça transkript geri
+alınamaz; geri alsanız bile dış etkiler geri alınmaz, onlar idempotency, işlem
+(transaction) ya da telafi mekanizması ister. Sonraki bölümler durumu dış
+dosyalara, bir bellek deposuna ve kendi transkriptleri olan alt ajanlara
+taşıyor.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Yapılandırılmış araç çağırma API'si gerçekten yardımcı mı, yoksa süs mü?
+## 5. Yapılandırılmış araç çağırma API'si gerçekten yardımcı mı, yoksa süs mü?
 
-Bu modelin bu görevlerinde yardımcı oldu: yerleşik API daha az model turu
+Bu modelin bu görevlerinde yardımcı oldu. Yerleşik API daha az model turu
 kullandı (kabaca üçte biri) ve elle yazılmış bir metin protokolüyle yapılan bu
-karşılaştırmada her adım sayısında önde çıktı — ama 25 görevde istatistiksel
-olarak net olan yalnızca tek aramadaki 60 puanlık fark ve o fark da büyük ölçüde
-bir sonlanma farkı. Olası mekanizma sonlanma: yapılandırılmış API'de "araç
-çağırmak yerine cevapla" farklı *türde* bir eylemken, bir metin protokolünde
-cevap komutu araç komutuyla yarışır. Etkiyi genellemek için metin prompt'u
-ablasyonları, eşleştirilmiş sonuçlar ve token/araç maliyeti gerekir.
+karşılaştırmada her arama sayısında önde çıktı. Ama 25 görevde istatistiksel
+olarak net olan yalnızca tek aramadaki 60 puanlık fark; o fark da büyük ölçüde
+bir sonlanma farkı. Olası mekanizma şu: yapılandırılmış API'de “araç çağırmak
+yerine cevapla” farklı *türde* bir eylemdir, metin protokolünde ise cevap komutu
+araç komutuyla yarışır. Etkiyi genellemek için metin prompt'u ablasyonları,
+eşleştirilmiş sonuçlar ve token/araç maliyeti gerekir.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Beş araç çağrısı beş model çağrısı demek, değil mi?
+## 6. Beş araç çağrısı beş model çağrısı demek, değil mi?
 
 Model onları tek turda istemiyorsa öyle. Burada ölçüldü: yerleşik döngü **1'den
-5'e her adım sayısında 2,0 model çağrısı** kullandı, çünkü bağımsız aramaların
-hepsini tek turda üretti; beş kat işin yalnızca 1,52 kat raporlanan token
+5'e her arama sayısında 2,0 model çağrısı** kullandı, çünkü bağımsız aramaların
+hepsini tek turda üretti. Beş kat işin yalnızca 1,52 kat raporlanan token
 kullanmasının nedeni budur. İkisini ayrı sayın: araç çağrıları ajanın ne
 yaptığını, model çağrıları ve her çağrının token'ları ise maliyetin önemli bir
-kısmını söyler.
+kısmını söyler. Oda vakasında `oda_ayir` aramanın sonucuna bağlı olduğu için
+aramayla aynı turda istenemez.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Ne zaman ajan kurmamalısınız?
+## 7. Ne zaman ajan kurmamalısınız?
 
 Denetim akışı veriye bağlı değilken. Ölçüt zorluk değil dallanmadır: adımları
-yazabiliyorsanız sabit bir hattı aday olarak kurun. Bu bölümün görevi için
-böyle bir hat güçlü bir aday, ama burada kurulmadı ve sınanmadı; kodun da
-hataları ve maliyeti olabilir. Ajanla aynı görevlerde doğruluk, gecikme, araç
-bedeli ve hata görünürlüğünü ölçün; ikinci adımda yapacağınız şey gerçekten ilk
-adımda bulduğunuza bağlıysa kısıtlı bir döngüyü değerlendirin.
+yazabiliyorsanız sabit bir hattı aday olarak kurun. Oda isteği alanları dolu bir
+formdan geliyorsa ara, listele, seçtir, ayır ve doğrula adımları sabittir. Bu
+bölümün ölçülen görevi için de böyle bir hat güçlü bir aday, ama burada
+kurulmadı ve sınanmadı; kodun da hataları ve maliyeti olabilir. Ajanla aynı
+görevlerde doğruluk, gecikme, araç bedeli ve hata görünürlüğünü ölçün. İkinci
+adımda yapacağınız şey gerçekten ilk adımda bulduğunuza bağlıysa kısıtlı bir
+döngüyü değerlendirin.
 :::
 
 ## Mülakat soruları {#sec-ajan-anatomisi-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki konulardan uyarlandı, bir
-kısmı bu bölümün ölçümleri üzerine yazıldı; hiçbiri belirli bir şirkete
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bir kısmının konusu, @sec-metin-veri'de
+tanıtılan iki açık mülakat kaynağıyla karşılaştırılarak seçildi; bir kısmı bu
+bölümün ölçümleri ve oda vakası üzerine yazıldı. Hiçbiri belirli bir şirkete
 atfedilmiyor ve cevaplardaki sayılar bu bölümün kendi ölçümleri.
+
+::: {.callout-note collapse="true"}
+## 1. Bir ajan araç çağırdığında ne olur? Oda ayırma örneğiyle adım adım anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Öneri, yürütme, gözlem ve bitişi ayırmak; modelin hiçbir
+şey yürütmediğini bilmek.
+
+**İdeal cevap.** Model yapılandırılmış bir çağrı önerir, örneğin
+`oda_ara(sube="MK", tarih="2026-12-17", baslangic="14:00", bitis="16:00", kisi=2)`.
+Hiçbir şey yürütmez. Çalışma zamanı çağrıyı şema ve yetki kontrollerinden
+geçirir; bir okuma aracıysa çalıştırır, `oda_ayir` gibi bir yazma aracıysa önce
+kullanıcı onayını arar. Sonuç (`['MK-201']`) ya da hata kodu bir gözlem olarak
+mesaj listesine eklenir. Sonra bütün transkript modele geri gider ve model
+yeniden karar verir. Model araç çağırmayıp bir soru ya da cevap ürettiğinde,
+veya bir bütçe dolduğunda koşu biter. Uygulamanın güvenliği çalışma zamanı
+denetimiyle birlikte dış servis izinlerine de bağlıdır.
+
+**Sık yapılan hata.** “Model aracı çağırdı” deyip yürütmeyi modele atfetmek;
+onay kontrolünü prompt'a yazılmış bir cümle sanmak.
+
+**Takip sorusu.** Model aynı turda iki çağrı önerirse ne olur? *Her çağrı
+kendi kimliğiyle yürütülür ve sonuçlar o kimlikle eşleştirilerek eklenir
+(`tool_call_id` ya da `tool_use_id`). Bağımlı çağrılar aynı turda istenemez:
+`oda_ayir` aramanın sonucunu bekler.*
+
+**Gerçek hayatta.** Bir hata kaydında “ajan odayı ayırdı” yazıyorsa ilk soru,
+`oda_ayir`'ın gerçekten yürütülüp yürütülmediği ve hangi onayla yürütüldüğüdür.
+Cevap modelin metninde değil, çalışma zamanının günlüğündedir.
 :::
 
-### Mekanizmayı anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Bir ajan bittiğine nasıl karar verir? · *Başlangıç · kavramsal*
 
-**S: Bir ajan araç çağırdığında ne olduğunu anlatın.**
+**Ölçülen yetkinlik.** Sonlanma koşulunun bir model kararı olduğunu ve bunun
+sonuçlarını bilmek.
 
-Model çıktısı olarak yapılandırılmış bir çağrı — bir ad ve argümanlar — önerir.
-Hiçbir şey yürütmez. Çalışma zamanınız onu şema ve yetki kontrollerinden geçirip
-çalıştırır, sonucu ya da hatayı bir gözlem olarak mesaj listesine geri ekler.
-Sonra bütün transkript modele geri gider. İki sonucu da ekleyin: uygulamanın
-güvenliği çalışma zamanı denetimiyle birlikte dış servis izinlerine ve veri
-sınırlarına da bağlıdır; asgari döngüde modelin gördüğü durum transkripttir.
+**İdeal cevap.** Denetlenebilir bir anlamda karar vermez. Döngü, model araç
+çağrısı üretmediğinde biter; durma kuralı bir koşul değil, bir tahmindir. Araç
+çağrısının olmaması başarılı bir bitişin garantisi de değildir: token sınırında
+kesilmiş ya da filtreye takılmış bir yanıtta da araç çağrısı yoktur. Bu yüzden
+durma nedenini (`finish_reason`, `stop_reason`) ve görev çıktısını doğrularım;
+adım bütçesini zorunlu tutarım. Bu bölümdeki ölçümde, cevap komutunun arama
+komutuyla yarıştığı bir metin protokolü **tek aramalık görevlerin %60'ında**
+adım bütçesine çarptı; yerleşik araç API'sinde hiçbir koşu çarpmadı.
 
-**S: Bir ajan bittiğine nasıl karar verir?**
+**Sık yapılan hata.** “Model işi bitirince durur” demek; adım bütçesini
+ayarlanabilir bir performans parametresi sanmak.
 
-Denetlenebilir bir anlamda karar vermez — döngü, model araç çağrısı
-üretmediğinde biter; dolayısıyla durma kuralı bir koşul değil bir tahmindir ve
-araç çağrısının olmaması başarılı bir bitişin garantisi değildir: bitiş nedenini
-ve görev çıktısını doğrulayın. Bir adım bütçesinin isteğe bağlı olmamasının ve
-yapılandırılmış API'nin "araç çağır" ile "içerik üret" arasındaki ayrımının
-önemli olabilmesinin nedeni budur: bu bölümdeki ölçümde, ikisinin yarıştığı bir
-metin protokolü **tek aramalık görevlerin %60'ında** adım bütçesine çarptı.
+**Takip sorusu.** Çıkışı bir koşula nasıl çevirirsiniz? *Bitirmeyi bir araç
+yaparım (`sonuc` alanı olan bir `bitir` aracı), API izin veriyorsa her turda
+araç çağrısını zorunlu kılarım ve bitirme aracının çıktısını görev koşuluna göre
+denetlerim.*
 
-**S: Görevler uzadıkça bir ajan neden pahalılaşır?**
+**Gerçek hayatta.** Bir destek asistanı token sınırında kesilen yarım bir
+cevabı “tamamlandı” diye kaydediyorsa, ilk düzeltme durma nedenini okuyan tek
+bir satırdır.
+:::
 
-Çünkü her model çağrısı bütün transkripti yeniden gönderir; her tur büyüyen
-geçmişin tamamını taşıyan *n* adımlık sıralı bir koşuda giriş token'ı kabaca
-büyüyen *n* bağlamın toplamı kadar olur; çoklu araç çağrısı, önbellek ve
-sıkıştırma bu eğriyi değiştirir.
-Sorulmasa da eklenmesi gereken incelik, bunun modelin araç çağrılarını batchleyip
-batchlemediğine bağlı olmasıdır: bu bölümün ölçümünde yerleşik döngü görev
-boyutu ne olursa olsun iki model çağrısı kullandı ve beş kat iş 1,52 kat
-raporlanan token kullandı — sıralı metin döngüsü ise aynı beş aramalık görev için 3,5 katı
-kadar model çağrısı yaptı.
+::: {.callout-note collapse="true"}
+## 3. Ajan kullanıcıya “MK-201 ayrıldı” dedi. Bu yeterli mi? · *Orta · senaryo*
 
-### Gerçekten bir ajanı yayına alıp almadığınızı sınayanlar
+**Ölçülen yetkinlik.** Bir iddiayı yetkili durum kaynağından doğrulamak;
+“bulundu” ile “ayrıldı”yı ayırmak.
 
-**S: Ajan mı yoksa hat mı kuracağınıza nasıl karar verirsiniz?**
+**İdeal cevap.** Hayır. Modelin cümlesi bir iddiadır. Yetkili durum kaynağında,
+yani takvimde bir kayıt ve kimlik ararım. `oda_ayir` bir `rezervasyon_no`
+döndürdü mü, `rezervasyon_sorgula` o kaydın takvimde olduğunu gösterdi mi?
+Arama sonucundan rezervasyon sonucu çıkmaz: `oda_ara`'nın `['MK-201']`
+döndürmesi yalnızca odanın o anda boş göründüğünü söyler. Bölümdeki `kos`
+fonksiyonu bu kuralı uyguluyordu; kusurlu model listesindeki “MK-201 ayrıldı.”
+cevabı, doğrulanmış kayıt olmadığı için reddedildi.
 
-Görevin zor olup olmadığına değil, denetim akışının veriye bağlı olup olmadığına
-bakarak; görev örnekleri üzerinde adım bağımlılığını ve iki adayın hata
-türlerini karşılaştırırım. Adımlar biliniyor ve değişmiyorsa sabit ve sınanmış
-bir hat güçlü bir adaydır: bir sonraki adıma karar vermeyi modelin elinden alır
-ve hatası çoğu zaman belirli bir adımda izlenebilir. Yine de hattın girdilerinin, hesaplarının ve dış
-etkilerinin doğrulanması gerekir; kod da sessizce yanlış olabilir. Döngüye ancak
-ikinci olarak neye bakacağınız gerçekten ilk bulduğunuza bağlıysa başvurun.
-Sonra bunun size neye mal olacağını söyleyin: bozulan bir ajan, beklenmedik bir
-şey yapmış olmasına rağmen makul görünen bir cevap döndürebilir; bu da çoğu
-zaman bir istisnadan daha zor bir hata ayıklama konumudur.
+**Sık yapılan hata.** Modelin cevabındaki kayıt numarasına güvenmek. Model bir
+numara uydurabilir ya da önceki bir koşudan kopyalayabilir.
 
-**S: Ajanınız testte çalışıyor ve üretimde sonsuza kadar dönüyor. Ne yaparsınız?**
+**Takip sorusu.** `oda_ayir` `ZAMAN_ASIMI` döndürdüyse kullanıcıya ne dersiniz?
+*“Ayrılamadı” demem; çünkü kayıt yazılmış olabilir. Aynı `istek_kimligi` ile
+yeniden denerim ya da kaydı sorgularım. Doğrulayamazsam “sonuç doğrulanamadı”
+derim.*
 
-Önce kuram üretmek yerine bütçeye çarpan koşuların transkriptlerine, durma
-nedenine, tekrar eden çağrılara ve araç hatalarına bakın. Neden önceden belli
-değildir: sonucu zaten elinde olan bir çağrıyı tekrarlıyor olabilir (bir sonlanma
-sorunu; "bitti" eyleminin nasıl ifade edildiğine işaret eder), sürekli başarısız
-olan bir şeyi yeniden deniyor olabilir (aracın döndürdüğü hata mesajına işaret
-eder), token sınırında kesiliyor ya da durum kaybediyor olabilir. Sonra döngüye
-düzgün sınırlar koyun: model turu, wall-clock süresi ve token bütçeleri; her
-biri dolduğunda ne olacağı da tanımlanmış olarak.
+**Gerçek hayatta.** Rezervasyon, iade ya da ödeme gibi yazma işlemlerinde
+kullanıcıya giden onay mesajı, kaydı doğrulayan aracın çıktısından üretilir;
+modelin serbest metninden değil.
+:::
 
-## 2026 alet çantası {#sec-ajan-anatomisi-araclar}
+::: {.callout-note collapse="true"}
+## 4. Görevler uzadıkça bir ajan neden pahalılaşır? · *Orta · kavramsal*
 
-Bu bölümdeki her şey aşağıdaki sürümlerle yerel makinede ve — dikkat çekici
-biçimde — hiçbir ajan framework'ü kullanılmadan çalıştı.
+**Ölçülen yetkinlik.** Maliyetin model çağrısı ve token üzerinden aktığını
+görmek; araç çağrısını model çağrısından ayırmak.
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
-|:--|:--|:--|
-| `ollama` | 0.24.0 | `/api/chat` üzerinde araç çağırmayla `qwen3.5:9b` sunmak |
-| `numpy` | 2.5.2 | uydurma veritabanı ve puanlama |
+**İdeal cevap.** Çünkü her model çağrısı bütün transkripti yeniden gönderir.
+Her tur büyüyen geçmişin tamamını taşıyan *n* adımlık sıralı bir koşuda giriş
+token'ı kabaca büyüyen *n* bağlamın toplamı kadar olur; yani karesel büyür.
+Çoklu araç çağrısı, önbellek ve sıkıştırma bu eğriyi değiştirir. Sorulmasa da
+eklenmesi gereken incelik, bunun modelin çağrıları tek turda isteyip
+istemediğine bağlı olmasıdır. Bu bölümün ölçümünde yerleşik döngü görev boyutu
+ne olursa olsun iki model çağrısı kullandı ve beş kat iş 1,52 kat raporlanan
+token kullandı. Metin protokolü ise aynı beş aramalık görev için 3,5 katı kadar
+model çağrısı yaptı.
 
-: Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
+**Sık yapılan hata.** Maliyeti araç çağrısı sayısıyla tahmin etmek.
 
-Yukarıda kullanılmayan ama bilinmesi gerekenler:
+**Takip sorusu.** Prompt önbellekleme karesel terimi ortadan kaldırır mı?
+*Kaldırmaz; sabiti küçültebilir. Transkripti sıkıştırmak ise ön eki
+değiştirdiği için önbellek isabetini düşürebilir. Gerçek maliyeti önbellek
+sayaçlarından ölçerim.*
 
-| kütüphane | sürüm (PyPI, 29 Ekim 2026) | ne zaman kullanılır |
-|:--|:--|:--|
-| `langgraph` | 1.2.18 | denetim akışı bir while döngüsü olarak değil, bir diyagram olarak çizilmeyi hak ettiğinde |
-| `openai-agents` | 0.24.0 | handoff'lar (konuşmayı başka bir ajana devretme) ve korkuluklar (guardrails) yerleşik gelen bir framework |
-| `smolagents` | 1.26.0 | kod üreterek eylem yapan ajanlar için görece küçük bir framework; kodu da okunabilir |
-| `pydantic-ai` | 2.63.0 | yığınınız zaten Pydantic ise tipli araçlar ve doğrulanmış çıktılar |
-| `llama-index` | 0.14.25 | erişim altyapısı hazır bağlanmış, kendi verinizle çalışan ajanlar |
-| `crewai` / `autogen-agentchat` | 1.15.33 / 0.7.5 | çok ajanlı orkestrasyon (@sec-cok-ajanli); tek bir ajan düzgün çalışana kadar ertelemekte yarar var |
+**Gerçek hayatta.** Bir ekip ajan faturasını açıklamak için araç çağrısı
+sayısına bakıp yanılır; model çağrısı ve giriş token'ı sayaçlarını ayrı
+tutmaya başlayınca maliyetin uzun koşulardan geldiğini görür.
+:::
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 29 Ekim 2026'da PyPI'de kontrol edildi. Seçerken durum yönetimine, doğrulamaya ve gözlemlenebilirliğe bakın {tbl-colwidths="[24,16,60]"}
+::: {.callout-note collapse="true"}
+## 5. Paralel araç çağırma gecikmeyi de azaltır mı? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Çağrıların tek turda istenmesi ile yürütmenin paralel
+olmasını ayırmak.
+
+**İdeal cevap.** Kendiliğinden azaltmaz. Paralel olan *çağrılardır*: model
+birkaç bağımsız çağrıyı tek yanıtta ister. Bu, model gidiş-dönüşünü ve token'ı
+azaltır. Bu bölümün yerleşik döngüsünde model çağrısı her arama sayısında 2,0
+kaldı. Ama örnek döngü çağrıları bir `for` içinde sırayla yürüttü; araçların
+kendi gecikmesi toplanmaya devam etti. Yürütmeyi de paralel yapmak
+(`asyncio.gather` gibi) ayrı bir karardır ve yalnızca bağımsız çağrılar için
+güvenlidir.
+
+**Sık yapılan hata.** “Paralel araç çağırma açık, demek ki araçlar eş zamanlı
+çalışıyor” demek; bağımlı çağrıları da aynı turda yürütmeye çalışmak.
+
+**Takip sorusu.** Hangi çağrılar aynı anda yürütülmemeli? *Biri ötekinin
+sonucuna bağlı olanlar (`oda_ara` → `oda_ayir`) ve aynı kaynağa yazanlar. İki
+yazma aynı odayı hedefliyorsa sıraları ve idempotency anahtarları önemlidir.*
+
+**Gerçek hayatta.** Bir arama asistanı iki şubeyi aynı turda sorgulayarak
+gecikmeyi düşürür; ama ayırma adımını her zaman aramadan sonra ve tek başına
+yürütür.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. `oda_ayir` zaman aşımına düştü. Yeniden denemeli misiniz? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Yan etkili bir aracın yeniden denenmesini güvenli
+kılmak; zaman aşımının “başarısız” demek olmadığını bilmek.
+
+**İdeal cevap.** Evet, ama aynı idempotency anahtarıyla. Zaman aşımı yazmanın
+olmadığını göstermez; kayıt oluşmuş ve yalnızca cevap kaybolmuş olabilir.
+Bölümdeki örnekte tam bu oldu: ilk `oda_ayir` `ZAMAN_ASIMI` aldı, aynı
+`istek_kimligi` ile ikinci deneme yeni kayıt açmadan `RZ-1042`'yi döndürdü.
+Anahtar denetimini kaldırınca ikinci deneme `CAKISMA` aldı ve ajan kullanıcıya
+“boş oda yok” dedi; oysa takvimde kullanıcının adına bir kayıt duruyordu.
+Yeniden denemeyi sınırlı tutarım ve sonunda kaydı `rezervasyon_sorgula` ile
+doğrularım.
+
+**Sık yapılan hata.** Her denemede yeni bir anahtar üretmek ya da zaman aşımını
+kesin başarısızlık sayıp kullanıcıya “ayrılamadı” demek.
+
+**Takip sorusu.** Araç idempotency desteklemiyorsa ne yaparsınız? *Yeniden
+denemeden önce kaydı sorgularım (aynı oda, saat ve ad için kayıt var mı?). Bu
+bir yarış koşulu bırakır; yazmayı kullanıcıya “doğrulanamadı” diyerek
+durdurmak çoğu zaman daha güvenlidir.*
+
+**Gerçek hayatta.** Ödeme ve rezervasyon API'leri istemciden bir istek anahtarı
+ister; ajanın çalışma zamanı bu anahtarı koşu başına bir kez üretip saklar,
+modelin üretmesine bırakmaz.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Onay kapısını nereye koyarsınız? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Yetki kontrolünü prompt'tan çalışma zamanına taşımak.
+
+**İdeal cevap.** Çalışma zamanına, aracın yürütülmesinden hemen önceye. “Yazma
+yapmadan önce kullanıcıdan izin iste” cümlesi prompt'ta kalırsa model ona
+uymayabilir ya da başka bir içerik tarafından ikna edilebilir. Bölümdeki `kos`
+fonksiyonu `oda_ayir`'ı yalnızca `onay` alanı doluysa yürütüyordu ve o alanı
+yalnızca kullanıcı mesajı açabiliyordu. Kusurlu model listesindeki onaysız
+yazma önerisi bu yüzden hiç yürütülmedi. Aracın üzerindeki bir
+`requires_approval` bayrağı, çalışma zamanı onu her yolda uyguluyorsa garantidir.
+
+**Sık yapılan hata.** Onayı modelin “Onaylıyor musunuz?” diye sormasıyla
+eşitlemek; onayın kim tarafından ve hangi eylem için verildiğini kaydetmemek.
+
+**Takip sorusu.** Kullanıcı “evet” dedikten sonra model başka bir odayı ayırmak
+isterse? *Onay belirli bir eyleme bağlanmalı: oda, tarih ve saat. Değişen bir
+eylem yeni onay ister.*
+
+**Gerçek hayatta.** Para, veri silme ve dışarıya giden mesaj gibi geri
+alınamayan eylemler onay kapısının arkasında durur; kapının yeri ve karşı
+taraftaki kişi @sec-korkuluklar'nin konusudur.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Bu işte ajan gerekli mi? Ajan mı yoksa hat mı kuracağınıza nasıl karar verirsiniz? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Dallanma ölçütünü uygulamak; adayları ölçerek seçmek.
+
+**İdeal cevap.** Görevin zor olup olmadığına değil, denetim akışının veriye
+bağlı olup olmadığına bakarım. Adımlar ve seçimler sabitse iş akışı yeterli
+olabilir: oda isteği alanları dolu bir formdan geliyorsa ara, listele, seçtir,
+ayır, doğrula. Sabit ve sınanmış bir hat bir sonraki adıma karar vermeyi
+modelin elinden alır; hatası çoğu zaman belirli bir adımda izlenebilir. Yine de
+hattın girdileri, hesapları ve dış etkileri doğrulanmalı; kod da sessizce
+yanlış olabilir. Döngüye ancak ikinci olarak neye bakacağım gerçekten ilk
+bulduğuma bağlıysa başvururum. Değişken bilgi ihtiyacında iki adayı aynı görev
+örneklerinde başarı, maliyet ve hata görünürlüğüyle karşılaştırırım.
+
+**Sık yapılan hata.** “Görev karmaşık, o hâlde ajan” demek; ajanı bir olgunluk
+basamağı gibi görmek.
+
+**Takip sorusu.** Ajan size neye mal olur? *Hata ayıklanabilirliğe. Bozulan
+bir ajan, beklenmedik bir şey yapmış olmasına rağmen makul görünen bir cevap
+döndürebilir; bu çoğu zaman bir istisnadan daha zor bir hata ayıklama
+konumudur.*
+
+**Gerçek hayatta.** Bir ekip demoda etkileyici görünen açık bir döngüyü,
+görev örneklerinin büyük kısmında yolun sabit olduğunu görünce bir
+yönlendirici ve iki sabit hatla değiştirir; döngüyü yalnızca kalan dallanan
+vakalar için tutar.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Ajanınız testte çalışıyor, üretimde sonsuza kadar dönüyor. Ne yaparsınız? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Sonlanmayan bir döngüyü kanıtla teşhis etmek ve
+sınırlarla güvenceye almak.
+
+**İdeal cevap.** Kuram üretmeden önce bütçeye çarpan koşuların transkriptlerine,
+durma nedenine, tekrar eden çağrılara ve araç hatalarına bakarım. Neden önceden
+belli değildir. Sonucu zaten elinde olan bir çağrıyı tekrarlıyor olabilir: bu
+bir sonlanma sorunudur ve “bitti” eyleminin nasıl ifade edildiğine işaret eder
+(bölümdeki `BRS-26` izi). Sürekli başarısız olan bir şeyi yeniden deniyor
+olabilir: bu, aracın döndürdüğü hata mesajına işaret eder. Token sınırında
+kesiliyor ya da durum kaybediyor olabilir. Sonra döngüye düzgün sınırlar
+koyarım: model turu, geçen süre ve token bütçeleri; her biri dolduğunda ne
+olacağı da tanımlanmış olarak.
+
+**Sık yapılan hata.** Adım bütçesini büyütüp sorunun geçtiğini sanmak.
+
+**Takip sorusu.** Test ile üretim arasında ne değişmiş olabilir? *Gerçek
+araçlar başka hata mesajları döndürür, veri değişir (aynı sorgu farklı sonuç
+verir), bağlam uzar. Testte sabit olan araç çıktıları üretimde sonlanmayı
+bozabilir.*
+
+**Gerçek hayatta.** Bütçeye çarpan koşular ayrı bir kuyruğa düşer ve bir insan
+okur; sık görülen örüntüler bir tekrar kuralına ya da araç hata mesajının
+düzeltilmesine dönüşür.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Tekrar saptayıcınız bir koşuyu durdurdu ama koşu doğru yoldaydı. Ne oldu? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Meşru tekrarı ilerlemeyen tekrardan ayırmak.
+
+**İdeal cevap.** Her yinelenen çağrı hatalı sayılmaz. Bir işin durumunu
+yoklamak, değişen veriyi yeniden sorgulamak ya da zaman aşımından sonra aynı
+anahtarla yazmayı yeniden denemek meşru tekrarlardır. Saptayıcı yalnızca araç
+adı ve argümanlara bakıyorsa bunları da keser. Bölümdeki çalışma zamanı iki
+önlem alıyordu: yalnızca *aynı sonucu* veren okumaları sayıyordu ve yazmaları
+muaf tutuyordu. Ben önce durdurulan koşunun son iki gözlemini karşılaştırırım;
+sonuç değişiyorsa kural yanlış tetiklenmiştir. Sonra yoklama araçlarını muaf
+listeye alırım ya da tekrar sınırını o araç için büyütürüm.
+
+**Sık yapılan hata.** Tekrar saptamayı tamamen kapatmak. O zaman
+`BRS-26` izindeki gibi ilerlemeyen döngüler yine bütçeye kadar döner.
+
+**Takip sorusu.** Saptayıcı sonuçları karşılaştırıyor, ama araç her cevaba bir
+zaman damgası ekliyor. Ne olur? *İki sonuç hiçbir zaman eşit çıkmaz; tekrar hiç
+yakalanmaz. Karşılaştırmayı anlamlı alanlarla (oda listesi, kaydın takvimde olup
+olmadığı) sınırlarım; zaman damgası gibi her çağrıda değişen alanları dışarıda
+bırakırım.*
+
+**Gerçek hayatta.** Uzun süren bir dışa aktarma işinin durumunu dakikada bir
+yoklayan bir ajanın, “tekrar” kuralına takılmaması için yoklama aracı muaf
+tutulur ve ayrı bir süre bütçesiyle sınırlanır.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Oda ayırma için sabit bir hat önerdiniz. Kararınızı hangi karşı örnek değiştirir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Kendi tasarım kararını sınamak; dallanmanın ne zaman
+gerçek olduğunu kanıtla göstermek.
+
+**İdeal cevap.** Hat, isteğin alanları belli ve yolun sabit olduğu varsayımına
+dayanıyor. Bu varsayımı bozan örnekleri arardım. Kullanıcıların önemli bir kısmı
+isteği serbest metinle ve eksik bilgiyle yazıyorsa, ilk aramada oda
+bulunamadığında başka şube ya da saat önermek gerekiyorsa, yazma sık sık
+`CAKISMA` alıp yeniden arama gerektiriyorsa sonraki adım gözleme bağlıdır.
+Kararımı değiştirmek için bu vakaların oranını görev örneklerinde sayarım ve
+hattı, kısıtlı bir döngüyle (üç araç, onay kapısı, adım bütçesi) aynı örnekler
+üzerinde başarı, maliyet ve hata görünürlüğüyle karşılaştırırım. Dallanan
+vakalar azsa hattı korur, onlar için bir yönlendiriciyle insana aktarma
+eklerim.
+
+**Sık yapılan hata.** Tek bir zor örneğe bakıp mimariyi değiştirmek ya da
+hiçbir karşı örneği kabul etmemek.
+
+**Takip sorusu.** Karşı örnek bulundu ve döngüye geçtiniz. Hattan neyi
+korursunuz? *Onay kapısını, kayıt doğrulamasını ve idempotency anahtarını. Bunlar
+denetim akışından bağımsızdır ve döngüde de çalışma zamanına ait kalır.*
+
+**Gerçek hayatta.** Ürün ekipleri çoğu zaman form tabanlı bir akışla başlar;
+serbest metin desteği eklendiğinde yalnızca belirsiz istekleri kısıtlı bir
+döngüye yönlendirir.
+:::
 
 ## Lab: döngüyü kurun, sonra bozun {#sec-ajan-anatomisi-lab}
 
 Bu labda iki yan etkisiz araçla asgari döngüyü kuracak, durma ve yeniden deneme
 sınırlarını ekleyecek ve gerçek izler üzerinden hata türlerini
-sınıflandıracaksınız. Bunu bir sonraki framework belgesini okumadan önce
-yapın; o belgelerin anlattıklarını eşleyebileceğiniz somut bir şeyiniz olur.
+sınıflandıracaksınız. Bunu bir framework belgesini okumadan önce yapın; o
+belgelerin anlattıklarını eşleyebileceğiniz somut bir şeyiniz olur. Başlangıç
+noktası olarak @sec-ajan-anatomisi-dongu'deki sahte takvimi ve `kos`
+fonksiyonunu kullanabilirsiniz.
 
-### Adım 1 — en küçük çalışan döngüyü kendiniz yazın {#adım-1-on-dört-ifadeyi-kendiniz-yazın}
+### Adım 1: en küçük çalışan döngüyü kendiniz yazın {#adım-1-on-dört-ifadeyi-kendiniz-yazın}
 
-Framework yok. İki yan etkisiz araç, bir model, bir adım bütçesi. Sağlayıcının
-gerçek araç yanıtını ayrıştırın, çağrıları doğrulayın ve başarılı durma nedenini
-kontrol edin; ifade sayısı bir hedef değil. İki araç gerektiren bir soruyu uçtan
-uca cevaplayabildiğinde iş bitmiş demektir.
+Framework yok. İki yan etkisiz araç, bir model, bir adım bütçesi. Önce
+`karar` fonksiyonunu yerel bir modelle değiştirin; oda örneğinin üç aracını
+şema olarak tanımlayın. Sağlayıcının gerçek araç yanıtını ayrıştırın, çağrıları
+doğrulayın ve başarılı durma nedenini kontrol edin; ifade sayısı bir hedef
+değil. İki araç gerektiren bir soruyu uçtan uca cevaplayabildiğinde iş bitmiş
+demektir.
 
-### Adım 2 — her adımda transkripti yazdırın
+### Adım 2: her adımda transkripti yazdırın
 
-Bir kayıt satırı değil — sentetik girdilerde her turdaki gerçek mesaj listesini
+Bir kayıt satırı yetmez. Sentetik girdilerde her turdaki gerçek mesaj listesini
 ve çağrı kimliklerini inceleyin. Büyümesini izleyin; durumun soyut olmayı
-bıraktığı an budur. Gerçek veriye geçerken kayıtları yetki, maskeleme ve saklama
-süresi kurallarına göre tutun; üretimde bunun karşılığı olan iz kaydı ve izleme
-@sec-gozlemlenebilirlik'ün konusu.
+bıraktığı an budur. Oda örneğindeki `DURUM` satırıyla karşılaştırın: aynı
+bilgiler transkriptin neresinde duruyor? Gerçek veriye geçerken kayıtları yetki,
+maskeleme ve saklama süresi kurallarına göre tutun. Üretimde bunun karşılığı
+olan iz kaydı ve izleme @sec-gozlemlenebilirlik'ün konusu.
 
-### Adım 3 — bozulmayı ölçün
+### Adım 3: bozulmayı ölçün
 
 Cevaplarını tam kontrol edebileceğiniz iki tür görev kurun: 1'den 5'e kadar
 bağımsız arama gerektirenler ve sonucu önceki adıma bağlı olanlar. Her birinden
 yirmi beş tane. İkisinde de doğruluğu, model turunu, araç çağrısını ve hata
-türlerini ayrı çizin; bağımsız aramalar tek model turunda istenebileceği için
+türlerini ayrı çizin. Bağımsız aramalar tek model turunda istenebileceği için
 arama sayısını ardışık karar sayısıyla karıştırmayın. Ajanları daha sistemli
 değerlendirmenin yolları @sec-ajan-degerlendirme'da.
 
-### Adım 4 — model çağrılarını araç çağrılarından ayrı sayın
+### Adım 4: model çağrılarını araç çağrılarından ayrı sayın
 
 Her koşuda model çağrılarını, giriş/çıkış token'larını, önbellek isabetini ve
-araç çağrılarını ayrı kaydedin; ücretli araçlar varsa toplam bedeli sağlayıcı
+araç çağrılarını ayrı kaydedin. Ücretli araçlar varsa toplam bedeli sağlayıcı
 fiyatlarıyla hesaplayın. Model ve araç çağrıları eşitse modeliniz çağrıları tek
 turda istemiyordur ve maliyet eğriniz daha dik olabilir.
 
-### Adım 5 — bir aracı bozun
+### Adım 5: bir aracı bozun
 
 Yan etkisiz bir araçtan kontrollü bir hata kodu döndürün. Modelin yeniden
 deneme, vazgeçme ve değer uydurma davranışını kaydedin; sonra hata mesajını
-değiştirip davranışın değişip değişmediğine bakın — @sec-arac-tasarimi'ün
+değiştirip davranışın değişip değişmediğine bakın. Bu, @sec-arac-tasarimi'ün
 konusunun kısa bir ön izlemesi. Ayrı bir programlama hatasında da koşunun
 güvenli biçimde durduğunu doğrulayın; ikisi aynı gözleme çevrilmemeli.
 
-### Adım 6 — adım bütçesini kaldırın
+### Adım 6: sahte veriyle durma testi yazın
+
+Durma kurallarını model olmadan sınayın. Aşağıdaki küçük test,
+@sec-ajan-anatomisi-dongu'deki blokların ardından çalıştırılır. Kusurlu model
+listesini farklı bütçelerle koşar, izi gizler ve yalnızca durma nedenini
+döndürür. Her koşudan sonra takvimdeki kayıt sayısının değişmediğini de
+denetler; onaysız bir yazma sızarsa `assert` hata verir.
+
+```python
+import contextlib, io
+
+def durma_nedeni(oneriler, butce):
+    """Koşuyu sessizce çalıştırır; durma nedenini döndürür."""
+    cikti, kayit_sayisi = iter(oneriler), len(TAKVIM)
+    with contextlib.redirect_stdout(io.StringIO()):     # izi gizle
+        neden = kos(lambda d: next(cikti), dict(D2), butce)
+    assert len(TAKVIM) == kayit_sayisi                  # onaysız yazma yok
+    return neden
+
+print(durma_nedeni(KUSURLU, butce=6))
+print(durma_nedeni(KUSURLU, butce=4))
+print(durma_nedeni([KUSURLU[0]] * 6, butce=6))          # yalnız aynı arama
+```
+
+```text
+tekrar sınırı
+adım bütçesi doldu
+tekrar sınırı
+```
+
+Bütçe 6 iken koşu tekrar sınırıyla, bütçe 4 iken adım bütçesiyle duruyor. Altı
+özdeş aramadan oluşan liste üçüncü turda tekrar sınırına ulaşıyor. Kendi
+döngünüze uyarladığınızda en az şu dört durumu test edin: tekrar sınırı, adım
+bütçesi, onaysız yazmanın yürütülmemesi ve doğrulanmamış “ayrıldı” cevabının
+reddi. Bir meşru tekrar durumu da ekleyin: iki arama arasında takvime başka
+bir kayıt yazılsın ve ikinci arama farklı sonuç versin; koşu bu yüzden
+durmamalı.
+
+### Adım 7: adım bütçesini kaldırın
 
 İç adım bütçesini geçici olarak kaldırırken dışarıdan kısa bir süre ve toplam
 çağrı sınırı koyun. Modelin tamamlayamayacağı yan etkisiz bir görevde tekrar
@@ -1131,111 +2073,242 @@ güvenli biçimde durduğunu doğrulayın; ikisi aynı gözleme çevrilmemeli.
 
 Bağımsız arama sayısı ve ardışık tur sayısı için ayrı doğruluk eğrileri; hata
 sınıfları; model ve araç çağrısı ile token kayıtları; sınır ve kurtarma
-politikası; başarısız bir koşunun transkripti; ve görev başına 25 maddelik bir
-pilotun gözetimsiz güven kararı için neden yetmeyebileceğini belirten bir not.
+politikası; durma testlerinin listesi ve sonuçları; başarısız bir koşunun
+transkripti; ve görev başına 25 maddelik bir pilotun gözetimsiz güven kararı
+için neden yetmeyebileceğini belirten bir not.
 
 ## Alıştırmalar {#sec-ajan-anatomisi-alistirmalar}
 
-1. **Asgari döngü.** Döngüyü elinizdeki iki yan etkisiz araçla sıfırdan yazın.
-   Framework kullanmayın. Süreyi kendiniz ölçün.
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor.
+
+1. **Asgari döngü.** Döngüyü elinizdeki iki yan etkisiz araçla sıfırdan yazın;
+   framework kullanmayın. Süreyi kendiniz ölçün. **Teslim:** kod, iki araç
+   gerektiren bir sorunun tam transkripti ve geçen süre. **Başarı ölçütü:**
+   çalışma zamanı araç adını ve argümanları doğruluyor, başarılı durma
+   nedenini kontrol ediyor ve bütçe dolduğunda transkripti kaybetmiyor.
+
 2. **Bozulma eğrinizi bulun.** Cevapları kontrol edilebilir, 1'den 6'ya araç
-   çağrısı gerektiren görevler kurun ve doğruluğu adım sayısına karşı çizin.
+   çağrısı gerektiren görevler kurun ve doğruluğu arama sayısına karşı çizin.
    Doğruluğun ürününüzün ihtiyaç duyduğu eşiğin altına düştüğü noktayı
-   işaretleyin.
+   işaretleyin. **Teslim:** eğri, her nokta için Wilson aralığı ve eşik
+   çizgisi. **Başarı ölçütü:** her noktada görev sayısı yazılı; komşu
+   noktaların farkını aralıklar örtüşüyorsa “ayrışmıyor” diye raporladınız.
+
 3. **Sayaçları ayırın.** Gerçek bir iş yükünde model çağrılarını ve araç
-   çağrılarını ayrı ölçün ve giriş/çıkış token'larıyla birlikte raporlayın. Oran
-   1'e yakınsa model çağrıları tek turda istemiyordur; token eğrisini ayrıca
-   ölçün.
-4. **Batchlemeyi kapatın.** Aynı görevleri tek turda çoklu araç çağrısıyla ve tur
-   başına tek çağrıyla çalıştırın; token'ı, gecikmeyi ve varsa sağlayıcı
-   bedelini ayrı ayrı karşılaştırın.
+   çağrılarını ayrı ölçün; giriş/çıkış token'larıyla birlikte raporlayın.
+   **Teslim:** görev başına dört sayaçlı bir tablo. **Başarı ölçütü:** model
+   çağrısı / araç çağrısı oranını yorumladınız; oran 1'e yakınsa model
+   çağrıları tek turda istemiyordur ve token eğrisini ayrıca ölçtünüz.
+
+4. **Tek turda istemeyi kapatın.** Aynı görevleri tek turda çoklu araç
+   çağrısıyla ve tur başına tek çağrıyla çalıştırın. **Teslim:** iki koşulda
+   token, başlangıçtan sonuca geçen süre ve varsa sağlayıcı bedeli. **Başarı
+   ölçütü:** üç ölçüyü ayrı ayrı karşılaştırdınız ve yürütmenin sıralı mı
+   paralel mi olduğunu belirttiniz.
+
 5. **Sonlanma testi.** Ajanınıza tek çağrıda bitirebileceği bir görev verin ve
    ne sıklıkla hemen durduğunu sayın. Bu bölümün metin protokolü, tek aramalık
-   görevlerin %60'ında adım bütçesine çarptı.
+   görevlerin %60'ında adım bütçesine çarptı. **Teslim:** en az 25 koşuda durma
+   nedenlerinin dağılımı. **Başarı ölçütü:** bütçeye çarpan her koşu için tekrar
+   eden çağrı ya da başka bir neden belirlendi.
+
 6. **Hat kontrolü.** Şu anda ajanla çözdüğünüz bir görev için sabit hattı yazın.
-   Doğruluğu, maliyeti ve gecikmeyi karşılaştırın. Ajanın yerini hak edip
-   etmediğini açıkça raporlayın.
-7. **Durumu bozun.** Koşuların ortasında transkripte yanlış bir gözlem ekleyin
-   ve toparlanma oranını birden çok görevde ölçün; sonucu
-   @sec-ajan-anatomisi-durum ile birlikte yorumlayın.
+   **Teslim:** iki mimarinin aynı görevlerde doğruluk, maliyet ve gecikme
+   tablosu. **Başarı ölçütü:** ajanın yerini hak edip etmediğini açıkça yazdınız
+   ve kararınızı değiştirecek bir karşı örnek gösterdiniz.
+
+7. **Durumu bozun.** Koşuların ortasında transkripte yanlış bir gözlem ekleyin;
+   örneğin oda vakasında var olmayan bir `RZ-9999` için `takvimde: True`.
+   Toparlanma oranını birden çok görevde ölçün ve sonucu
+   @sec-ajan-anatomisi-durum ile birlikte yorumlayın. **Teslim:** enjekte
+   edilen gözlemlerin listesi ve toparlanma oranı. **Başarı ölçütü:** toparlanma
+   ile yanlışta ısrarı ayrı saydınız; doğrulamanın yetkili kaynaktan yapılması
+   gerektiğini bir örnekle gösterdiniz.
+
 8. **Önce şemalar, sonra karar.** İyi bildiğiniz, elle yürüttüğünüz üç adımlık
    bir iş akışı alın. Bir ajanın ihtiyaç duyacağı araç şemalarını yazın; ardından
    adımların önceki sonuçlara bağımlılığını ve sabit hat ile ajanın pilot
-   sonuçlarını karşılaştırın.
+   sonuçlarını karşılaştırın. **Teslim:** şemalar, bağımlılık çizelgesi ve pilot
+   sonuçları. **Başarı ölçütü:** hangi adımın gözleme bağlı olduğunu
+   gösterdiniz; hiçbiri değilse hattı seçtiniz.
+
+9. **Tekrar ne zaman anlamlı?** İlk aramada oda yok, ikinci aramada aynı sorgu
+   seçildi. Hangi koşulda bu tekrar anlamlıdır? Oda örneğindeki `kos`
+   fonksiyonunu, takvimin iki arama arasında değişebildiği ve `oda_ara`'nın
+   bazen geçici bir hata döndürdüğü bir sürümle sınayın. **Teslim:** tekrar
+   kuralınızın bir paragraflık tanımı ve üç test (aynı sonuç, değişen takvim,
+   geçici hata). **Başarı ölçütü:** takvim ya da girdi değişmişse veya geçici bir
+   hata varsa sınırlı tekrara izin veriliyor; sonuç aynıysa ajan yeni bilgi
+   istiyor (başka şube ya da saat) ya da duruyor.
+
+## Bu uygulama için araç seçimi {#sec-ajan-anatomisi-araclar}
+
+Bu bölümdeki her şey yerel makinede ve hiçbir ajan framework'ü kullanılmadan
+çalıştı. Framework adlarını bilerek sona bıraktık: döngüyü bir kez kendiniz
+kurduktan sonra her birinin neyi eklediğini daha kolay görürsünüz.
+
+| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+|:--|:--|:--|
+| `ollama` | 0.24.0 | `/api/chat` üzerinde araç çağırmayla `qwen3.5:9b` sunmak (ölçüm) |
+| `numpy` | 2.5.2 | uydurma veritabanı ve puanlama (ölçüm) |
+| Python standart kitaplığı | 3.13 | oda örneğinin sahte takvimi, karar fonksiyonu ve durma testi (bu revizyon) |
+
+: Bu bölümdeki sayıların ve örneklerin çıktığı yığın {tbl-colwidths="[26,16,58]"}
+
+Yukarıda kullanılmayan ama bilinmesi gerekenler:
+
+| kütüphane | sürüm (PyPI, 29 Ekim 2026) | ne zaman kullanılır |
+|:--|:--|:--|
+| `langgraph` | 1.2.18 | denetim akışı bir `while` döngüsü olarak değil, bir diyagram olarak çizilmeyi hak ettiğinde |
+| `openai-agents` | 0.24.0 | handoff'lar (konuşmayı başka bir ajana devretme) ve korkuluklar (guardrails) yerleşik gelen bir framework |
+| `smolagents` | 1.26.0 | kod üreterek eylem yapan ajanlar için görece küçük bir framework; kodu da okunabilir |
+| `pydantic-ai` | 2.63.0 | yığınınız zaten Pydantic ise tipli araçlar ve doğrulanmış çıktılar |
+| `llama-index` | 0.14.25 | erişim altyapısı hazır bağlanmış, kendi verinizle çalışan ajanlar |
+| `crewai` / `autogen-agentchat` | 1.15.33 / 0.7.5 | çok ajanlı orkestrasyon (@sec-cok-ajanli); tek bir ajan düzgün çalışana kadar ertelemekte yarar var |
+
+: Daha geniş ekosistem; bu deneyde kullanılmadı. Sürümler 29 Ekim 2026'da PyPI'de kontrol edildi; aynı sürüm sayfaları 20 Aralık 2026'da yeniden açıldı, daha yeni sürümler çıkmış olabilir. Seçerken durum yönetimine, onay kapısına, doğrulamaya ve gözlemlenebilirliğe bakın {tbl-colwidths="[24,16,60]"}
+
+Bir framework seçerken oda örneğindeki üç soruyu sorun. Yazma aracını onaya
+bağlayan kontrol nerede duruyor: prompt'ta mı, çalışma zamanında mı? Bir
+iddiayı yetkili kayıttan doğrulamak için bir kanca var mı? Tekrar ve bütçe
+sınırları dolduğunda koşu nasıl bitiyor ve transkript nereye yazılıyor?
 
 ## Daha derine {#sec-ajan-anatomisi-derinlesme}
 
-Bunlardan önce: döngüyü kendiniz, iki gerçek araçla ve framework kullanmadan
-yazın. Aşağıdaki her şey sonrasında farklı okunur.
+Bunlardan önce döngüyü kendiniz, iki gerçek araçla ve framework kullanmadan
+yazın. Aşağıdaki her şey sonrasında farklı okunur. Bağlantılar 20 Aralık
+2026'da açıldı.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents) — Anthropic | iş akışı/ajan ayrımını ve karmaşıklığı ancak ölçülen bir fayda varsa ekleme argümanını üretim deneyimine dayanarak anlatıyor |
-| [Agents](https://huyenchip.com/2025/01/07/agents.html) — Chip Huyen | planlama, araçlar ve kusur biçimlerinin uzun ve iyi düzenlenmiş bir ele alınışı |
-| [LLM Powered Autonomous Agents](https://lilianweng.github.io/posts/2023-06-23-agent/) — Lilian Weng | planlama, bellek ve araç kullanımını özetleyen derleme niteliğinde bir yazı |
-| [`smolagents`](https://github.com/huggingface/smolagents) | görece küçük bir framework; bir framework'ün ne yaptığını kodundan öğrenmek için uygun bir örnek |
-| [`langgraph`](https://github.com/langchain-ai/langgraph) | açık bir durum makinesi olarak döngü — denetim akışını çizilebilir bir şeye dönüştürdüğü için yararlı |
-| [`pydantic-ai`](https://github.com/pydantic/pydantic-ai) | tipli araçlar ve tipli sonuçlar; doğrulama sınırı açıkça görünür |
-| [`openai-agents`](https://github.com/openai/openai-agents-python) | döngünün, handoff'ların ve korkulukların asgari bir referans uygulaması |
+**İlk önce bunlar**
 
-: Araçlar ve öğretici kaynaklar {tbl-colwidths="[42,58]"}
+- **[Building Effective AI Agents](https://www.anthropic.com/research/building-effective-agents)**
+  · Anthropic · blog · başlangıç [@anthropic2024effectiveagents]. İş akışı ile
+  ajan ayrımını ve karmaşıklığı ancak ölçülen bir fayda varsa ekleme
+  argümanını üretim deneyimine dayanarak anlatıyor. Yazıdaki iş akışı
+  örüntülerini (zincirleme, yönlendirme, paralelleştirme) bu bölümün “Ölçüt
+  zorluk değil dallanmadır” tablosuyla eşleyin.
+- **[huggingface/smolagents](https://github.com/huggingface/smolagents)** ·
+  Hugging Face · kod deposu · orta. Görece küçük bir framework. Kodunda modelin
+  nerede çağrıldığını, araç sonucunun döngüye nasıl gözlem olarak döndüğünü ve
+  adım sınırının nerede uygulandığını bulun.
+- **[LLM Powered Autonomous Agents](https://lilianweng.github.io/posts/2023-06-23-agent/)**
+  · Lilian Weng · blog · başlangıç. Planlama, bellek ve araç kullanımını
+  özetleyen derleme niteliğinde bir yazı; bu bölümdeki “plan yoktur” noktasını
+  okuduktan sonra planlama kısmına bakın.
+
+**Uygulama yapmak isteyenler için**
+
+- **[Tool use with Claude](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)**
+  · Anthropic · dokümantasyon · orta. `tool_use` ve `tool_result` bloklarını,
+  `stop_reason` alanını ve `tool_choice` seçeneklerini “İleri ayrıntı:
+  sağlayıcıların mesaj biçimleri” kutusuyla karşılaştırın.
+- **[Function calling](https://developers.openai.com/api/docs/guides/function-calling)**
+  · OpenAI · dokümantasyon · orta. `tool_calls`, `tool_call_id` ve argümanların
+  JSON metni olarak gelmesi; on dört ifadelik döngüdeki üç ayrıntının
+  kaynağı.
+- **[Agents](https://huyenchip.com/2025/01/07/agents.html)** · Chip Huyen ·
+  blog · orta. Planlama, araçlar ve kusur biçimlerinin uzun ve iyi düzenlenmiş
+  bir ele alınışı; kusur biçimleri kısmını bu bölümün lab adımlarıyla
+  eşleyin.
+- **[openai/openai-agents-python](https://github.com/openai/openai-agents-python)**
+  · OpenAI · kod deposu · orta. Döngünün, handoff'ların ve korkulukların asgari
+  bir referans uygulaması; onay kapısına benzeyen kancaları arayın.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629)**
+  · Yao ve ark. · makale · orta [@yao2023react]. Thought/Action/Observation
+  döngüsü; bu bölümün metin protokolünün atası. Akıl yürütme izinin hangi
+  görevlerde katkı yaptığını gösteren deneylere bakın.
+- **[τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains](https://arxiv.org/abs/2406.12045)**
+  · Yao ve ark. · makale · orta [@yao2024taubench]. `pass^k` ölçüsü ve
+  tekrarlı denemelerde tutarlılık; bölümün bozulma eğrisinden farklı bir
+  güvenilirlik boyutu.
+- **[Measuring AI Ability to Complete Long Tasks](https://arxiv.org/abs/2503.14499)**
+  · Kwa ve ark. (METR) · makale · ileri [@kwa2025timehorizon]. Görev uzunluğu
+  arttıkça başarının düşmesini “görev süresi ufku” (time horizon) olarak
+  ölçüyor.
+
+**Bu bölümdeki diğer iddiaların kaynakları.** Aşağıdaki tablo, bölümde ya da
+yukarıda geçen öteki çalışmaları konuya göre listeliyor.
 
 | konu | kaynak |
 |:--|:--|
-| eylemle iç içe geçmiş akıl yürütme | @yao2023react |
 | modelin fonksiyon çağırmayı öğrenmesi | @schick2023toolformer |
 | kendini düzeltme ve neyi düzeltmediği | @madaan2023selfrefine; @huang2024large |
 | eylemler üzerinde değil, akıl yürütme üzerinde arama | @yao2023tree |
 | döngü içinde kendini düzeltme | @shinn2023reflexion |
-| tekrarlı denemelerde güvenilirliğin ne kadar düştüğü | @yao2024taubench |
-| görev uzunluğuyla başarının düşmesi, görev süresi ufku (time horizon) olarak ölçülmüş | @kwa2025timehorizon |
 | ajanın kendi bellek problemi | @packer2023memgpt |
+| küçük örneklemde oran için güven aralığı | @wilson1927probable |
 
-: Araştırma makaleleri {tbl-colwidths="[46,54]"}
+: Bölümdeki diğer atıfların kaynakları {tbl-colwidths="[54,46]"}
 
-Bu çalışmalar ilgili mimari ve güvenilirlik kavramlarını açıklar; bu bölümdeki
-yerel sonuçları denetlemek için görev üretim betiği, tam prompt'lar, araç
-günlükleri ve madde düzeyindeki çıktılar ayrıca gerekir — bunlar bu bölümde
+Bu çalışmalar ilgili mimari ve güvenilirlik kavramlarını açıklar. Bu bölümdeki
+yerel sonuçları denetlemek için ise görev üretim betiği, tam prompt'lar, araç
+günlükleri ve madde düzeyindeki çıktılar ayrıca gerekir; bunlar bu bölümde
 yayımlanmadı.
 
 ## Akılda kalması gerekenler {#sec-ajan-anatomisi-ozet}
 
+- **Bir ajan turunda dört ayrı olay vardır.** Model bir araç çağrısı önerir,
+  çalışma zamanı onu yürütür (ya da reddeder), sonuç gözlem olarak geri döner,
+  koşu ya devam eder ya biter. Oda örneğinde “MK-201 boş” bir gözlemdir.
+  “MK-201 ayrıldı” demek için `oda_ayir` bir `rezervasyon_no` döndürmeli ve
+  kayıt `rezervasyon_sorgula` ile takvimde görülmelidir.
 - **Asgari ajan döngüsü kısa bir örnektir.** Araçları olan bir modelin
-  etrafındaki bir while döngüsü: model araç eylemi önerir, çalışma zamanı
-  yürütür, gözlem geri döner. Buradaki on dört ifade şematiktir; üretimde
-  sağlayıcı biçimi, şema ve yetki denetimi, durum kaydı ve başarılı bitiş
-  kontrolü eklenir. Çalışma zamanı önemli bir güvenlik sınırıdır ama dış
-  servislerin izinleri de sınırdır. Bu asgari döngüde modelin gördüğü durum
-  transkripttir; sonraki bölümler durumu dosyalara, bir bellek deposuna ve alt
-  ajanlara taşıyor.
-- **Çıkış bir koşul değil bir tahmindir.** Hiçbir şey görevin bitip bitmediğini
-  kontrol etmez; adım bütçesinin zorunlu bir koruma olmasının ve durma nedeninin
-  ayrıca denetlenmesinin nedeni budur.
+  etrafındaki bir `while` döngüsüdür. Buradaki on dört ifade şematiktir;
+  üretimde sağlayıcı biçimi, şema ve yetki denetimi, durum kaydı ve başarılı
+  bitiş kontrolü eklenir. Çalışma zamanı önemli bir güvenlik sınırıdır, ama dış
+  servislerin izinleri de bir sınırdır.
+- **Saklanması gereken durum, transkriptten küçüktür.** Bu asgari döngüde
+  modelin gördüğü durum transkripttir. Bir sonraki adım için gereken ise birkaç
+  alandır: şube, saat, bulunan oda, onay, rezervasyon numarası ve doğrulama.
+  Yetkili kayıt transkriptte değil takvimdedir. Sonraki bölümler durumu
+  dosyalara, bir bellek deposuna ve alt ajanlara taşıyor.
+- **Çıkış bir koşul değil, bir tahmindir.** Model araç çağırmayı bıraktığında
+  döngü biter; görevin bitip bitmediğini hiçbir şey kendiliğinden denetlemez.
+  Adım bütçesi, tekrar sınırı ve yazma araçları için onay kapısı bu yüzden
+  çalışma zamanında durur. Bir yazma isteği yinelendiğinde ikinci kaydı aynı
+  istek kimliği önler.
 - **Bu deneyde doğruluk bağımsız arama sayısıyla düştü.** Bir aramadan beşe
-  **%100 → %96 → %80 → %68 → %40**; sıcaklık 0'da ve cevabı kesin olarak bilinen
-  bir görevde — hücre başına n = 25, yani %40'ın aralığı [23, 59] ve sağlam olan
-  şey eğrinin şekli değil *yönü*. Aramalar iki model turunda istendi, yani bu
-  beş ardışık ajan kararı deneyi değil; görev uzunluğuyla bozulmayı büyük
-  ölçekte @kwa2025timehorizon ölçüyor, Yao vd.'nin [-@yao2024taubench] `pass^k`
-  ölçüsü ise tekrarlı denemelerdeki tutarlılığa bakıyor.
-- **Çağrı sayısı ve biçimi bozulmadı.** Her adım sayısında tam olarak beklenen
-  sayıda çağrı, bozuk yok, bütçeye çarpan yok — doğruluk ise 60 puan düştü.
-  Hatanın arama argümanında mı, sonuç işlemede mi, toplamada mı olduğu madde
-  düzeyindeki izlerle ayrılmalı; en olası aday toplama aşaması.
+  **%100 → %96 → %80 → %68 → %40** (sıcaklık 0, cevabı kesin bilinen görevler).
+  Hücre başına n = 25 olduğu için %40'ın aralığı [23, 59]; sağlam olan eğrinin
+  şekli değil yönüdür. Aramalar iki model turunda istendi; yani bu, beş ardışık
+  ajan kararı deneyi değil. Görev uzunluğuyla bozulmayı büyük ölçekte
+  @kwa2025timehorizon ölçüyor; Yao ve arkadaşlarının [-@yao2024taubench]
+  `pass^k` ölçüsü ise tekrarlı denemelerdeki tutarlılığa bakıyor.
+- **Çağrı sayısı ve biçimi bozulmadı.** Her adım sayısında tam beklenen sayıda
+  çağrı yapıldı; bozuk çağrı ve bütçeye çarpan koşu yoktu. Doğruluk ise 60 puan
+  düştü. Hatanın arama argümanında mı, sonuç işlemede mi, toplamada mı olduğu
+  madde düzeyindeki izlerle ayrılmalı; en olası aday toplama aşaması.
 - **Model çağrılarını araç çağrılarından ayrı sayın.** Bağımsız aramaları tek
-  turda istemek bu döngüyü **her adım sayısında 2,0 model çağrısına** indirdi;
-  beş kat iş 1,52 kat raporlanan token kullandı — bir fatura oranı değil. Beş
-  aramada metin protokolü aynı iş için 3,5 kat model çağrısı kullandı.
+  turda istemek bu döngüyü **her adım sayısında 2,0 model çağrısına** indirdi.
+  Beş kat iş 1,52 kat raporlanan token kullandı; bu bir fatura oranı değildir.
+  Beş aramada metin protokolü aynı iş için 3,5 kat model çağrısı kullandı.
 - **Yerleşik araç API'si bu görevlerde metin protokolünden betimsel olarak daha
-  iyi sonuç verdi.** Her adım sayısında öndeydi — gerçi 25 görevde yalnızca tek
-  aramalık fark bir anlamlılık testini geçiyor — ve her koşuda bütçeden önce
-  durdu. Farkın tek nedeni yapılandırılmış biçim diye ayrıştırılmadı; prompt ve
+  iyi sonuç verdi.** Her adım sayısında öndeydi, ama 25 görevde yalnızca tek
+  aramalık fark bir anlamlılık testini geçiyor. Her koşuda bütçeden önce durdu.
+  Farkın tek nedeni yapılandırılmış biçim diye ayrıştırılmadı; prompt ve
   ayrıştırıcı da değişti.
 - **Sonlanma kusuru en kolay görevde en kötüydü.** Metin döngüsü **tek aramalık
-  görevlerin %60'ında** adım bütçesine çarptı; gösterilen örnekte cevabı 0.
-  adımda getirmiş olduğu hâlde çağrı yapmayı sürdürdü.
-- **Ajanı zorluğa göre değil dallanmaya göre seçin.** Adımlar biliniyorsa sabit
+  görevlerin %60'ında** adım bütçesine çarptı. Gösterilen örnekte cevabı 0.
+  adımda getirmiş olduğu hâlde çağrı yapmayı sürdürdü. Aynı okumanın aynı
+  sonucu vermesini sayan bir kural bu koşuyu dördüncü adımda durdururdu.
+- **Ajanı zorluğa göre değil, dallanmaya göre seçin.** Adımlar biliniyorsa sabit
   ve sınanmış bir hat güçlü bir adaydır: sonraki adımı seçmeyi modelin elinden
-  alır ve hatası çoğu zaman belirli bir adımda izlenebilir — gerçi girdileri ve
-  çıktıları yine de doğrulanmalı. Hattın doğruluk, ücret ve gecikme üstünlüğü bu
-  bölümde ölçülmedi; aynı görevlerde sınayın.
+  alır ve hatası çoğu zaman belirli bir adımda izlenebilir. Girdileri ve
+  çıktıları yine de doğrulanmalı. Oda vakasında şube ve saat belliyse “ara, sor,
+  ayır, doğrula” sabit bir hattır; ajan, sonuç bir sonraki adımı değiştirdiğinde
+  (oda yok, çakışma, zaman aşımı) yerini hak eder. Hattın doğruluk, ücret ve
+  gecikme üstünlüğü bu bölümde ölçülmedi; aynı görevlerde sınayın.
+
+Bu bölümde modelin hangi aracı seçeceğini, araçların adını ve açıklamasını
+sabit kabul ettik. @sec-arac-tasarimi bu varsayımı kaldırıyor: `oda_ara` ile
+`oda_ayir`'ın açıklaması, yalnızca boşluk soran birinin adına oda ayrılma
+olasılığını nasıl değiştirir? Bir araç `CAKISMA`, `GECERSIZ_SAAT`,
+`EKSIK_ALAN` ya da `ZAMAN_ASIMI` döndürdüğünde modelin ne yapacağını da büyük
+ölçüde hata mesajının kendisi belirler. Bu bölümde çalışma zamanının üstlendiği
+işin bir kısmı orada aracın kendisine geçer.
+
+*Bu bölümün İngilizce sürümü: [Chapter 23 — Agent Anatomy: Loop, State, and Control](../../en/chapters/23-agent-anatomy.html).*

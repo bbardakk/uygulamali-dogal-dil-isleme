@@ -397,6 +397,21 @@ EN baskıdaki çalışmayan `scores` bootstrap bloğu ve görünmeyen `ln-dash` 
 - rubric · rubrik (maddeye özgü evet/hayır kontrol listesi)
 - self-preference bias · kendini kayırma yanlılığı
 
+### 23 · Ajan Anatomisi: Döngü, Durum ve Denetim
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| giriş / `sec-agent-anatomy` | turu öneri, yürütme, gözlem, bitiş olarak ayırmak | “Yarın kütüphanede iki kişilik boş oda bul.” | found ≠ booked; “booked” yalnız kayıt numarası + sorgu ile | yok (temsilî) | — |
+| `-dongu` | sahte araçlarla çalışan döngü | `oda_ara` / `oda_ayir` / `rezervasyon_sorgula`, seed 13 | onay kapısı çalışma zamanında; idempotency anahtarıyla tek kayıt | yok; kod çalıştırılır | Şekil 1 (5 sütun × 6 tur), üç kod çıktısı |
+| `-dongu` alt kısım | çıkışı koşula çevirmek | sabit “model çıktısı” listesi | doğrulanmamış “ayrıldı” reddi, `ONAY_GEREKLI`, tekrar sınırı | yok | kusurlu model çıktısı |
+| `-durum` | neyin saklandığını söylemek | `durum` sözlüğü | konuşma durumu ≠ dış durum (takvim) | yok | — |
+| `-bozulma` | ölçümü tahminle okumak | — | tahmin önce, eğri sonra | ölçüm aynen (n = 25) | OJS tahmin akışı; Şekil 2 viewBox ≤ 760 |
+| `-karar` | dallanma ölçütü | form vs serbest metin oda isteği | form → hat; serbest metin → kısıtlı döngü + onay | yok | — |
+| `-lab` Adım 6 | durma testi | `durma_nedeni` | onaysız yazma sızıntısı için `assert` | yok | test çıktısı |
+
+**Sözlük önerileri.** - Yok. Eklenen iki terim kutusu (`tool call` → araç çağrısı, `idempotency`) glossary.csv'de mevcut.
+- İsteğe bağlı aday: “onay kapısı” (approval gate) bölümde terim kutusu olmadan kullanılıyor; 24 ve 37 de kullanıyorsa ortak terim olabilir.
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

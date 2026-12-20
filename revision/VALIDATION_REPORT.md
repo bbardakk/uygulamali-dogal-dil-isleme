@@ -488,6 +488,28 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Hakem denetiminin madde düzeyindeki iki sıralı hükümleri, prompt'lar ve digest'ler yayımlanmadıkça hakem tablosu betimsel kalıyor; McNemar, haber düzeyinde bootstrap ve kendini kayırma probe'u yapılamadı (model çağrısı yasaktı).
 - Eugene Yan ve Hamel Husain yazılarının içeriği yalnız başlık isteğiyle doğrulanabildi; açıklamalar yazıların bilinen içeriğine dayanıyor.
 
+### 23 · Ajan Anatomisi: Döngü, Durum ve Denetim
+
+- **make check:** `check-links`'te duruyor; neden 19'daki `@lin2020pretrained` (benden değil). Denetimleri tek tek çalıştırdım:
+  - glossary-check, check-numbering, check-glossary-use (354 kutu, hepsi çözülüyor), check-ojs (çakışan ad yok), check-themes, check-tables, check-markdown: temiz.
+  - `check-suffixes`: 23'e ait satır yok. Çalışma sırasında bulduğum `@sec-ajan-anatomisi-durum'da` → `'de` düzeltildi. Kalanlar 19 (iki ek) ve 35 (elle bakılacak).
+  - `check-links` notu “1 uncited bib entries” benden değil.
+- **qa_chapter.py 23:** `status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=10 deeper_groups=3 takeaways=True en_link=True svg=2 domain_hits=0 todo=0 dash_per_1k=0.1 not_but_per_1k=1.5` (başlangıç: todo=2, dash 9,2, mulakat_q 0, en_link False).
+- **Sandbox render:** rsync kopyasında `quarto render chapters/23-ajan-anatomisi.qmd` başarılı.
+  - Uyarıların tamamı başka bölümlere giden çapraz atıflar (tek dosya render'ında beklenen); bölüm içi atıflar ve 11 atıf anahtarı çözüldü.
+  - Sayfa yerel sunucuyla tarayıcıda açıldı: 375 px'te sayfa genişliği 375, yatay taşma yok; OJS aracı açık ve koyu temada denendi (beş ölçü, tahmin seçimi, açılan eğri, geri bildirim), hata ve Plot uyarısı yok; Şekil 1 koyu temada ve kart içinde kayarak okunuyor.
+  - Sandbox silindi, sunucu durduruldu, tarayıcıda açtığım sekme kapatıldı ve önceki etkin sekme geri getirildi.
+- **SVG XML ayrıştırma:** iki SVG de `xml.etree.ElementTree` ile ayrıştı (760×406, 760×300).
+- **Çapalar:** özgün dosyadaki bütün `{#…}` çapaları yerinde (eklenen yalnız `gloss-/term-tool-call` ve `gloss-/term-idempotency`). Diğer 13 bölüm ve 2 ekten gelen `@sec-ajan-anatomisi` atıfları (01, 22, 24–30, 32–34, 39, Ek D, Ek E) etkilenmiyor; alt çapalar (-dongu, -durum, -bozulma, -karar) yalnız 23 içinden çağrılıyor.
+- **Sayılar:** Fisher (25/25–10/25 p = 2,9×10⁻⁶; 17/25–10/25 p = 0,088; k = 4 p = 0,77), χ² (p = 0,0088), p^k, 1,52 ve 3,68 oranları scipy ile yeniden hesaplandı; metindekilerle aynı.
+
+**Bekleyen / doğrulanamayan.**
+
+- Ölçülen deneyin görev kimlikleri, üretim betiği, tam prompt'ları, model digest'i ve çağrı/yanıt günlükleri yok; madde düzeyindeki analizler (hatanın argümanda mı toplamada mı olduğu, eşleştirilmiş testler) yapılamadı. Metinde bekleyen iş olarak yazıyor.
+- Sabit hattın ajanla karşılaştırması kurulmadı ve ölçülmedi (metinde böyle yazıyor).
+- `check-readability.py` çalıştırılmadı; 35 kelime sınırı küçük bir betikle denetlendi.
+- Tema düzeyi (benim yetkimde değil): `echo: false` OJS hücrelerindeki kopyalama düğmeleri dar ekranda araç metniyle çakışıyor; VALIDATION_REPORT'ta zaten kayıtlı.
+
 ### 24 · API Tasarımı Olarak Araç Tasarımı
 
 - **make check:** aşağıdaki denetimler temiz: glossary-check, check-numbering, check-links, check-glossary-use, check-ojs, check-themes, check-tables, check-markdown.
