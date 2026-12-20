@@ -48,7 +48,7 @@ Ayrıntılı bölüm raporları: `revision/progress/NN.md`. Bu tablo koordinatö
 | 21 | Çok Modlu Modeller | `21-cok-modlu.qmd` | 1205 | NOT_STARTED | | | | | | | |
 | 22 | LLM Sistemlerini Değerlendirmek | `22-llm-degerlendirme.qmd` | 1431 | NOT_STARTED | | | | | | | |
 | 23 | Ajan Anatomisi: Döngü, Durum ve Denetim | `23-ajan-anatomisi.qmd` | 1241 | NOT_STARTED | | | | | | | |
-| 24 | API Tasarımı Olarak Araç Tasarımı | `24-arac-tasarimi.qmd` | 1156 | NOT_STARTED | | | | | | | |
+| 24 | API Tasarımı Olarak Araç Tasarımı | `24-arac-tasarimi.qmd` | 1156 | REVISED | [rapor](progress/24.md) | 2038 satır · mülakat 11 · kaynak 10 · SVG 2 | rapora bkz. | rapora bkz. | qa: status_box=False, todo=0, svg_err=0 | rapora bkz. | rapora bkz. |
 | 25 | Bağlam Mühendisliği | `25-baglam-muhendisligi.qmd` | 1106 | NOT_STARTED | | | | | | | |
 | 26 | Bellek Mimarileri | `26-bellek.qmd` | 1039 | NOT_STARTED | | | | | | | |
 | 27 | MCP ve Ajan Birlikte Çalışabilirliği | `27-mcp-birlikte-calisabilirlik.qmd` | 1128 | NOT_STARTED | | | | | | | |

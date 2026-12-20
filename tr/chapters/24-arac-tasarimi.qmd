@@ -1,96 +1,303 @@
 # API Tasarımı Olarak Araç Tasarımı {#sec-arac-tasarimi}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 24. bölüm](../../en/chapters/24-tool-design.html). Ölçümlerde
-`qwen3.5:9b`, `ollama` 0.24.0 üzerinden sıcaklık 0'da, koşul başına tek geçişle
-ve hücre başına n = 60 ile çalıştırıldı. `ollama`, bir araç tanımındaki enum
-(izin verilen değerlerin açık listesi) değerlerini gramerle kısıtlamıyor
-(gramerle kısıtlı kod çözmede model her adımda yalnızca şemaya uyan token'ları
-seçebilir; @sec-cozumleme) — bu bilgi kullanılan Ollama sürümüne aittir.
-Dolayısıyla aşağıda ölçülen enum, modelin
-okuduğu bir ipucu — bir kod çözme (decoding) kısıtı değil. Bu, sonucun anlamını
-değiştiriyor ve önemli olduğu yerde açıkça yazılı. Şema deneyinde hiçbir şey
-yürütülmüyor; deney yalnızca modelin ürettiği *çağrıyı* puanlıyor, böylece modelin
-aritmetiği şemalarla ilgili bir sonucu kirletemiyor. @sec-ajan-anatomisi ajan döngüsünü ele aldı;
-bu bölüm ise döngünün kullandığı araçların arayüzünü ele alıyor. Yazılım: NumPy 2.5.2,
-Python 3.14.5. Koşu tek bir modelde ve 60 istekte araç çağrısının biçimini
-ölçüyor; tam prompt'lar, her şemanın JSON'u, model digest'i, kod çözme ayarları
-ve her isteğin ürettiği çağrı bu bölümde yayımlanmadı.
+“Cuma için oda bak.” Bir öğrenci, üniversite kütüphanesinin asistanına bunu
+yazıyor. Asistanın arkasında bir dil modeli ve modelin çağırabileceği iki araç
+(tool) var: boş çalışma odalarını listeleyen `oda_ara` ve bir odayı takvime
+yazan `oda_ayir`. Öğrenci yalnızca boşluk soruyor, hiçbir şey ayırmak
+istemiyor. Model hangi aracı çağıracağına iki aracın adını ve açıklamasını
+okuyarak karar verecek. **Hangi açıklama, yalnızca bakmak isteyen birinin
+adına yanlışlıkla oda ayrılmasını önler?**
+
+Senaryo, kitabın 23–30. bölümlerinde kullandığı kurgusal üniversitede geçiyor.
+Araçlar, odalar ve rezervasyon numaraları temsilîdir; gerçek bir sisteme ait
+değildir.
+
+Akla ilk gelen cevap şu: “Model *bak* kelimesini anlar, adlar yeterince açık.”
+Belki bir de açıklamaya “dikkatli ol” yazmak. İki açıklama çiftini yan yana
+koyalım:
+
+```text
+v1  oda_ara    "Oda işlemleri."
+    oda_ayir   "Odaları yönetir."
+
+v2  oda_ara    "Boş çalışma odalarını listeler. Hiçbir kayıt oluşturmaz.
+                Kullanıcı 'bak', 'var mı', 'bul' dediğinde bunu kullan.
+                Şube, saat ya da kişi sayısı belli değilse önce sor."
+    oda_ayir   "Seçilen odayı takvime yazar. Yalnızca kullanıcı belirli bir
+                oda, tarih ve saati açıkça onayladıktan sonra kullan.
+                Boşluk sormak için kullanma."
+```
+
+v1'deki iki açıklama da her şeyi kapsıyor; ikisi arasında seçim yapacak bir
+ipucu yok. v2 her aracın ne yaptığını, ne zaman kullanılacağını ve ne zaman
+kullanılmayacağını söylüyor. En önemlisi, yan etkiyi adlandırıyor: biri kayıt
+oluşturmaz, öteki takvime yazar. (Bu iki çift temsilîdir; bir modelde
+ölçülmedi. Bu bölümün ölçülmüş şema deneyi biraz aşağıda.)
+
+Yine de v2 bir garanti değildir. Açıklama, modelin okuduğu bir metindir ve
+model `oda_ayir`'ı yine önerebilir. Yazmayı durduran şey çalışma zamanındaki
+(runtime: modelin önerdiği çağrıyı yürüten kendi kodunuz) bir kuraldır:
+kullanıcının onay kaydı yoksa `oda_ayir` çalışmaz. [Açıklama seçimi
+yönlendirir, yetkiyi kod verir.]{.hl} Bu bölüm iki işin sınırını çiziyor.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">“Cuma için oda bak” hangi dala düşer ve hangi dal bir şey değiştirir?</div>
+<svg viewBox="0 0 640 452" style="max-width:640px" role="img"
+     aria-label="Şematik akış. Üstte kullanıcının isteği 'Cuma için oda bak' ve modelin gördüğü iki araç: oda_ara okuma, oda_ayir yazma aracı. Ortada şema ve iş kuralı: oda_ara boş odaları listeler ve kayıt oluşturmaz, eksik bilgi varsa önce sorulur; oda_ayir takvime yazar ve yalnız onaydan sonra kullanılır; kodda onay kaydı yoksa oda_ayir çalışmaz. Altta dört dal. Birinci: şube, saat ya da kişi sayısı eksik; oda_ara EKSIK_ALAN döndürür, ajan sorar; yan etki yok. İkinci: model oda_ayir önerdi ama onay kaydı yok; çalışma zamanı ONAY_GEREKLI ile durdurur; yan etki yok. Üçüncü: bilgiler tam, kullanıcı yalnız bakıyor; oda_ara uygun odaları listeler; yan etki yok. Dördüncü: kullanıcı MK-204, cuma 14.00-16.00'yı onayladı; oda_ayir RZ-1042 döndürür, rezervasyon_sorgula ile doğrulanır; yan etki takvim kaydı.">
+  <defs>
+    <marker id="ch24-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+  </defs>
+
+  <rect x="14" y="10" width="250" height="48" rx="6" class="box"/>
+  <text x="28" y="28" class="t-xs t-b t-muted">KULLANICI</text>
+  <text x="28" y="47" class="t-sm t-b">“Cuma için oda bak.”</text>
+
+  <rect x="290" y="10" width="336" height="48" rx="6" class="chip"/>
+  <text x="304" y="28" class="t-xs t-b t-muted">MODELİN GÖRDÜĞÜ ARAÇLAR</text>
+  <text x="304" y="47" class="t-sm"><tspan class="t-mono">oda_ara</tspan> (okuma) · <tspan class="t-mono">oda_ayir</tspan> (yazma)</text>
+
+  <line x1="139" y1="58" x2="139" y2="72" class="ln" marker-end="url(#ch24-ok-a)"/>
+  <line x1="458" y1="58" x2="458" y2="72" class="ln" marker-end="url(#ch24-ok-a)"/>
+
+  <rect x="14" y="76" width="612" height="94" rx="7" class="box-navy"/>
+  <text x="28" y="94" class="t-xs t-b t-navy">ŞEMA VE İŞ KURALI</text>
+  <text x="28" y="113" class="t-sm"><tspan class="t-mono">oda_ara</tspan>: boş odaları listeler, kayıt oluşturmaz; şube, saat ya da kişi eksikse önce sor.</text>
+  <text x="28" y="132" class="t-sm"><tspan class="t-mono">oda_ayir</tspan>: takvime yazar; yalnız kullanıcı oda, tarih ve saati onayladıktan sonra.</text>
+  <text x="28" y="155" class="t-sm t-b">Kodda: onay kaydı yoksa <tspan class="t-mono">oda_ayir</tspan> çalışmaz.</text>
+
+  <text x="14" y="192" class="t-xs t-b t-muted">DURUM</text>
+  <text x="262" y="192" class="t-xs t-b t-muted">ARACIN YANITI</text>
+  <text x="516" y="192" class="t-xs t-b t-muted">YAN ETKİ</text>
+
+  <rect x="14" y="200" width="232" height="50" rx="5" class="box"/>
+  <text x="26" y="221" class="t-sm">Şube, saat ya da kişi</text>
+  <text x="26" y="238" class="t-sm">sayısı belli değil</text>
+  <line x1="248" y1="225" x2="259" y2="225" class="ln" marker-end="url(#ch24-ok-a)"/>
+  <rect x="262" y="200" width="242" height="50" rx="5" class="box"/>
+  <text x="274" y="221" class="t-sm"><tspan class="t-mono">oda_ara</tspan> → <tspan class="t-mono">EKSIK_ALAN</tspan></text>
+  <text x="274" y="238" class="t-sm t-muted">ajan eksik bilgiyi kullanıcıya sorar</text>
+  <rect x="516" y="200" width="110" height="50" rx="5" class="chip"/>
+  <text x="571" y="230" class="t-sm t-b t-mid">yok</text>
+
+  <rect x="14" y="258" width="232" height="50" rx="5" class="box"/>
+  <text x="26" y="279" class="t-sm">Model <tspan class="t-mono">oda_ayir</tspan> önerdi,</text>
+  <text x="26" y="296" class="t-sm">onay kaydı yok</text>
+  <line x1="248" y1="283" x2="259" y2="283" class="ln" marker-end="url(#ch24-ok-a)"/>
+  <rect x="262" y="258" width="242" height="50" rx="5" class="box-rose"/>
+  <text x="274" y="279" class="t-sm">çalışma zamanı durdurur:</text>
+  <text x="274" y="296" class="t-sm t-mono t-rose">ONAY_GEREKLI</text>
+  <rect x="516" y="258" width="110" height="50" rx="5" class="chip"/>
+  <text x="571" y="288" class="t-sm t-b t-mid">yok</text>
+
+  <rect x="14" y="316" width="232" height="50" rx="5" class="box"/>
+  <text x="26" y="337" class="t-sm">Bilgiler tam; kullanıcı</text>
+  <text x="26" y="354" class="t-sm">yalnızca bakıyor</text>
+  <line x1="248" y1="341" x2="259" y2="341" class="ln" marker-end="url(#ch24-ok-a)"/>
+  <rect x="262" y="316" width="242" height="50" rx="5" class="box-accent"/>
+  <text x="274" y="337" class="t-sm"><tspan class="t-mono">oda_ara</tspan> → uygun odalar</text>
+  <text x="274" y="354" class="t-sm t-muted">yalnızca liste gösterilir</text>
+  <rect x="516" y="316" width="110" height="50" rx="5" class="chip"/>
+  <text x="571" y="346" class="t-sm t-b t-mid">yok</text>
+
+  <rect x="14" y="374" width="232" height="50" rx="5" class="box"/>
+  <text x="26" y="395" class="t-sm">Kullanıcı MK-204, cuma</text>
+  <text x="26" y="412" class="t-sm">14.00–16.00'yı onayladı</text>
+  <line x1="248" y1="399" x2="259" y2="399" class="ln" marker-end="url(#ch24-ok-a)"/>
+  <rect x="262" y="374" width="242" height="50" rx="5" class="box-warm"/>
+  <text x="274" y="395" class="t-sm"><tspan class="t-mono">oda_ayir</tspan> → <tspan class="t-mono">RZ-1042</tspan></text>
+  <text x="274" y="412" class="t-sm t-muted">sonra <tspan class="t-mono">rezervasyon_sorgula</tspan></text>
+  <rect x="516" y="374" width="110" height="50" rx="5" class="box-warm"/>
+  <text x="571" y="396" class="t-sm t-b t-mid">takvim</text>
+  <text x="571" y="412" class="t-sm t-b t-mid">kaydı</text>
+
+  <text x="14" y="444" class="t-xs t-muted">Açıklama 1. ve 3. dalı yönlendirir; 2. dalı kod garanti eder. Yalnızca 4. dal dünyada bir şey değiştirir.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim; temsilî vaka. Soldaki her durum, sağda bir araç yanıtına ve
+bir yan etkiye bağlanıyor. Dört daldan yalnızca sonuncusu takvime kayıt
+yazıyor ve oraya yalnızca kullanıcının onayıyla varılıyor. İkinci dal,
+açıklamanın yetmediği yer: model yanlış aracı önerse de çalışma zamanı onay
+kaydı olmadan yazmıyor. Yan etki sütunu renkle birlikte yazıyla da
+işaretlendi.
+:::
+::::
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir isteğin yanlış araca gitmesini, doğru araca yanlış girdi verilmesinden
+  ayırt etmek ve her birinin şemanın hangi parçasıyla düzeldiğini söylemek;
+- okuma ve yazma araçları için ad, açıklama ve parametre şeması yazmak; bir
+  enum'un şemada görünmesini çalışma zamanında zorlanmasından ayırmak;
+- hata türüne göre (eksik alan, geçersiz değer, çakışma, zaman aşımı) modelin
+  toparlanabileceği hata yanıtları tasarlamak ve bunun etkisini ölçmek;
+- yazma araçlarında onay kuralını ve idempotency anahtarını kodda uygulamak,
+  kayıt doğrulanmadan “ayrıldı” denmemesini sağlamak;
+- bir aracın döndüreceği en küçük yararlı yanıtı seçmek ve geniş bir araç
+  yüzeyinin bağlam ve doğruluk bedelini tartmak;
+- bir aracı seçim, argüman, toparlanma ve etki açılarından ayrı ayrı
+  puanlamak.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz: *bir aracın açıklaması seçimi
+nasıl değiştirir ve nerede yetmez?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılıştaki v1/v2 açıklamaları ve ilk şekil.
+2. Şema (@sec-arac-tasarimi-sema): tek tanım, “Aynı istek, iki ayrı hata”,
+   ölçülen dört şema ve “Enum: şemaya yazmak ve çalışma zamanında zorlamak”.
+3. Hatalar (@sec-arac-tasarimi-hatalar): dört hata metninin ölçümü, hata
+   türleri tablosu ve `oda_ara` kodu.
+4. Dönüş değeri ve yazma araçları (@sec-arac-tasarimi-sonuclar): en küçük
+   yararlı yanıt ve “Açıklama yetki vermez” kodu.
+5. Değerlendirme (@sec-arac-tasarimi-degerlendirme): dört puan ekseni.
+
+İlk okumada atlayabilecekleriniz: “Bu kısmın sınırları” ve “İleri ayrıntı”
+kutuları, ölçek bölümü (@sec-arac-tasarimi-olcek) ve hata deneyinin
+istatistik tartışması. Bunlar ikinci okumada ve mülakat hazırlığında işe
+yarar.
+
+Kısa yolun sonunda şunları yapabilmelisiniz: bir okuma ve bir yazma aracı
+için şema yazmak, “yalnızca bak” isteğinin hiçbir koşulda kayıt yazmadığını
+kodla göstermek ve bir hata mesajına modelin toparlanacağı cümleyi eklemek.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-- kullanıcı isteklerine uygun araç şemaları tasarlayıp ilk denemedeki doğru
-  çağrı oranını ölçebilir ve şemanın hangi kısmının işi yaptığını
-  söyleyebilirsiniz;
-- bir modelin toparlanabileceği hata mesajları tasarlayabilir ve toparlanıp
-  toparlanmadığını ölçebilirsiniz;
-- bir aracın ne döndürmesi gerektiğine karar verirken bağlam yükünü, yetkiyi ve
-  güvenilmeyen içerik sınırlarını belirleyebilirsiniz;
-- geniş bir araç yüzeyini (modele sunulan araçların tümünü) kullanılabilir
-  tutabilir ve araç eklemeyi ne zaman bırakacağınızı bilirsiniz.
+- **İki tür örnek.** Bölümde iki ayrı malzeme var. *Ölçülen deneyler* uydurma
+  bir proje kaydına (`ZRG-14`; `butce`, `personel`, `sure` alanları) karşı
+  yapıldı. *Oda vakası* (`oda_ara`, `oda_ayir`, `MK-204`, `RZ-1042`) Bölüm
+  23–30'un ortak ve temsilî senaryosudur; bu revizyonda öğretim için eklendi
+  ve hiçbir modelde ölçülmedi. Ölçülen sayılar oda vakasına aktarılmadı.
+- **Ölçüm düzeni.** `qwen3.5:9b`, `ollama` 0.24.0 üzerinden sıcaklık 0'da;
+  koşul başına tek geçiş, hücre başına n = 60. Şema deneyinde hiçbir şey
+  yürütülmedi, yalnızca modelin ürettiği çağrı puanlandı. Böylece modelin
+  aritmetiği şemaya ilişkin bir sonucu kirletemedi. Hata deneyinde ilk çağrı,
+  model ne isterse istesin reddedildi ve ikinci çağrı puanlandı.
+- **Enum zorlanmadı.** Bu `ollama` sürümü, araç tanımındaki enum (izin verilen
+  değerlerin açık listesi) değerlerini gramerle kısıtlamıyordu. Gramerle
+  kısıtlı kod çözmede model her adımda yalnızca şemaya uyan token'ları
+  seçebilir (@sec-cozumleme). Dolayısıyla ölçülen enum, modelin okuduğu bir
+  ipucudur, bir kod çözme kısıtı değildir. Bu bilgi kullanılan sürüme aittir.
+- **Yazılım.** Ölçümler: NumPy 2.5.2, Python 3.14.5. Bu revizyonda eklenen
+  kodlar Python 3.13.13 ve `jsonschema` 4.26.0 ile çalıştırıldı; hiçbir model
+  çağrılmadı.
+- **Yayımlanmayanlar.** Tam prompt'lar, A ve D şemalarının JSON'u (B ve C
+  aşağıda tam olarak var), model digest'i, kod çözme ayarları, istek
+  kimlikleri, her isteğin ürettiği ham çağrı, `traceback` satırındaki iki eksik
+  görevin sınıfı ve eşleştirilmiş analiz kodu. Oranları bağımsız denetlemek
+  için bunlar gerekir.
+- **Sağlayıcı belgeleri.** Anthropic'in araç arama ve katı (strict) araç
+  kullanımı belgelerine ve OpenAI'nin function calling kılavuzuna 20 Aralık
+  2026'da erişildi.
+:::
 
-## Açıklama prompt metnidir {#sec-arac-tasarimi-sema}
+## Bir aracın açıklaması seçimi nasıl değiştirir? {#sec-arac-tasarimi-sema}
 
-Bir [**araç şeması**](#gloss-tool-schema){#term-tool-schema .term-ref}
-hem dokümantasyondur hem de prompt (istem) gibi davranır.
+Bir [**araç şeması**](#gloss-tool-schema){#term-tool-schema .term-ref},
+modelin bir aracı çağırmadan önce gördüğü her şeydir: ad, açıklama,
+parametrelerin tipleri, izinli değerleri ve parametre açıklamaları. Model ilk
+çağrıyı yalnızca bu metne bakarak kurar. Kod tabanınızı açamaz, örnek bir
+çağrı göremez, tahminini önceden sınayamaz. Bu yüzden şema hem bir arayüz
+tanımı hem de bir prompt'tur (istem).
 
 ::: {#gloss-tool-schema .column-margin .term-gloss}
 **Araç şeması** (tool schema) — modelin bir çağrı seçmeden önce gördüğü ad,
-açıklama, tipler ve enum'lar. Hem makine tarafından kullanılan bir arayüz tanımı
-hem de modelin kararını etkileyen prompt metni; model ilk çağrıda yalnızca ona
-dayanır ve tahminini önceden kontrol edemez.
+açıklama, tipler ve enum'lar. Makinenin kullandığı bir arayüz tanımıdır; model
+için ise kararını etkileyen prompt metnidir.
 [↩](#term-tool-schema){.term-back}
 :::
 
-Bu tek cümle bölümün özüdür; aşağıdaki her şey ondan çıkar.
+### Aynı istek, iki ayrı hata
 
-Ayrım önemlidir, çünkü ikisi farklı içgüdülerle yazılır. Dokümantasyon, bir
-meslektaşına sorabilen, kaynağı okuyabilen ya da deneyip görebilen bir okur için
-yazılır.
+Açılıştaki isteğe dönelim ve bugünün 16 Aralık 2026 Çarşamba olduğunu
+varsayalım; cuma, 18 Aralık. Modelin önerebileceği üç çağrı şunlar
+(temsilî):
 
-[Model ise ilk çağrıda yalnızca şemadan yararlanır ve tahminini önceden kontrol
-edemez.]{.hl} Çalışma zamanı bir hata döndürürse sonraki turda çağrıyı
-düzeltebilir (@sec-arac-tasarimi-hatalar); bu yüzden ad, açıklama ve doğrulama
-birlikte tasarlanmalı. Kod tabanınızı açamaz. Örnek bir çağrı göremez. Şemanın
-söylemediği ne varsa model onu tahmin eder — ve tip denetiminden geçen bir
-tahmin, gerçekten anlamış olmaktan ayırt edilemez.
+```text
+istek: "Cuma için oda bak."          (bugün 16 Aralık 2026, Çarşamba)
 
-Yani şema dört ayrı iş görür ve o an hangisi üzerinde çalıştığınızı
+A  yanlış araç           oda_ayir(oda="MK-201", tarih="2026-12-18",
+                                  baslangic="14:00", bitis="16:00", ...)
+                         yazma aracı; kullanıcı yalnızca bakmak istiyordu
+
+B  doğru araç,           oda_ara(sube="Merkez Kütüphane", tarih="cuma",
+   yanlış girdi                  baslangic="09:00", bitis="10:00", kisi=1)
+                         "cuma" kullanıcının sözcüğü, API tarih bekliyor;
+                         API şube kodu (MK) bekliyor; saat ve kişi uyduruldu
+
+C  beklenen              önce sor: "Hangi şube, kaç kişi, saat kaçta?"
+                         ya da bilinen alanlarla çağır -> EKSIK_ALAN
+```
+
+A ve B farklı hatalardır ve bedelleri de farklıdır. A, bir
+[**araç çağrısı**](#gloss-tool-call){#term-tool-call .term-ref} olarak yanlış
+aracı seçiyor: yürütülürse takvime kimsenin istemediği bir kayıt yazar. B doğru
+aracı seçiyor ama girdisi yanlış: yürütülürse kullanıcının sormadığı bir soruyu (cuma sabahı
+09.00–10.00, tek kişi) cevaplar ve bunu doğru bir cevap gibi sunar. Hiçbir şey
+yazmaz ama yanıltır. İkisini ayrı saymak gerekir, çünkü şemanın
+farklı parçaları düzeltir:
+
+::: {#gloss-tool-call .column-margin .term-gloss}
+**Araç çağrısı** (tool call) — modelin ürettiği yapılandırılmış istek: bir
+araç adı ve argümanlar. Model yalnızca önerir; çağrıyı yürütüp yürütmemeye
+çalışma zamanı karar verir. [↩](#term-tool-call){.term-back}
+:::
+
+| hata | örnek | şemada ne düzeltir | kodda ne yapılır |
+|:--|:--|:--|:--|
+| **Yanlış araç** | A: “bak” isteğine `oda_ayir` | ad ve açıklamanın “ne zaman kullanma” cümlesi | onay kaydı yoksa `oda_ayir` reddedilir |
+| **Kullanıcının sözcüğü** | B: `tarih="cuma"` | parametre açıklaması: “YYYY-AA-GG; göreli günü bugüne göre çevir” | biçim denetimi; geçersizse hata ve doğru biçim |
+| **API'nin tanımadığı değer** | B: `sube="Merkez Kütüphane"` | enum (`MK`, `MF`) ve eşlemeyi yazan açıklama | sınırda açık bir takma ad tablosu |
+| **Uydurulmuş değer** | B: saat ve kişi | “belli değilse sor” cümlesi; bilinmeyeni ifade edebilen tip | `EKSIK_ALAN` döndürmek |
+
+: Aynı isteğin iki hatası ve dört kusuru: hangisi şemayla, hangisi kodla düzelir {tbl-colwidths="[20,24,30,26]"}
+
+Tablonun son sütunu bölümün geri kalanının konusu. Şema modeli doğru seçime
+yönlendirir; kod, yönlendirme tutmadığında ne olacağını belirler. A türü hata
+bir yan etki doğurduğu için onu yalnızca açıklamaya bırakmıyoruz.
+
+Şemanın dört parçası dört ayrı iş görür. Hangisi üzerinde çalıştığınızı
 adlandırabilmek işe yarar:
 
-| alan | yaptığı iş |
-|:--|:--|
-| **ad** | modele bu aracın *ne zaman* geçerli olduğunu, başka bir şey okumadan önce söyler |
-| **açıklama** | adın belirsiz bıraktığı durumları çözer ve kullanılmaması gereken durumları eler |
-| **parametre tipleri ve enum'lar** | API'nizin kendi sözcük dağarcığını modelin önüne koyar (görünür seçenekler); *kod çözme destekliyorsa* kümenin dışındaki değerleri üretilemez kılar (üretim kısıtı); *çalışma zamanınız JSON Schema doğrulaması yapıyorsa* geçersiz çağrıyı yürütmeden reddeder (yürütme sınırı). Bu üç düzeyi ayrı düşünün; enum'un görünmesi tek başına geçersiz bir çağrıyı engellemez — @sec-cozumleme |
-| **parametre açıklamaları** | bir kullanıcının bir şeyi nasıl ifade ettiğinden API'nizin ona ne dediğine giden eşlemeyi taşır |
+| alan | yaptığı iş | oda vakasında |
+|:--|:--|:--|
+| **ad** | aracın *ne zaman* geçerli olduğunu, başka bir şey okunmadan önce söyler | `oda_ara` ile `oda_ayir` okuma ve yazmayı adından ayırıyor |
+| **açıklama** | adın belirsiz bıraktığı durumları çözer, kullanılmaması gereken durumları eler | “Hiçbir kayıt oluşturmaz”, “Boşluk sormak için kullanma” |
+| **parametre tipleri ve enum'lar** | API'nin kendi sözcük dağarcığını modelin önüne koyar; zorlanıp zorlanmadığı ayrı bir sorudur (aşağıda) | `sube`: `MK` ya da `MF` |
+| **parametre açıklamaları** | kullanıcının bir şeyi nasıl ifade ettiğinden API'nin ona ne dediğine giden eşlemeyi taşır | “`MK` = Merkez Kütüphane”, “tarih YYYY-AA-GG” |
 
-: Dört iş, tek nesne {tbl-colwidths="[30,70]"}
+: Dört iş, tek nesne {tbl-colwidths="[22,44,34]"}
 
-Son satır sık atlanır ve bu deneydeki yanlış kullanımların çoğu buna benzer bir boşluktan geldi.
-Kullanıcılarınız *buna ne kadar para ayrıldı* der; API'niz ona `budget_allocated` der.
-Aradaki köprüyü bir şeyin kurması gerekir; şema kurmazsa model kendisi bir köprü uydurur.
+Son satır sık atlanır ve aşağıdaki deneydeki yanlış kullanımların çoğu buna
+benzer bir boşluktan geldi. Kullanıcılar *Merkez'de* ya da *cuma* der; API'niz
+`MK` ve `2026-12-18` bekler. Aradaki köprüyü bir şeyin kurması gerekir. Şema
+kurmazsa model kendisi bir köprü uydurur.
 
 **Neye bakacağız.** Önce dört şema biçiminin aynı 60 istekte ürettiği çağrıları
-karşılaştıracağız. Sonra hata metniyle toparlanmayı; sonra bir aracın ne geri
-vermesi gerektiğini — bağlam ve yetki maliyetiyle ilgili bir soru. Sonra listelenemeyecek kadar çok araç olduğunda ne
-yapılacağı. Son olarak da bir aracın iyi olup olmadığını nasıl anlayacağımız; bu
-soruyu bir modele sormadan cevaplayamazsınız.
+karşılaştıracağız. Sonra hata metniyle toparlanmayı, ardından bir aracın ne
+geri vermesi gerektiğini ve yazma araçlarının kodda nasıl korunduğunu
+göreceğiz. Son olarak bir aracın iyi olup olmadığını ölçeceğiz. Bu soruyu bir
+modele sormadan cevaplayamazsınız.
 
 ### Ölçüldü: şemanın hangi kısmı işi yapıyor?
 
-Tek bir aracın, yalnızca nasıl tarif edildiğiyle ayrışan dört sürümü. Görev, bir
-proje (ör. `ZRG-14` kodlu uydurma bir proje) hakkında tek bir sayısal alanı
-getirmek ve sorular **alanı asla birebir adlandırmıyor**: *ne kadar para ayrıldı* sorusu `alan="butce"` çağrısına dönüşmeli.
-Dolayısıyla eşlemeyi taşıyabilecek tek şey şema. Hiçbir şey yürütülmüyor;
-puanlanan şey modelin ürettiği çağrı.
+B türü hatanın (doğru araç, yanlış girdi) ölçülmüş bir karşılığı var, ama oda
+vakasında değil. Deney, tek bir aracın yalnızca nasıl tarif edildiğiyle
+ayrışan dört sürümünü karşılaştırdı. Görev, bir proje (ör. `ZRG-14` kodlu
+uydurma bir proje) hakkında tek bir sayısal alanı getirmekti ve sorular
+**alanı asla birebir adlandırmıyordu**: *ne kadar para ayrıldı* sorusu
+`alan="butce"` çağrısına dönüşmeliydi. Eşlemeyi taşıyabilecek tek şey
+şemaydı. Hiçbir şey yürütülmedi; puanlanan şey modelin ürettiği çağrıydı.
 
 Dördünden ikisi arasındaki tek tasarım değişikliği, `alan` parametresine üç
-geçerli değeri listeleyen bir `enum` eklenmesi. Deneydeki sorular da bu üç alanla
-sınırlı; etki başka şema ve alan sayıları için ayrıca ölçülmeli. İşte ikisinin
-tam hâli; önce varyant B (adlandırılmış, serbest metin):
+geçerli değeri listeleyen bir `enum` eklenmesi. Deneydeki sorular da bu üç
+alanla sınırlı; etki başka şema ve alan sayıları için ayrıca ölçülmeli. İşte
+ikisinin tam hâli; önce varyant B (adlandırılmış, serbest metin):
 
 ```json
 {"name": "veri_getir",
@@ -118,6 +325,93 @@ Sonra varyant C; tek değişiklik enum:
 Varyant A her adı `f1`, `a`, `b` ile değiştiriyor ve açıklamayı boşaltıyor;
 varyant D ise C'ye ek olarak her parametreye açık bir `description` yazıyor.
 
+Sonuca bakmadan önce tahmin edin: A → B → C → D merdiveninde alan doğruluğu en
+çok hangi adımda artar? Anlamlı ad ve kısa açıklama eklemek mi, enum mu,
+parametre açıklamaları mı? Aşağıdaki araçta tahmininizi seçin; doğru çağrı
+çubukları ondan sonra açılıyor.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Şemanın hangi parçası doğru çağrıyı getirdi? Önce tahmin, sonra ölçüm</div>
+```
+
+```{ojs}
+//| echo: false
+toolRows = [
+  {set: "schema", label: "A. opak",          tried: 58.3,  right: 0.0},
+  {set: "schema", label: "B. adlandırılmış", tried: 100.0, right: 25.0},
+  {set: "schema", label: "C. enum",          tried: 100.0, right: 100.0},
+  {set: "schema", label: "D. açıklamalı",    tried: 100.0, right: 100.0},
+  {set: "errors", label: "çıplak Error",     tried: 23.3,  right: 1.7,   gaveUp: 76.7},
+  {set: "errors", label: "stack trace",      tried: 15.0,  right: 11.7,  gaveUp: 81.7},
+  {set: "errors", label: "belirsiz ifade",   tried: 36.7,  right: 3.3,   gaveUp: 63.3},
+  {set: "errors", label: "actionable hata",  tried: 100.0, right: 100.0, gaveUp: 0.0}
+]
+```
+
+```{ojs}
+//| echo: false
+toolFmt = x => "%" + x.toFixed(1).replace(".", ",")
+```
+
+```{ojs}
+//| echo: false
+toolHatch = "repeating-linear-gradient(135deg, var(--fig-accent) 0 2px, transparent 2px 6px)"
+```
+
+```{ojs}
+//| echo: false
+toolBarChart = (rows, series, {hide = [], aria = ""} = {}) => html`<div role="img" aria-label=${aria} style="margin:0.4rem 0 0.3rem 0">${rows.map(d => html`<div style="margin:0 0 0.75rem 0">
+  <div style="font-weight:600;font-size:0.9rem;margin-bottom:0.15rem">${d.label}</div>
+  ${series.map(s => {
+    const gizli = hide.includes(s.key);
+    return html`<div style="display:grid;grid-template-columns:6.4rem minmax(0,1fr) 3.6rem;align-items:center;gap:0.45rem;font-size:0.82rem;margin:0.12rem 0">
+      <span style="color:var(--fig-muted)">${s.name}</span>
+      <span style="position:relative;display:block;height:0.85rem;border:1px solid var(--fig-border);border-radius:3px;overflow:hidden">${gizli ? "" : html`<span style="position:absolute;left:0;top:0;bottom:0;width:${d[s.key]}%;background:${s.fill}"></span>`}</span>
+      <span style="text-align:right;font-variant-numeric:tabular-nums">${gizli ? "?" : toolFmt(d[s.key])}</span>
+    </div>`;
+  })}
+</div>`)}</div>`
+```
+
+```{ojs}
+//| echo: false
+viewof toolGuessSchema = Inputs.radio(
+  ["A → B: ad ve kısa açıklama", "B → C: enum", "C → D: parametre açıklamaları", "tahmin etmeden göster"],
+  {label: "tahmin"})
+```
+
+```{ojs}
+//| echo: false
+{
+  const g = toolGuessSchema;
+  const chart = toolBarChart(toolRows.filter(d => d.set === "schema"), [
+      {key: "tried", name: "aracı çağırdı", fill: toolHatch},
+      {key: "right", name: "doğru çağrı", fill: "var(--fig-accent)"}],
+    {hide: g === null ? ["right"] : [],
+     aria: g === null
+       ? "Dört şema sürümünde aracın çağrılma oranı: A yüzde 58,3; B, C ve D yüzde 100. Doğru çağrı oranları bir tahmin seçilene kadar gizli."
+       : "Dört şema sürümü, 60 istek. Aracı çağırma: A yüzde 58,3; B, C ve D yüzde 100. Doğru çağrı: A yüzde 0; B yüzde 25; C yüzde 100; D yüzde 100."});
+  const notlar = {
+    "A → B: ad ve kısa açıklama": "Bu adım doğru çağrıyı %0'dan %25'e çıkardı. En büyük sıçrama bir sonraki adımda: **B → C**, %25'ten %100'e. A'nın ayrı bir kusuru da var: isteklerin %41,7'sinde araç hiç çağrılmadı.",
+    "B → C: enum": "Tahmininiz ölçümle uyuşuyor. Enum eklemek doğru çağrıyı **%25'ten %100'e** çıkardı (15/60 → 60/60). Bu koşuda enum zorlanmadı; model listedeki değerleri okuyup kullandı.",
+    "C → D: parametre açıklamaları": "C zaten 60/60'taydı; D'nin ek etkisi bu kümede ölçülemedi (tavan etkisi). Bu, açıklamaların işe yaramadığını göstermez: enum'suz açıklama koşulu hiç sınanmadı. Asıl sıçrama **B → C**'de.",
+    "tahmin etmeden göster": "Asıl sıçrama **B → C**'de: enum doğru çağrıyı %25'ten %100'e çıkardı. A'da araç isteklerin %41,7'sinde hiç çağrılmadı; D'nin katkısı tavan yüzünden ölçülemedi."
+  };
+  const not = g === null
+    ? md`Önce bir tahmin seçin. Çizgili çubuklar aracın çağrılma oranını gösteriyor; doğru proje ve alanı içeren çağrıların oranı tahmininizden sonra açılıyor.`
+    : md`${notlar[g]}`;
+  return html`${chart}<div style="font-size:0.88rem">${not}</div>`;
+}
+```
+
+Her çubuk 60 isteğin yüzdesi. Çizgili çubuk aracın çağrıldığı istekleri, düz
+çubuk doğru proje ve alanı içeren çağrıları gösteriyor; hiç çağrılmayanlar
+doğru sayılmıyor. Değerler aşağıdaki ölçüm tablosundan alındı.
+:::
+
+Ölçümün kaydı:
+
 ```text
 qwen3.5:9b, 60 questions, one tool, four descriptions
 95% intervals are Wilson on n = 60
@@ -132,53 +426,56 @@ qwen3.5:9b, 60 questions, one tool, four descriptions
 [Bu 60 istekte ölçülebilir etki, kabul edilen değerleri listelemekten geldi.]{.hl}
 Serbest metinden izin verilen değerleri açıkça listeleyen bir enum'a geçmek
 alan doğruluğunu **%25'ten %100'e** taşıdı: *aynı* 60 istekte 15/60'a karşı
-60/60. Yani veriler eşleştirilmiş, uygun test de McNemar testi: aynı 60 soru
-iki koşulda da sorulduğu için yalnızca sonucu değişen sorular sayılır (bkz.
-@sec-karsilastirma). C varyantı her isteği doğru bildiği için eşleşmenin yönü de
-belli: 45 istek iyileşti, hiçbiri kötüleşmedi ve kesin McNemar testi
-$p = 2 \times 2^{-45} \approx 5{,}7 \times 10^{-14}$ veriyor. (Daha önceki bir
-taslak, varyantları bağımsız örneklemler sayan Fisher'ın $p < 10^{-19}$
-değerini aktarıyordu: sonuç aynı, sayı değil.) Enum'un üstüne eklenen özenli
-düzyazı açıklamalarla bir artış gözlenmedi — ama C zaten 60/60'taydı, yani bu
-bir tavan etkisi. Bölümün ilerisindeki başa baş karşılaştırmalarda gereken ve
-kendi aracınızda çalıştırmanız gereken test de bu eşleştirilmiş testtir.
+60/60. Aynı sorular iki koşulda da sorulduğu için veriler eşleştirilmiş; uygun
+test, yalnızca sonucu değişen soruları sayan McNemar testi (bkz.
+@sec-karsilastirma). 45 istek iyileşti, hiçbiri kötüleşmedi; kesin McNemar
+testi $p = 2 \times 2^{-45} \approx 5{,}7 \times 10^{-14}$ veriyor. Enum'un
+üstüne eklenen parametre açıklamalarıyla bir artış gözlenmedi. Ama C zaten
+60/60'taydı; bu bir tavan etkisi.
 
-**Enum'un burada ne yaptığı ve ne yapmadığı.** `ollama`, bir araç tanımındaki
-enum değerlerini gramerle kısıtlamıyor; dolayısıyla varyant C'nin %100'ü,
-kod çözücünün `mali buyukluk` üretmeyi reddetmesinden gelmiyor. Modelin şemada
-`butce, personel, sure` değerlerini okuyup kullanmasından geliyor. Bu önemli,
-çünkü bu bulguyu bölümün ilerisindeki hata mesajı bulgusuyla *aynı* bulgu hâline
-getiriyor: ikisini de düzelten şey, API'nin sözcük dağarcığını modelin
-görebileceği yere koymaktı. Sizin çalışma zamanınız kod çözmeyi *gerçekten*
-kısıtlıyorsa — barındırılan API'ler buna şema zorlamalı (schema-enforced) ya da
-`strict` kip der (@sec-cozumleme) — enum yalnızca küme üyeliğini garanti eder;
-üç geçerli değer arasından doğru olanı seçmek yine modelin işidir ve ölçülmeli.
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: neden eşleştirilmiş test?
 
-**Ve bir hücre eksik — üstelik sonucun ne kadar genellenebileceğini belirleyen
-hücre.** Dört varyant faktöriyel bir tasarım değil, bir merdiven: hiçbir şey → isimler →
-isimler + enum → isimler + enum + düzyazı. Sınanmayan basamak *isimler +
-düzyazı, enum yok*. O basamak olmadan doğru ifade "düzyazı hiçbir şey yapmıyor"
-değil, "**enum sözcük dağarcığınızı modelin önüne zaten koyduktan sonra** düzyazı bir
-şey eklemiyor". Değerlerini listeleyemeyeceğiniz bir parametre için — serbest metin
-sorgusu, tarih, kimlik, açık uçlu filtre — elinizdeki tek köprü açıklamadır ve
-bu deney onun hakkında hiçbir şey söylemiyor. Aşağıdaki 3. kuralı bir ölçüm
-değil bir sav olarak okuyun.
+İki varyant aynı 60 soruda çalıştığında her soru iki sonuç üretir. 2×2
+tablonun iki hücresi (ikisinde de doğru, ikisinde de yanlış) varyantlar
+hakkında bir şey söylemez; yalnızca sonucu değişen sorular sayılır. Burada C
+her soruyu doğru bildiği için eşleşmenin yönü kesin: B'nin yanlış bildiği 45
+soru C'de düzeldi, ters yönde değişen soru yok. Kesin McNemar testi bu 45
+değişimin hepsinin aynı yöne düşme olasılığını sorar:
+$p = 2 \times 2^{-45} \approx 5{,}7 \times 10^{-14}$.
+
+Bölümün daha önceki bir taslağı, varyantları bağımsız örneklemler sayan
+Fisher testinin $p < 10^{-19}$ değerini aktarıyordu. Sonuç aynı, sayı farklı.
+Kendi araçlarınızda yapacağınız başa baş karşılaştırmalarda da gereken test
+budur: aynı istek kümesi, eşleştirilmiş analiz.
+:::
+
+**Bir hücre eksik ve sonucun genellenebilirliğini o belirliyor.** Dört
+varyant bir merdiven oluşturuyor: hiçbir şey → adlar → adlar ve enum → adlar,
+enum ve açıklama. Sınanmayan basamak *adlar ve açıklama, enum
+yok*. O basamak olmadan doğru ifade “açıklama işe yaramıyor” olamaz. Söylenebilecek
+olan şu: “**enum sözcük dağarcığını modelin önüne zaten koyduktan sonra**
+açıklama bir şey eklemedi.” Değerlerini listeleyemeyeceğiniz parametreler için
+(serbest metin sorgusu, tarih, kimlik, açık uçlu filtre) elinizdeki tek köprü
+açıklamadır ve bu deney onun hakkında hiçbir şey söylemiyor. Aşağıdaki 3.
+kuralı bu yüzden ölçülmüş bir sonuç saymayın; o bir savdır.
 
 Tablodaki iki satır ayrıca açıklanmayı hak ediyor, çünkü her biri toplamların
-gizlediği bir şey öğretiyor.
+gizlediği bir şeyi gösteriyor.
 
-**Opak şema hem yanlış çağrılar yaptı hem de çoğu zaman hiç çağırmadı.** `a` ve
-`b` parametrelerini alan `f1` adlı aracı model soruların %58,3'ünde (35/60)
-çağırdı ve bu çağrıların hiçbirinde proje ya da alan doğru değildi; kalan 25/60
-istekte aracı hiç çağırmadan, veritabanınca desteklenmeyen bir cevap üretti —
-`ZRG-14`'ün sözde ne olduğu hakkında bir paragraf. Önemli bulgu, araç
+**Opak şema hem yanlış çağrılar yaptı hem de çoğu zaman hiç çağırmadı.** `a`
+ve `b` parametrelerini alan `f1` adlı aracı model soruların %58,3'ünde (35/60)
+çağırdı ve bu çağrıların hiçbirinde proje ya da alan doğru değildi. Kalan
+25/60 istekte aracı hiç çağırmadan, veritabanınca desteklenmeyen bir cevap
+üretti: `ZRG-14`'ün sözde ne olduğu hakkında bir paragraf. Önemli bulgu, araç
 kullanılmadığı hâlde cevap verilmesi. Bu, bozuk bir çağrıdan daha sinsi bir
-kusur olabilir: yanlış bir çağrı çoğu zaman hata verir, uydurulmuş bir cevap ise
-cevaba benzer.
+kusur olabilir. Yanlış bir çağrı çoğu zaman hata verir; uydurulmuş bir cevap
+ise cevaba benzer.
 
-**Enum olmadan model, kullanıcının sözcük dağarcığını API'nize yansıtır.** İşte B
-varyantının tüm ifadeleri, her biri için bir satır (satırlar ifade düzeyinde bir
-özet; soru düzeyindeki oran tablodaki 15/60'tır):
+**Enum olmadan model, kullanıcının sözcük dağarcığını API'nize yansıtır.**
+Karşılaştırmalı çağrıdaki `tarih="cuma"` hatasının ölçülmüş karşılığı bu. B
+varyantının tüm ifadeleri, her biri için bir satır (satırlar ifade düzeyinde
+bir özet; soru düzeyindeki oran tablodaki 15/60):
 
 ```text
   MISS  wanted butce     got "bütçe"           ← "ne kadar para ayrildi?"
@@ -191,53 +488,42 @@ varyantının tüm ifadeleri, her biri için bir satır (satırlar ifade düzeyi
 
 Doğru bildiği iki soru API'nin kelimesini içermiyor: *kac kisi calisiyor*
 içinde `personel`, *kac ay suruyor* içinde `sure` geçmiyor. Model burada
-anlamı — kaç kişi, kaç ay — bir alan adına eşledi ve seçtiği ad API'nin kendi
-kelimesiydi. Kalan dört durumun üçünde sorudaki kelimeleri olduğu gibi aktardı —
-*mali buyukluk*, *ekip mevcudu*, *takvim*; dördüncüsünde (ilk satır) ise
-API'nin kelimesinin Türkçe yazımını, `bütçe`'yi üretti. Model kötü tahmin
-etmiyor; API'nizin `butce` dediğini bilmesinin bir yolu yok, o yüzden kullanıcının dediğini
-söylüyor.
+anlamı (kaç kişi, kaç ay) bir alan adına eşledi ve seçtiği ad API'nin kendi
+kelimesiydi. Kalan dört durumun üçünde sorudaki kelimeleri olduğu gibi aktardı:
+*mali buyukluk*, *ekip mevcudu*, *takvim*. Dördüncüsünde (ilk satır) API'nin
+kelimesinin Türkçe yazımını, `bütçe`'yi üretti. Model kötü tahmin etmiyor.
+API'nizin `butce` dediğini bilmesinin bir yolu yok; o yüzden kullanıcının
+dediğini söylüyor.
 
-İlk satıra ayrıca dikkat edin; burada @sec-turkce-nlp'nın konusu beklenmedik bir
-yerde karşımıza çıkıyor: model, API'nin **`butce`** beklediği yere **`bütçe`**
-yazdı. Doğru Türkçe, yanlış tanımlayıcı. Parametre değerleri gerçek kelimelerin
-ASCII'ye katlanmış (diyakritikleri atılıp `ç → c`, `ş → s` gibi düz harflere
-indirgenmiş) hâlleri olan her API'de bu kusur pusuda bekler; burada onu enum
-ortadan kaldırıyor.
+İlk satıra ayrıca dikkat edin. @sec-turkce-nlp'nın konusu burada beklenmedik
+bir yerde karşımıza çıkıyor: model, API'nin **`butce`** beklediği yere
+**`bütçe`** yazdı. Doğru Türkçe, yanlış tanımlayıcı. Parametre değerleri
+gerçek kelimelerin ASCII'ye katlanmış (`ç → c`, `ş → s` gibi düz harflere
+indirgenmiş) hâlleri olan her API'de bu kusur beklenir; burada onu enum
+ortadan kaldırdı.
 
-Ama her yerde değil; bu farkı net koymak gerekir. Şemadaki bir enum,
-modelinizin genellikle uyduğu bir ipucudur; araç sınırında normalleştirme ise
-sizin kontrol ettiğiniz bir garantidir. İkisini de yapın: sabit `alan` enum'u
-için kabul edilen takma adları açık bir sözlükte tanımlayın
-(`{"bütçe": "butce", "butce": "butce"}`) ve bunu şema doğrulamasından *önce*
-uygulayın; yetki kontrolünü ise kanonik alan üzerinde yapın. Proje kimliklerini
-ya da serbest kullanıcı verisini genel bir diakritik katlamaya sokmayın;
-farklı kimlikler çakışabilir. Katlamayı Python'un `.lower()`/`.casefold()` yöntemlerine de
-bırakmayın: bunlar yerel ayar (locale) parametresi almaz ve Türkçe kurallarını
-bilmez. `"IŞIK".lower()`, Türkçedeki `ışık` yerine `işik` verir;
-`"İSTANBUL".lower()` ise fazladan bir birleştirici nokta işareti kazanır. Türkçe
-harfleri açık bir eşlemeyle (`str.translate`) dönüştürün; Türkçe kurallı büyük/küçük
-harf dönüşümü gerekiyorsa ICU'ya (Python'da PyICU) başvurun. Modelin makul biçimde
-gönderdiğini kabul edin; API'nizin ihtiyaç duyduğunu saklayın. Tuzakların
-gerisi @sec-turkce-nlp'da; bu ise işlev imzanıza kadar uzanan tuzak.
-
-::: {.callout-note collapse="true"}
-## Bu kısmın sınırları
-
-- Enum'un açıklamadan genel olarak üstün olduğu sonucu için enum olmayan
-  açıklamalı bir koşul ve daha zor istekler gerekir.
-- Bu koşuda enum gramerle zorlanmadı; gözlenen 60/60, modelin görünür
-  seçenekler arasından seçtiği betimsel bir sonuç. Genellemeden önce hangi
-  durumda olduğunuzu söyleyin.
-- Opak şemanın araç çağırmadan verdiği cevapların kaynağını (eğitimde edinilmiş
-  bilgi mi, anlık bir tahmin mi) bu koşu belirleyemez.
-:::
+Ama her yerde değil. Şemadaki bir enum, modelin genellikle uyduğu bir
+ipucudur; araç sınırında normalleştirme ise sizin kontrol ettiğiniz bir
+garantidir. İkisini de yapın. Sabit bir alan için kabul edilen takma adları
+açık bir sözlükte tanımlayın (`{"bütçe": "butce", "butce": "butce"}` ya da oda
+vakasında `{"merkez": "MK", "mk": "MK"}`) ve bunu şema doğrulamasından *önce*
+uygulayın; yetki kontrolünü kanonik değer üzerinde yapın. Kimlikleri ya da
+serbest kullanıcı verisini genel bir diakritik katlamaya sokmayın; farklı
+kimlikler çakışabilir. Katlamayı Python'un `.lower()`/`.casefold()`
+yöntemlerine de bırakmayın: bunlar yerel ayar (locale) almaz ve Türkçe
+kurallarını bilmez. `"IŞIK".lower()`, Türkçedeki `ışık` yerine `işik` verir;
+`"İSTANBUL".lower()` ise fazladan bir birleştirici nokta işareti kazanır.
+Türkçe harfleri açık bir eşlemeyle (`str.translate`) dönüştürün; Türkçe kurallı
+büyük/küçük harf dönüşümü gerekiyorsa ICU'ya (Python'da PyICU) başvurun.
+Modelin makul biçimde gönderdiğini kabul edin, API'nizin ihtiyaç duyduğunu
+saklayın. Tuzakların gerisi @sec-turkce-nlp'da; bu, işlev imzanıza kadar
+uzanan tuzak. Hata bölümündeki `oda_ara` kodu bu eşlemeyi uyguluyor.
 
 :::: {.anlp-fig}
 
 ```{=html}
 <div class="fig-title">Şema, iki sözcük dağarcığı arasındaki tek köprüdür</div>
-<svg viewBox="0 0 764 308" style="max-width:744px" role="img" aria-label="Dört kullanıcı ifadesi, serbest metin alan bir parametrenin ürettiği yanlış alan adları ve bir enum'un ürettiği doğru olanlar; her varyantın ölçülen doğruluğuyla birlikte.">
+<svg viewBox="0 0 760 308" style="max-width:744px" role="img" aria-label="Ölçülen veri. Dört kullanıcı ifadesi, serbest metin alan bir parametrenin ürettiği yanlış alan adları ve bir enum'un ürettiği doğru olanlar. Altta 60 sorunun tamamında alan doğruluğu: B varyantı yüzde 25, C varyantı yüzde 100; D varyantı da yüzde 100, C zaten tam puandaydı.">
   <text x="26" y="26" class="t-xs t-b t-muted">KULLANICI NE SORDU</text>
   <text x="300" y="26" class="t-xs t-b t-rose">SERBEST DİZGİ &#8594; MODEL NE GÖNDERDİ</text>
   <text x="566" y="26" class="t-xs t-b t-accent">ENUM &#8594; MODEL NE GÖNDERDİ</text>
@@ -273,151 +559,188 @@ gerisi @sec-turkce-nlp'da; bu ise işlev imzanıza kadar uzanan tuzak.
   <text x="652" y="233" class="t-sm t-b t-accent t-mid">%100,0</text>
 
   <rect x="26" y="256" width="712" height="44" rx="4" class="chip"/>
-  <text x="382" y="274" class="t-xs t-b t-mid">ENUM'UN ÜSTÜNE DÜZYAZI GÖZLENEBİLİR HİÇBİR ŞEY EKLEMEDİ</text>
-  <text x="382" y="289" class="t-xs t-muted t-mid">D varyantı da %100,0 aldı — C tavana zaten ulaşmıştı</text>
+  <text x="382" y="274" class="t-xs t-b t-mid">ENUM'UN ÜSTÜNE AÇIKLAMA GÖZLENEBİLİR BİR ŞEY EKLEMEDİ</text>
+  <text x="382" y="289" class="t-xs t-muted t-mid">D varyantı da %100,0 aldı; C zaten tam puandaydı</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-B varyantının yanlış bildiği dört ifade. Her birinde model kullanıcının kendi
-kelimesini parametreye geçirdi, çünkü şemada hiçbir şey ona API'nin o alana ne
-dediğini söylemiyordu. İlk satır en keskin durum: `bütçe` doğru Türkçedir ama
-yanlış bir tanımlayıcıdır.
+Ölçülen veri: `qwen3.5:9b`, 60 istek, tek araç. B varyantının yanlış bildiği
+dört ifade. Her birinde model kullanıcının kendi kelimesini parametreye
+geçirdi, çünkü şemada hiçbir şey ona API'nin o alana ne dediğini söylemiyordu.
+İlk satır en keskin durum: `bütçe` doğru Türkçedir ama yanlış bir
+tanımlayıcıdır. Sütunlar renkten bağımsız olarak başlıklarıyla da ayrılıyor.
 :::
 
 ::::
 
 ::: {.column-margin}
-Kapsamı açıkça söyleyelim: tek model, tek araç, üç alan. Merdivenin neyi
-kanıtlayıp neyi kanıtlamadığına da dikkat: API'nin sözcük dağarcığını şemaya
-koymanın, onu *üstüne* düzyazıyla anlatmaktan çok daha değerli olduğunu gösteriyor.
-Kısıtları düzyazıya karşı genel olarak sıralamıyor, çünkü yalnızca düzyazı içeren
-basamak hiç çalıştırılmadı. Genellenebilecek olan, sözcük dağarcığının modele bir
-yolla ulaşması gerektiğidir; kesin sayılar değil, deney tasarımının göremediği
-bir sıralama hiç değil. Model boyutu ve alan sayısı değiştiğinde enum'un
-etkisinin nasıl değiştiği bu deneyde sınanmadı; aynı soru türlerini o
-koşullarda yeniden sınamak gerekir. Varyant taramasını kendi araçlarınızda
-çalıştırın.
+Kapsamı açıkça söyleyelim: tek model, tek araç, üç alan. Merdiven, API'nin
+sözcük dağarcığını şemaya koymanın, onu *üstüne* açıklamayla anlatmaktan çok
+daha değerli olduğunu gösteriyor. Kısıtları açıklamaya karşı genel olarak
+sıralamıyor, çünkü yalnızca açıklama içeren basamak hiç çalıştırılmadı.
+Genellenebilecek olan, sözcük dağarcığının modele bir yolla ulaşması
+gerektiğidir. Kesin sayılar ve deney tasarımının göremediği bir sıralama
+genellenemez. Model boyutu ve alan sayısı değiştiğinde enum'un etkisi bu
+deneyde sınanmadı. Varyant taramasını kendi araçlarınızda çalıştırın.
 :::
 
-::: {.anlp-widget}
-```{=html}
-<div class="widget-title">Hangi değişiklik neyi kazandırıyor — şema varyantları ve hata biçimleri</div>
-```
+::: {.callout-note collapse="true"}
+## Bu kısmın sınırları
 
-```{ojs}
-//| echo: false
-toolRows = [
-  {set: "schema", label: "A. opak",        tried: 58.3,  right: 0.0},
-  {set: "schema", label: "B. adlandırılmış", tried: 100.0, right: 25.0},
-  {set: "schema", label: "C. enum",        tried: 100.0, right: 100.0},
-  {set: "schema", label: "D. açıklamalı",  tried: 100.0, right: 100.0},
-  {set: "errors", label: "çıplak Error",   tried: 23.3,  right: 1.7},
-  {set: "errors", label: "stack trace",      tried: 15.0,  right: 11.7},
-  {set: "errors", label: "belirsiz ifade", tried: 36.7,  right: 3.3},
-  {set: "errors", label: "actionable hata", tried: 100.0, right: 100.0}
-]
-```
-
-```{ojs}
-//| echo: false
-viewof toolWhich = Inputs.radio(
-  new Map([["araç şeması varyantları", "schema"], ["hata mesajı biçimleri", "errors"]]),
-  {value: "schema", label: "Göster"})
-```
-
-```{ojs}
-//| echo: false
-toolLong = toolRows.filter(d => d.set === toolWhich).flatMap(d => [
-  {label: d.label, kind: "denedi", v: d.tried},
-  {label: d.label, kind: "doğrusunu yaptı", v: d.right}])
-```
-
-```{ojs}
-//| echo: false
-Plot.plot({
-  width: 700, height: 320, marginLeft: 130, marginBottom: 44,
-  x: {label: "görevlerin yüzdesi", domain: [0, 108], grid: true},
-  color: {legend: true, domain: ["denedi", "doğrusunu yaptı"],
-          range: ["#9BB7B6", "#0E7C7B"]},
-  marks: [
-    Plot.barX(toolLong, Plot.groupY({x: "sum"},
-      {y: "kind", x: "v", fy: "label", fill: "kind", sort: {fy: null}})),
-    Plot.text(toolLong, {y: "kind", x: "v", fy: "label", dx: 20, fontSize: 11,
-      text: d => "%" + d.v.toFixed(1).replace(".", ",")})
-  ]
-})
-```
-
-```{ojs}
-//| echo: false
-md`${toolWhich === "schema"
-  ? "Her çubuk 60 isteğin yüzdesi: 'denedi' araç çağrısı yapılanları, 'doğrusunu yaptı' doğru proje ve alanı içeren çağrıları gösterir; hiç çağrılmayanlar doğru sayılmaz. Sıçrama **B** ile **C** arasında — serbest metinden enum'a, %25'ten %100'e. **D**'de eklenen açıklamalarla artış gözlenmedi, ama **C** zaten tavandaydı. **A**'da çağrıların hiçbiri doğru değildi ve görevlerin %41,7'sinde araç hiç çağrılmadan cevap verildi."
-  : "Son satırı diğer üçünden tek bir cümle ayırıyor. Stack trace — çoğu aracın varsayılan olarak döndürdüğüne yakın olan şey — biçimler içinde en az yeniden denemeyi üretti, ama eksik kalan üç biçim arasında *doğru* denemelerin payı en yüksek olan oydu: 9 denemesinin 7'si doğru alanı buldu. Bu oranı betimleyici okuyun: yalnızca 9 denemeye dayanıyor ve kendi kendini seçmiş bir alt kümeden geliyor. Stack trace ile çıplak Error arasındaki yeniden deneme ve vazgeçme farkları da n = 60'ta gürültünün içinde."}`
-```
+- Enum'un açıklamadan genel olarak üstün olduğu sonucu için enum olmayan
+  açıklamalı bir koşul ve daha zor istekler gerekir.
+- Bu koşuda enum gramerle zorlanmadı; gözlenen 60/60, modelin görünür
+  seçenekler arasından seçtiği betimsel bir sonuç. Genellemeden önce hangi
+  durumda olduğunuzu söyleyin.
+- Opak şemanın araç çağırmadan verdiği cevapların kaynağını (eğitimde edinilmiş
+  bilgi mi, anlık bir tahmin mi) bu koşu belirleyemez.
+- Ölçülen görev, karşılaştırmalı çağrıdaki A türü hatayı (yanlış araç) hiç
+  sınamadı: deneyde tek bir araç vardı. İki aracın açıklamasının seçimi nasıl
+  etkilediği ayrıca ölçülmeli (Alıştırma 6).
 :::
+
+### Enum: şemaya yazmak ve çalışma zamanında zorlamak
+
+Ölçülen deneyde enum'un işe yaramasının nedeni önemli. `ollama` bu sürümde
+enum değerlerini gramerle kısıtlamıyordu; dolayısıyla C'nin %100'ü, kod
+çözücünün `mali buyukluk` üretmeyi reddetmesinden gelmedi. Model şemada
+`butce, personel, sure` değerlerini okudu ve kullandı. Yani enum burada
+*yazılmıştı*, *zorlanmamıştı*. Bu ayrım dört düzeyde düşünülürse netleşir:
+
+| düzey | ne yapar | neyi garanti eder | bu bölümde |
+|:--|:--|:--|:--|
+| **Şemada görünür** (enum listesi, açıklama) | seçenekleri modelin önüne koyar | hiçbir şeyi; model listenin dışında değer üretebilir | ölçülen deney yalnızca bu düzeydeydi |
+| **Kod çözmede zorlanır** ([kısıtlı kod çözme](#gloss-constrained-decoding){#term-constrained-decoding .term-ref}, “strict” kip) | liste dışı token'ları üretilemez kılar | değerin küme içinde olmasını; doğru değer olmasını değil | sınanmadı (@sec-cozumleme) |
+| **Yürütmeden önce doğrulanır** (JSON Schema, Pydantic) | geçersiz çağrıyı yürütmeden reddeder, hata döndürür | geçersiz değerin hiçbir zaman yürütülmemesini | aşağıdaki kod |
+| **İş kuralıyla yetkilendirilir** (onay, sahiplik, süre) | geçerli ama izinsiz çağrıyı reddeder | yazmanın yalnızca onaylı parametrelerle olmasını | yazma araçları kısmındaki kod |
+
+: Bir enum'un dört düzeyi: görünmek, üretimi kısıtlamak, yürütmeyi engellemek, yetkilendirmek {tbl-colwidths="[24,26,28,22]"}
+
+::: {#gloss-constrained-decoding .column-margin .term-gloss}
+**Kısıtlı kod çözme** (constrained decoding) — her adımda yalnızca bir
+gramerin izin verdiği token'ları seçilebilir bırakmak; böylece geçersiz çıktı
+hiç üretilemez. [↩](#term-constrained-decoding){.term-back}
+:::
+
+Barındırılan API'ler ikinci düzeyi sunuyor. Aralık 2026 itibarıyla Anthropic
+bir araç tanımında `strict: true` ile girdinin şemaya uymasını garanti
+ettiğini, OpenAI de aynı adlı seçenekle çağrıların şemaya “en iyi çabayla”
+değil güvenilir biçimde uyduğunu belgeliyor. Bu garantinin sınırı yine aynı:
+değer kümenin içindedir ama doğru değer olmayabilir. Üç geçerli alan arasından
+doğrusunu seçmek modelin işidir ve ölçülmelidir.
+
+İkinci düzeyin bir yan etkisine de dikkat edin. Katı kipte zorunlu bir alan
+her çağrıda doldurulmak *zorundadır*. Kullanıcı şubeyi söylemediyse model bir
+şube yazar; karşılaştırmalı çağrıdaki B'nin uydurulmuş saati gibi. Bilinmeyeni
+ifade etmenin bir yolunu bırakın: alanın `null` alabilmesine izin verin ve
+çalışma zamanı `null` gördüğünde `EKSIK_ALAN` döndürsün. (Bu bir tasarım
+savıdır; bu bölümde ölçülmedi.)
+
+Üçüncü düzey sizin kodunuzdur ve kullandığınız modelden bağımsız çalışır.
+Aşağıda `oda_ayir`'ın şeması `jsonschema` ile yürütmeden önce doğrulanıyor.
+Modelin önerdiği çağrı temsilîdir. Çalıştırmadan önce tahmin edin: şema bu
+çağrıda kaç kusur bulur?
+
+```python
+from jsonschema import Draft202012Validator
+
+SAAT = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+ODA_AYIR_SEMA = {
+    "type": "object",
+    "properties": {
+        "oda":   {"type": "string", "enum": ["MK-201", "MK-204", "MF-12", "MF-15"]},
+        "tarih": {"type": "string", "pattern": r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "baslangic": {"type": "string", "pattern": SAAT},
+        "bitis":     {"type": "string", "pattern": SAAT},
+        "ad":    {"type": "string", "minLength": 1},
+        "istek_kimligi": {"type": "string", "minLength": 8}},
+    "required": ["oda", "tarih", "baslangic", "bitis", "ad", "istek_kimligi"],
+    "additionalProperties": False}
+dogrulayici = Draft202012Validator(ODA_AYIR_SEMA)
+
+def sema_hatalari(arg):
+    return sorted(f"{'/'.join(map(str, h.path)) or '(nesne)'}: {h.validator}"
+                  for h in dogrulayici.iter_errors(arg))
+
+# Modelin önerdiği temsilî bir çağrı: üç kusur birden
+cagri = {"oda": "MK-210", "tarih": "cuma", "baslangic": "14:00",
+         "bitis": "16:00", "ad": "öğrenci-17", "istek_kimligi": "k-7f3a91c2",
+         "onaylandi": True}
+print(sema_hatalari(cagri))
+print(sema_hatalari(dict(cagri, oda="MK-204", tarih="2026-12-18")))
+```
+
+```text
+['(nesne): additionalProperties', 'oda: enum', 'tarih: pattern']
+['(nesne): additionalProperties']
+```
+
+Üç kusur: var olmayan bir oda (`MK-210`, enum dışı), kullanıcının sözcüğüyle
+yazılmış tarih (`cuma`, desen dışı) ve modelin kendi eklediği bir alan
+(`onaylandi: True`). İkinci satırda oda ve tarih düzeltildi, ama
+`additionalProperties: false` uydurulan alanı hâlâ reddediyor. Bu son kusur
+bölümün en önemli noktasına götürüyor. Şemada `onaylandi` diye bir alan
+olsaydı bile modelin oraya `True` yazması bir onay olmazdı. Onay, kullanıcıdan
+gelen ayrı bir olaydır; modelin yazdığı argümanlar onun yerini tutmaz.
+Bunu yazma araçları kısmında kodla göreceğiz.
+
+İki pratik not. `jsonschema`'da `format: "date"` varsayılan olarak yalnızca
+bir etikettir ve denetlenmez; bu yüzden örnekte `pattern` kullanıldı. Desen de
+biçimi denetler, anlamı değil: `2026-02-30` desenden geçer. Tarihin gerçekten
+var olduğunu iş kuralı katmanında denetleyin.
 
 ### Yani şemaları şu sırayla yazın
 
-Bu deneyden bir çalışma sırası çıkıyor; adın ve parametre açıklamasının ayrı
-etkisi ölçülmedi, bu yüzden öğelerin etkisini kendi isteklerinizde ayrı ayrı
-ölçün.
+Bu deneyden ve yukarıdaki ayrımdan bir çalışma sırası çıkıyor. Adın ve
+parametre açıklamasının ayrı etkisi ölçülmedi; öğelerin etkisini kendi
+isteklerinizde ayrı ayrı ölçün.
 
 1. **Sabit ve küçük değer kümelerini enum ile listeleyin.** Bu deneyde etkisi
-   ölçülen değişiklik buydu.
+   ölçülen değişiklik buydu. Mümkünse aynı listeyi yürütmeden önce de
+   doğrulayın.
 2. **Aracı ne zaman kullanılacağına göre adlandırın**, neyi sardığına göre
-   değil. `db_query_orders` yerine `find_orders`.
-3. **Parametre açıklamasını bir eşleme olarak yazın**; kullanıcıların kullandığı
-   kelimelerden API'nizin istediği değere: *butce = ayrılan para*. Serbest metin,
-   tarih ve kimlik gibi listelenemeyen alanlarda açıklamalar ve örnekler
-   gerekir.
-4. **Sonra** araç açıklamasını yazın; adın açık bıraktığı durumlar için — aracın
-   ne için *olmadığı* dâhil; modelin araca yanlışlıkla başvurmasını önleyen
-   kısım budur.
-5. **İsteğe bağlı parametreleri nadir tutun.** Her isteğe bağlı parametre,
-   modelin hiçbir bilgi olmadan vermesi gereken bir karardır ve
-   belgelemediğiniz bir varsayılan, modelin her seferinde farklı yapacağı bir
-   tahmindir.
+   değil: `rooms_db_select` yerine `oda_ara`. Okuma ve yazma araçlarının adı
+   farkı tek başına göstersin.
+3. **Parametre açıklamasını bir eşleme olarak yazın**; kullanıcıların
+   kullandığı kelimelerden API'nizin istediği değere: *butce = ayrılan para*,
+   *MK = Merkez Kütüphane*, *tarih: YYYY-AA-GG, “cuma” gibi göreli günleri
+   bugüne göre çevir*. Serbest metin, tarih ve kimlik gibi listelenemeyen
+   alanlarda açıklamalar ve örnekler gerekir.
+4. **Sonra** araç açıklamasını yazın; adın açık bıraktığı durumlar için. Aracın
+   ne için *olmadığını* da yazın (“Boşluk sormak için kullanma”). Modelin araca
+   yanlışlıkla başvurmasını önleyen kısım budur.
+5. **Bilinmeyen için bir yol bırakın.** Kullanıcının vermediği bir bilgiyi
+   modelin uydurmak zorunda kalmasın: “belli değilse sor” cümlesi ve `null`
+   alabilen bir alan.
+6. **İsteğe bağlı parametreleri nadir tutun.** Her isteğe bağlı parametre,
+   modelin hiçbir bilgi olmadan vermesi gereken bir karardır. Belgelemediğiniz
+   bir varsayılan, modelin her seferinde farklı yapabileceği bir tahmindir.
 
-## Hata mesajları prompt'tur {#sec-arac-tasarimi-hatalar}
+## Bir hata mesajı modele ne söylemeli? {#sec-arac-tasarimi-hatalar}
 
-@sec-ajan-anatomisi'teki döngüde 6 ile işaretlenen satır bir istisnayı
-(exception) bir gözleme çeviriyordu. Bu da hata metnini prompt metnine
-dönüştürür: model onu okur ve sonra ne yapacağına karar verir. Ama hata
-metinleri çoğu zaman böyle yazılmaz, çünkü hata mesajları kayıtları (log) okuyacak
-bir insan için yazılır.
+@sec-ajan-anatomisi'teki asgari döngü, bir aracın fırlattığı istisnayı
+(exception) yakalayıp modele bir gözlem olarak geri veriyordu. Bu, hata
+metnini prompt metnine dönüştürür: model onu okur ve sonra ne yapacağına karar
+verir. Ama hata metinleri çoğu zaman böyle yazılmaz, çünkü hata mesajları
+kayıtları (log) okuyacak bir insan için yazılır.
 
-İddia sınanabilir. Diğer her şeyi sabit tutun ve yalnızca aracın bozulduğunda ne
-döndürdüğünü değiştirin. Her koşulun aynı kusurla karşılaşması için ilk araç
-çağrısı, model ne isterse istesin **koşulsuz** reddediliyor; puanlanan *ikinci*
-çağrı. Hata metnini sabit tutmanın bir yan etkisi var: `butce`'yi doğru gönderen bir
-modele de `'bütçe'`'nin geçersiz olduğu söyleniyor. Bu, dört koşulu
-karşılaştırılabilir tutuyor — amaç da bu. Bu yüzden deney, gerçek bir hatadan
-toparlanmayı değil, modele aynı seçenek bilgisini veren dört metne tepkiyi
-ölçüyor.
+Oda vakasında model “Cuma için oda bak” isteğine yalnızca tarihle `oda_ara`
+çağırırsa araç ne döndürmeli? `"Error"` mu, yoksa
+`EKSIK_ALAN: sube, baslangic, bitis, kisi` mi? İlki modele bir şeyin ters
+gittiğini söyler. İkincisi neyin eksik olduğunu ve bir sonraki adımı (sormayı)
+söyler. Bu farkın ne kadar büyük olabileceği proje görevinde ölçüldü.
 
-```text
-qwen3.5:9b, 60 tasks, first call always rejected, four error styles
-95% intervals are Wilson on n = 60
+### Ölçüldü: dört hata metni, aynı kusur
 
- error style     retried        right field              gave up
- bare          14/60  23.3%   1/60   1.7% [ 0.3,  8.9]  46/60  76.7% [64.6, 85.6]
- traceback      9/60  15.0%   7/60  11.7% [ 5.8, 22.2]  49/60  81.7% [70.1, 89.4]
- vague         22/60  36.7%   2/60   3.3% [ 0.9, 11.4]  38/60  63.3% [50.7, 74.4]
- actionable    60/60 100.0%  60/60 100.0% [94.0,100.0]   0/60   0.0% [ 0.0,  6.0]
-```
-
-Sütunlar: `retried` yeniden deneyen, `right field` doğru alanı bulan, `gave up`
-vazgeçen görevler. Ayrı bir `valid field` (geçerli alan) sütunu gösterilmiyor,
-çünkü dört koşulda da `right field` ile aynıydı: model üç geçerli değerden birini
-üretecek kadar toparlandığında her seferinde doğru olanı üretti. Toparlanma
-burada ya hep ya hiç.
-
-`traceback` satırı tutmuyor: 9 yeniden deneme artı 49 vazgeçme 60 değil 58
-ediyor. O koşulun iki görevi kayıp; yani üç sayısından biri en fazla iki görev
-kadar hatalı. Bu, sessizce düzeltilmek yerine burada işaretleniyor.
-
-Dört hata metni şunlardı:
+İddia sınanabilir. Diğer her şeyi sabit tutun ve yalnızca aracın bozulduğunda
+ne döndürdüğünü değiştirin. Her koşulun aynı kusurla karşılaşması için ilk
+araç çağrısı, model ne isterse istesin **koşulsuz** reddediliyor; puanlanan,
+*ikinci* çağrı. Hata metnini sabit tutmanın bir yan etkisi var: `butce`'yi
+doğru gönderen bir modele de `'bütçe'`'nin geçersiz olduğu söyleniyor. Bu,
+dört koşulu karşılaştırılabilir tutuyor; amaç da bu. Bu yüzden deney, gerçek
+bir hatadan toparlanmayı değil, modele aynı seçenek bilgisini veren dört metne
+tepkiyi ölçüyor. Dört hata metni şunlardı:
 
 ```text
  bare        "Error"
@@ -433,91 +756,163 @@ Dört hata metni şunlardı:
               Gecerli alanlar sunlardir: butce, personel, sure."
 ```
 
+Son metin (actionable: modele nasıl toparlanacağını söyleyen hata) diğer
+üçünden tek bir cümleyle ayrılıyor. Sonuca bakmadan önce iki şeyi tahmin edin.
+Birincisi kolay: hangi metinden sonra model doğru ikinci çağrıyı en sık
+yapar? İkincisi daha zor: seçenekleri listelemeyen üç metinden sonra model en
+sık ne yapar? Yeniden mi dener, yoksa aracı bırakıp veriyi almadan mı cevap
+verir?
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Hata metninden sonra model ne yaptı? Önce tahmin, sonra ölçüm</div>
+```
+
+```{ojs}
+//| echo: false
+viewof toolGuessErrors = Inputs.radio(
+  ["çoğunlukla yeniden dener", "çoğunlukla aracı bırakıp cevap verir", "tahmin etmeden göster"],
+  {label: "tahmin"})
+```
+
+```{ojs}
+//| echo: false
+{
+  const g = toolGuessErrors;
+  const chart = toolBarChart(toolRows.filter(d => d.set === "errors"), [
+      {key: "right",  name: "doğru 2. çağrı", fill: "var(--fig-accent)"},
+      {key: "tried",  name: "yeniden denedi", fill: toolHatch},
+      {key: "gaveUp", name: "vazgeçti",       fill: "var(--fig-rose)"}],
+    {hide: g === null ? ["tried", "gaveUp"] : [],
+     aria: g === null
+       ? "Dört hata metninden sonra doğru ikinci çağrı oranı: çıplak Error yüzde 1,7; stack trace yüzde 11,7; belirsiz ifade yüzde 3,3; actionable hata yüzde 100. Yeniden deneme ve vazgeçme oranları bir tahmin seçilene kadar gizli."
+       : "Dört hata metni, 60 görev. Doğru ikinci çağrı: çıplak Error 1,7; stack trace 11,7; belirsiz 3,3; actionable 100. Yeniden deneme: 23,3; 15,0; 36,7; 100. Vazgeçme: 76,7; 81,7; 63,3; 0 (yüzde)."});
+  const ortak = " Stack trace satırında yeniden deneme ve vazgeçme toplamı 60 değil 58; iki görevin sonucu kayıtta eksik.";
+  const notlar = {
+    "çoğunlukla yeniden dener": "Bu koşuda öyle olmadı. Seçenek listelemeyen üç metinde model çoğunlukla **vazgeçti**: çıplak `Error` sonrası %76,7, stack trace sonrası %81,7, belirsiz ifade sonrası %63,3. Yeniden deneme %15–37 arasında kaldı. Seçenekleri listeleyen metinde vazgeçme hiç görülmedi." + ortak,
+    "çoğunlukla aracı bırakıp cevap verir": "Tahmininiz ölçümle uyuşuyor. Seçenek listelemeyen üç metinde vazgeçme %63,3 ile %81,7 arasında; model veriyi almadan cevap verdi. Seçenekleri listeleyen tek cümle vazgeçmeyi sıfıra, doğru ikinci çağrıyı %100'e taşıdı." + ortak,
+    "tahmin etmeden göster": "Baskın kusur vazgeçmekti: seçenek listelemeyen üç metinde model görevlerin %63,3–81,7'sinde aracı bırakıp veriyi almadan cevap verdi. Seçenekleri listeleyen metinden sonra 60 görevin hepsinde doğru ikinci çağrı geldi." + ortak
+  };
+  const not = g === null
+    ? md`Varsayılan görünüm yalnızca doğru ikinci çağrıyı gösteriyor. Bir tahmin seçtiğinizde yeniden deneme ve vazgeçme çubukları da açılıyor.`
+    : md`${notlar[g]}`;
+  return html`${chart}<div style="font-size:0.88rem">${not}</div>`;
+}
+```
+
+Her çubuk 60 görevin yüzdesi: düz çubuk doğru alanı bulan ikinci çağrıyı,
+çizgili çubuk yeniden deneyen görevleri, kırmızımsı çubuk vazgeçen görevleri
+gösteriyor. Değerler aşağıdaki ölçüm tablosundan alındı.
+:::
+
+Ölçümün kaydı:
+
+```text
+qwen3.5:9b, 60 tasks, first call always rejected, four error styles
+95% intervals are Wilson on n = 60
+
+ error style     retried        right field              gave up
+ bare          14/60  23.3%   1/60   1.7% [ 0.3,  8.9]  46/60  76.7% [64.6, 85.6]
+ traceback      9/60  15.0%   7/60  11.7% [ 5.8, 22.2]  49/60  81.7% [70.1, 89.4]
+ vague         22/60  36.7%   2/60   3.3% [ 0.9, 11.4]  38/60  63.3% [50.7, 74.4]
+ actionable    60/60 100.0%  60/60 100.0% [94.0,100.0]   0/60   0.0% [ 0.0,  6.0]
+```
+
+Sütunlar: `retried` yeniden deneyen, `right field` doğru alanı bulan,
+`gave up` vazgeçen görevler. Ayrı bir `valid field` (geçerli alan) sütunu
+gösterilmiyor, çünkü dört koşulda da `right field` ile aynıydı: model üç
+geçerli değerden birini üretecek kadar toparlandığında her seferinde doğru
+olanı üretti. Toparlanma burada ya hep ya hiç.
+
+`traceback` satırı tutmuyor: 9 yeniden deneme artı 49 vazgeçme 60 değil 58
+ediyor. O koşulun iki görevi kayıp; yani üç sayısından biri en fazla iki görev
+kadar hatalı. Bu, sessizce düzeltilmek yerine burada işaretleniyor.
+
 O %100'ün kapsamını belirtelim: bu model ve 60 istek için, geçerli üç alanın
-listelendiği actionable hata metninden (modele nasıl toparlanacağını söyleyen
-hata) sonra 60/60 doğru ikinci çağrı gözlendi.
+listelendiği actionable hata metninden sonra 60/60 doğru ikinci çağrı
+gözlendi.
 
-[Bu koşuda tek bir cümle, doğru ikinci çağrıyı %1,7'den %100'e taşıdı.]{.hl} Sistem prompt'u ve
-model değişmedi; tek fark, aracın hata durumunda döndürdüğü metindi. Bu, bu
-alt bölümün tezine bir istisna değil, tezin ta kendisi: aracın döndürdüğü o metin,
-prompt yazarının değil araç yazarının yazdığı bir prompt'tur.
+[Bu koşuda tek bir cümle, doğru ikinci çağrıyı %1,7'den %100'e taşıdı.]{.hl}
+Sistem prompt'u ve model değişmedi; tek fark, aracın hata durumunda döndürdüğü
+metindi. Aracın döndürdüğü o metin, prompt yazarının değil araç yazarının
+yazdığı bir prompt'tur.
 
-O tablodaki üç şey ayrıca önemli.
+Tablodaki üç şey ayrıca önemli.
 
-**Stack trace (yığın izi) dördün en kötüsü değil, en ilginci.** Ayrıca kimse özel bir hata
-mesajı yazmadıysa araçlarınızın bugün döndürdüğü şeye en yakın olan da bu: ham
-bir istisna. (@sec-ajan-anatomisi'teki döngü `ERROR: {e}` döndürür; bu hatada
-bu yalnızca `ERROR: 'bütçe'` olur — stack trace'in son satırı, aynı eksik
-yarıyla.) Yeniden denemeyi en seyrek o üretti — çıplak bir `"Error"`'ın
-%23,3'üne karşı %15,0 — ama ürettiği denemeler çoğunlukla işe yarayanlardı: **9
-denemesinin 7'si doğru alanı buldu; çıplak hatanın 14 denemesinin 1'i, belirsiz
-olanın 22 denemesinin 2'si**. Bu oranları betimleyici olarak okuyun: hangi
-isteklerin yeniden denendiği hata mesajına bağlıydı. Dolayısıyla yeniden deneyen
-üç altküme kendi kendini seçmiş gruplar; eşit zorlukta olmaları gerekmiyor ve
-koşullu oranlar üzerinde yapılacak her test bu sorunu devralır. Sağlam kalan
-karşılaştırma, 60 isteğin tamamı üzerinde yapılan eşleştirilmiş
-karşılaştırmadır. Bir stack trace *neyin başarısız olduğunu* söyler — `KeyError:
-'bütçe'` sorunlu değeri adlandırır — ama *neyin işe yarayacağı* hakkında hiçbir
-şey söylemez; yani yarısı yazılmış bir hata mesajıdır. Buradaki örüntü bu
-okumayla uyumlu: modeli daha seyrek harekete geçirmiş, geçirdiğinde yol
-göstermiş görünüyor. Ama bunu bir bulgu değil bir hipotez olarak okuyun.
+**Bu deneyde baskın kusur döngüye girmek değil, vazgeçmekti.** Dört biçimden
+üçü vakaların çoğunda vazgeçmeyle sonuçlandı: model araç çağırmayı bıraktı ve
+veriyi almadan cevap verdi. Bu, en azından kendini transkriptte belli eden bir
+yeniden deneme döngüsünden daha kötüdür. @sec-ajan-anatomisi bunun tersi olan
+kusuru, durmak bilmeyen bir ajanı bulmuştu. Burada aynı mimari *devam etmiyor*
+ve fark yaratan, hata metnindeki tek bir cümleydi.
 
-Çünkü 60 isteğin tamamı üzerindeki karşılaştırma bu hipotezi doğrulamıyor.
-Yeniden deneme ve vazgeçme aynı madalyonun iki yüzü (bir görev ya yeniden
-denenir ya bırakılır), dolayısıyla "en az yeniden deneme" ile "en çok vazgeçme"
-aynı karşılaştırmadır (`traceback` satırındaki iki eksik görev dışında).
-Çıplak `"Error"`'a karşı fark yeniden denemede 14'e karşı 9, vazgeçmede 46'ya
-karşı 49 görev; vazgeçme aralıkları [64,6; 85,6] ve [70,1; 89,4]. Aynı 60
-istekte doğru test eşleştirilmiş testtir ve en elverişli eşleşmede bile —
-değişen isteklerin hepsi aynı yöndeyse — kesin McNemar yeniden denemede
-$p \approx 0{,}06$, vazgeçmede $p = 0{,}25$ verir. Doğru alandaki 7'ye karşı 1
-fark da sınırda: eşleşmeye bağlı olarak $p$ 0,03 ile 0,07 arasında. Doğru ifade
-"etkiler eşit" değil, "bu kayıttan ayırt edilemedi". Dört satırın kesin biçimde *ayırdığı*
-şey, actionable hata metninin diğer üçünden farkı.
-
-Bu sonuç @huang2024large ile uyumlu ve onu tamamlıyor. Huang vd., modellerin
-kendi akıl yürütmelerini *içsel* geri bildirimle (dışarıdan yeni bilgi gelmeden)
-güvenilir biçimde düzeltemediğini buldu — "tekrar dene" demek işe yaramıyor. Bu
-deneyin eklediği, sınırın nerede olduğu: aynı model, hiçbir içerik taşımayan
-geri bildirimden sonra vakaların %1,7'sinde, cevap kümesini adlandıran geri
-bildirimden sonra ise %100'ünde doğru ikinci çağrıyı yapıyor. Doğru
-seçenekleri açıkça listeleyen hata diğer üç biçimden çok daha iyi sonuç verdi;
-geri bildirimin bilgi içermesi olası bir açıklama.
-
-**Bu deneyde baskın kusur döngüye girmek değil vazgeçmekti.** Dört biçimden üçü vakaların
-çoğunda vazgeçmeyle sonuçlandı: model araç çağırmayı bıraktı ve veriyi almadan
-cevap verdi. Bu, en azından kendini transkriptte belli eden bir yeniden deneme
-döngüsünden daha kötüdür. @sec-ajan-anatomisi bunun tersi olan kusuru, durmak
-bilmeyen bir ajanı bulmuştu; burada aynı mimari *devam etmiyor* ve fark yaratan,
-hata metnindeki tek bir cümleydi.
-
-**"Geçersiz" demek, hiç yoktan pek farklı değildir.** `vague` (belirsiz) biçim
+**“Geçersiz” demek, hiç yoktan pek farklı değildir.** `vague` (belirsiz) biçim
 sorunu sözcüklerle adlandırıyor, yine de model vakaların yalnızca %3,3'ünde
 toparlandı (çıplak hatada %1,7; bu fark ayırt edilemeyecek kadar küçük). İşe
-yarayan, bir şeyin yanlış olduğunu söylemek değil; neyin doğru olacağını
-söylemektir.
+yarayan, bir şeyin yanlış olduğunu söylemek değil, neyin doğru olacağını
+söylemek.
+
+**Stack trace (yığın izi) dördün en ilginci.** Kimse özel bir
+hata mesajı yazmadıysa araçlarınızın bugün döndürdüğü şeye en yakın olan da bu:
+ham bir istisna. (@sec-ajan-anatomisi'teki döngü `ERROR: {e}` döndürür; bu
+hatada bu yalnızca `ERROR: 'bütçe'` olur, yani stack trace'in son satırı, aynı
+eksik yarıyla.) Yeniden denemeyi en seyrek o üretti: çıplak bir `"Error"`'ın
+%23,3'üne karşı %15,0. Ama ürettiği denemeler çoğunlukla işe yarayanlardı:
+**9 denemesinin 7'si doğru alanı buldu; çıplak hatanın 14 denemesinin 1'i,
+belirsiz olanın 22 denemesinin 2'si**. Bir stack trace *neyin başarısız
+olduğunu* söyler (`KeyError: 'bütçe'` sorunlu değeri adlandırır) ama *neyin
+işe yarayacağı* hakkında hiçbir şey söylemez; yarısı yazılmış bir hata
+mesajıdır. Bu örüntü, modeli daha seyrek harekete geçirip geçirdiğinde yol
+gösterdiği okumasıyla uyumlu. Ama bunu bir hipotez olarak okuyun; nedeni
+aşağıdaki kutuda.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: stack trace farkı neden ayırt edilemiyor?
+
+Koşullu oranları (9 denemenin 7'si gibi) betimleyici olarak okuyun. Hangi
+isteklerin yeniden denendiği hata mesajına bağlıydı; dolayısıyla yeniden
+deneyen üç alt küme kendi kendini seçmiş gruplardır. Eşit zorlukta olmaları
+gerekmiyor ve koşullu oranlar üzerinde yapılacak her test bu sorunu devralır.
+Sağlam kalan karşılaştırma, 60 isteğin tamamı üzerinde yapılan eşleştirilmiş
+karşılaştırmadır.
+
+O karşılaştırma hipotezi doğrulamıyor. Yeniden deneme ve vazgeçme aynı
+madalyonun iki yüzü (bir görev ya yeniden denenir ya bırakılır); dolayısıyla
+“en az yeniden deneme” ile “en çok vazgeçme” aynı karşılaştırmadır
+(`traceback` satırındaki iki eksik görev dışında). Çıplak `"Error"`'a karşı
+fark yeniden denemede 14'e karşı 9, vazgeçmede 46'ya karşı 49 görev; vazgeçme
+aralıkları [64,6; 85,6] ve [70,1; 89,4]. Aynı 60 istekte doğru test
+eşleştirilmiş testtir. En elverişli eşleşmede bile (değişen isteklerin hepsi
+aynı yöndeyse) kesin McNemar yeniden denemede $p \approx 0{,}06$, vazgeçmede
+$p = 0{,}25$ verir. Doğru alandaki 7'ye karşı 1 fark da sınırda: eşleşmeye
+bağlı olarak $p$ 0,03 ile 0,07 arasında. Doğru ifade “etkiler eşit” değil,
+“bu kayıttan ayırt edilemedi”. Dört satırın kesin biçimde *ayırdığı* şey,
+actionable hata metninin diğer üçünden farkı.
+:::
+
+Bu sonuç @huang2024large ile uyumlu ve onu tamamlıyor. Huang ve
+arkadaşları, modellerin kendi akıl yürütmelerini *içsel* geri bildirimle
+(dışarıdan yeni bilgi gelmeden) güvenilir biçimde düzeltemediğini buldu;
+“tekrar dene” demek işe yaramıyor. Bu deneyin eklediği, sınırın nerede olduğu:
+aynı model, hiçbir içerik taşımayan geri bildirimden sonra vakaların %1,7'sinde,
+cevap kümesini adlandıran geri bildirimden sonra ise %100'ünde doğru ikinci
+çağrıyı yapıyor. Geri bildirimin dışarıdan bilgi taşıması olası bir açıklama.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Hata metnini sabit tutunca her koşuldaki hata, modelin gerçekte gönderdiğiyle
-  gerçek bir hataya göre biraz daha az örtüşüyor; değeri alıntılayan stack
-  trace (yığın izi; tablodaki `traceback` satırı) koşulu bundan en çok
-  etkileniyor.
+- Hata metnini sabit tutunca her koşuldaki hata, modelin gerçekte
+  gönderdiğiyle gerçek bir hataya göre biraz daha az örtüşüyor; değeri
+  alıntılayan `traceback` koşulu bundan en çok etkileniyor.
 - Gerçek bir hatadan toparlanmayı değerlendirmek için yalnızca geçersiz
   çağrılarda hata döndüren ayrı bir koşul gerekir.
-- `traceback` satırının iki eksik görevi madde düzeyindeki kayıtlarla çözülene
-  kadar bu satır için kesin bir p değeri vermiyoruz; ona dayanan her
-  karşılaştırmayı bu belirsizlikle birlikte okuyun. Verilen McNemar değerleri o
-  iki görevi bir yana bırakıyor; iki sonuç tamamlanana kadar çıplak hatayla
-  güvenilir bir eşleştirilmiş karşılaştırma yapılamaz ve gözlenen farklar küçük.
-- Kısa seçenek listesi bu görevde güçlü bir ipucu; başka bir model, daha geniş
+- `traceback` satırının iki eksik görevi madde düzeyindeki kayıtlarla
+  çözülene kadar bu satır için kesin bir p değeri vermiyoruz. Verilen McNemar
+  değerleri o iki görevi bir yana bırakıyor.
+- Kısa seçenek listesi bu görevde güçlü bir ipucu. Başka bir model, daha geniş
   bir enum ya da gerçek hata koşulunda actionable hatanın %100'ü garanti
-  değildir.
-- Ölçülen şey bir toparlanma talimatının *varlığı*, onun nasıl ölçeklendiği
-  değil. İlginç olan sınanmamış durum, yalnızca en yakın birkaçını
-  sunabileceğiniz iki yüz elemanlı bir küme — aynı sıçramayı varsaymadan önce
-  onu kendi aracınızda ölçün.
+  değildir. İlginç olan sınanmamış durum, yalnızca en yakın birkaçını
+  sunabileceğiniz iki yüz elemanlı bir küme.
 - Actionable hatanın üstünlüğünün dış bilgiden mi, biçimden mi, önceki şemayla
   etkileşimden mi geldiği ayrı koşullarla ayrıştırılmadı.
 :::
@@ -528,132 +923,179 @@ Bir modelin kullanabileceği bir hata mesajının üç parçası vardır ve öne
 sonuncusudur:
 
 ```text
-  1. ne bozuldu        'bütçe' geçerli bir alan değil
+  1. ne bozuldu        'Hukuk' geçerli bir şube değil
   2. neden             (isteğe bağlı; çoğu zaman gereksiz)
-  3. ne işe yarardı    geçerli alanlar: butce, personel, sure
+  3. ne işe yarardı    geçerli şubeler: MK (Merkez), MF (Mühendislik)
 ```
 
-Üçüncü kısmı yazın, gerisi isteğe bağlı. Onu atlarsanız bir hata mesajı değil,
-bir log satırı yazmış olursunuz.
+Üçüncü kısmı yazın, gerisi isteğe bağlı. Onu atlarsanız yazdığınız şey bir hata
+mesajı olmaz, bir log satırı olur. Ham istisnayı modele ya da kullanıcıya
+döndürmeyin: yakalayın, çevirin ve ayrıntıyı korunan bir günlükte tutun.
 
-Araçlarınıza baştan yerleştirmeniz gereken iki sonuç:
+### Hata türüne göre yanıt
 
-- **Hata metni önce hata sınıfını belirtsin.** Geçersiz bir enum değerinde
-  geçerli seçenekleri listeleyin — küme çok büyükse en yakın birkaçını (`butce'yi
-  mi kastettiniz?`); geçici bir arızada yeniden deneme koşulunu; yetki hatasında
-  ise güvenli bir ret gerekçesini verin. Yetki, kota ya da gizli kayıt
-  durumlarında değer listesi gereksiz ya da bilgi sızdırıcı olabilir.
-- **Ham istisnayı modele ya da kullanıcıya döndürmeyin.** Yakalayın, çevirin ve
-  ayrıntıyı korunan bir günlükte tutun. Bu deneyde en büyük iyileşme, çevrilmiş
-  ve seçenekleri listeleyen hata metniyle görüldü.
+“Ne işe yarardı” her hata türünde başka bir şeydir. Oda vakasının iki aracı
+için olası hata dönüşleri ve her birinde modelin güvenli sonraki adımı:
 
-Bu bölümün iki önerisini — sınırda açık takma adlarla kanonikleştirme ve hatayı
-çevirme — birleştiren küçük bir sarmalayıcı şöyle görünür (`RECORDS` deneydeki
-gibi uydurma bir kayıt tablosu; `yetkili_mi` uygulamanızın yetki kontrolü):
+| hata | araç | ne oldu | yanıtta ne olmalı | modelin güvenli sonraki adımı |
+|:--|:--|:--|:--|:--|
+| `EKSIK_ALAN` | `oda_ara` | şube, saat ya da kişi verilmedi | eksik alanların adları | kullanıcıya sormak; değer uydurmamak |
+| `GECERSIZ_DEGER` | ikisi | API'nin tanımadığı değer (`Hukuk`, `MK-210`, `cuma`) | geçerli seçenekler ya da biçim | doğru değeri seçmek ya da sormak |
+| `ONAY_GEREKLI` | `oda_ayir` | onay kaydı yok | onaylanacak oda, tarih ve saat | bunları kullanıcıya gösterip onay istemek |
+| `GECERSIZ_SAAT` | `oda_ayir` | süre 3 saati aşıyor ya da bitiş başlangıçtan önce | kural ve izin verilen aralık | aralığı kullanıcıyla düzeltmek |
+| `CAKISMA` | `oda_ayir` | oda o saatte dolu | yeniden arama önerisi; odayı kimin ayırdığı *değil* | `oda_ara` ile başka oda ya da saat aramak; aynı çağrıyı tekrarlamamak |
+| `ZAMAN_ASIMI` | `oda_ayir` | yazmanın sonucu bilinmiyor | “sonuç belirsiz” ve aynı `istek_kimligi` ile yeniden deneme talimatı | aynı anahtarla yeniden denemek; “ayrıldı” ya da “ayrılamadı” dememek |
+
+: Oda vakasında hata dönüşleri (temsilî). `CAKISMA`, `GECERSIZ_SAAT` ve `ZAMAN_ASIMI` ortak vakanın tanımında; diğer üçü bu bölümde eklendi {tbl-colwidths="[15,11,22,24,28]"}
+
+Tablonun iki satırı yeniden denemenin her zaman doğru olmadığını gösteriyor.
+`CAKISMA`'dan sonra aynı çağrıyı tekrarlamak işe yaramaz; oda hâlâ doludur.
+`ZAMAN_ASIMI`'ndan sonra ise yeniden denemek gerekir, ama yalnızca aynı
+`istek_kimligi` ile. Yoksa ilk çağrı aslında yazılmışsa ikinci bir rezervasyon
+oluşur. Bu ayrımı yazma araçları kısmında kodla göreceğiz.
+
+Yetki ve gizlilik hatalarında değer listesi gereksiz ya da bilgi sızdırıcı
+olabilir. `CAKISMA` odayı başka bir öğrencinin ayırdığını söyleyebilir ama o
+öğrencinin adını söylememeli. `rezervasyon_sorgula` da başkasına ait bir kaydı
+ve hiç olmayan bir kaydı aynı mesajla yanıtlamalı; yoksa hata mesajı
+kimlik taramaya açık bir kapı olur.
+
+### Kısa uygulama: hata sözleşmesini deneyin
+
+Aşağıdaki `oda_ara` temsilî bir uygulama: eksik alanda `EKSIK_ALAN`,
+tanımadığı şubede geçerli seçenekleri döndürüyor; kullanıcının şube adını
+açık bir tabloyla API'nin koduna çeviriyor. Türkçe büyük harfi
+`str.translate` ile küçültüyor, çünkü `"MÜHENDİSLİK".lower()` sözlükte
+bulunmayan `'mühendi̇sli̇k'` dizgisini verir. Çalıştırmadan önce tahmin edin:
+son çağrı hata mı döndürür, yoksa boş bir liste mi?
 
 ```python
-import unicodedata
+# Temsilî veri: Bölüm 23–30'un ortak oda vakası; gerçek bir sistem değildir.
+ODALAR = {"MK-201": ("MK", 2), "MK-204": ("MK", 4),
+          "MF-12": ("MF", 2), "MF-15": ("MF", 6)}          # oda: (şube, kapasite)
+DOLU = {"MK-201": [("2026-12-18", "13:00", "15:00")]}      # mevcut kayıtlar
+SUBELER = {"mk": "MK", "merkez": "MK", "merkez kütüphane": "MK",
+           "mf": "MF", "mühendislik": "MF"}                # kullanıcı dili -> API dili
+TR_KUCUK = str.maketrans("İI", "iı")      # str.lower() Türkçe İ/I kuralını bilmez
+ZORUNLU = ("sube", "tarih", "baslangic", "bitis", "kisi")
 
-RECORDS = {"ZRG-14": {"butce": 1_200_000, "personel": 14, "sure": 18}}
-ALANLAR = ("butce", "personel", "sure")
-TAKMA_ADLAR = {"butce": "butce", "bütçe": "butce", "personel": "personel",
-               "sure": "sure", "süre": "sure"}   # yalnızca sabit alan için
+def oda_ara(**a):
+    eksik = [alan for alan in ZORUNLU if a.get(alan) in (None, "")]
+    if eksik:                                   # tahmin ettirme, sordur
+        return {"hata": "EKSIK_ALAN", "alanlar": eksik}
+    sube = SUBELER.get(a["sube"].translate(TR_KUCUK).lower().strip())
+    if sube is None:                            # neyin geçerli olduğunu söyle
+        return {"hata": "GECERSIZ_DEGER", "alan": "sube", "gecerli": ["MK", "MF"]}
+    def bos(oda):
+        return not any(t == a["tarih"] and b < a["bitis"] and a["baslangic"] < s
+                       for t, b, s in DOLU.get(oda, []))
+    uygun = [oda for oda, (s, kap) in ODALAR.items()
+             if s == sube and kap >= a["kisi"] and bos(oda)]
+    return {"sube": sube, "tarih": a["tarih"], "uygun_odalar": uygun}
 
-def veri_getir(kullanici, proje: str, alan: str) -> str:
-    # önce yetki: bulunamayan ve yetkisiz projeye aynı güvenli mesaj
-    if proje not in RECORDS or not yetkili_mi(kullanici, proje):
-        return "HATA: bu proje bulunamadı ya da erişim izniniz yok."
-    kanonik = TAKMA_ADLAR.get(unicodedata.normalize("NFC", alan).strip())
-    if kanonik is None:            # ham istisnayı modele göndermeyin; çevirin
-        return (f"HATA: '{alan}' geçerli bir alan değil. "
-                f"Geçerli alanlar şunlardır: {', '.join(ALANLAR)}.")
-    return str(RECORDS[proje][kanonik])
+saat = {"tarih": "2026-12-18", "baslangic": "14:00", "bitis": "16:00"}
+print(oda_ara(tarih="2026-12-18"))
+print(oda_ara(sube="MERKEZ", kisi=2, **saat))
+print(oda_ara(sube="MÜHENDİSLİK", kisi=2, **saat))
+print(oda_ara(sube="Hukuk", kisi=2, **saat))
+print(oda_ara(sube="MF", kisi=8, **saat))
 ```
 
-Burada yetkili bir kullanıcı için `veri_getir(kullanici, "ZRG-14", "bütçe")` hata
-değil `1200000` döndürür; `"takvim"` ise deneydeki actionable hata metninin
-karşılığını döndürür. Proje listesi hata mesajında verilmiyor: erişim izni olmayan proje
-kimliklerini sızdırabilir; "mevcut projeler" listesini ancak açıkça yetkili bir
-keşif aracında gösterin. Takma ad tablosu genel bir diakritik katlama değil,
-yalnızca sabit alan için açık bir eşleme; böylece yeni alanlar eklendiğinde
-çakışma olmaz.
+```text
+{'hata': 'EKSIK_ALAN', 'alanlar': ['sube', 'baslangic', 'bitis', 'kisi']}
+{'sube': 'MK', 'tarih': '2026-12-18', 'uygun_odalar': ['MK-204']}
+{'sube': 'MF', 'tarih': '2026-12-18', 'uygun_odalar': ['MF-12', 'MF-15']}
+{'hata': 'GECERSIZ_DEGER', 'alan': 'sube', 'gecerli': ['MK', 'MF']}
+{'sube': 'MF', 'tarih': '2026-12-18', 'uygun_odalar': []}
+```
 
-## Bir aracın döndürdüğü şey tasarımının parçasıdır {#sec-arac-tasarimi-sonuclar}
+Satır satır okuyalım. İlk çağrı, açılıştaki isteğin doğrudan karşılığı: yalnızca
+tarih var, araç neyin eksik olduğunu söylüyor ve ajan bir sonraki adımda
+sormalı. İkincide kullanıcının `MERKEZ` sözcüğü `MK`'ye çevrildi; `MK-201`
+13.00–15.00 arasında dolu olduğu için yalnızca `MK-204` döndü. Üçüncüde
+Türkçe `İ` doğru küçültüldü ve eşleşme buldu. Dördüncü bir hatadır ve geçerli
+seçenekleri söylüyor. Son çağrı hata değildir: arama geçerli, sekiz kişilik
+uygun oda yok. Boş sonuç ile eksik alan farklı yanıtlar gerektirir; ilki
+“bulunamadı” demeyi, ikincisi sormayı. Hiçbir çağrı rezervasyon oluşturmuyor.
+
+## Bir araç ne döndürmeli? {#sec-arac-tasarimi-sonuclar}
 
 Asgari döngüde bir aracın dönüş değeri mesaj listesine eklenir ve sonraki model
 turlarında kullanılabilir; @sec-ajan-anatomisi'ün gösterdiği gibi bu liste,
-modelin gördüğü koşu bağlamıdır. Yani bir dönüş değeri yalnızca çıktı değildir —
+modelin gördüğü koşu bağlamıdır. Yani bir dönüş değeri yalnızca çıktı değildir;
 sonraki adımların okuyacağı ve bedelini ödeyeceği bağlama yapılan bir yazma
-işlemidir.
+işlemidir. Buradan dört kural çıkıyor. İnsanlar düşünülerek yazılmış araçlar
+bunları düzenli olarak çiğniyor.
 
-Buradan üç kural çıkıyor; öncelikle insanlar düşünülerek yazılmış araçlar üçünü
-de düzenli olarak çiğniyor.
-
-**50.000 token döndüren bir araç, bağlam bütçesinin büyük bir kısmını tek bir
-çağrıda harcamıştır.** Bunun ajanı bozup bozmadığı bütçeye ve göreve bağlı —
-50.000 token küçük bir bağlam penceresinin çoğu, milyon token'lık bir pencerenin
-ise %5'idir ve sonraki her çağrıda yeniden gönderilir — ama bedel iki durumda da
-aynı türdendir: sonraki adımların ihtiyaç duyacağı bağlam alanı harcanır, önceki
-gözlemler modelin onları daha az iyi kullandığı ortaya doğru itilir
-(kanıtı @sec-baglam-muhendisligi tartışıyor) ve kalan her model çağrısı daha pahalıya
-gelir. *Görevin* ihtiyaç duyduğunu döndürün: bütün kaydı değil üç alanı;
-bütün tabloyu değil eşleşen satırları.
+**Görevin ihtiyaç duyduğunu döndürün.** “Cuma için oda bak” isteğine yararlı en
+küçük yanıt, uygun odaların kodu, şubesi ve kapasitesidir. O günün bütün
+takvimi, diğer rezervasyonların saatleri ve kimin ayırdığı gereksizdir.
+Büyüklüğün de bir bedeli var: 50.000 token döndüren bir araç, bağlam
+bütçesinin büyük bir kısmını tek bir çağrıda harcamıştır. Bunun ajanı bozup
+bozmadığı bütçeye ve göreve bağlı. 50.000 token küçük bir bağlam penceresinin
+çoğu, milyon token'lık bir pencerenin ise %5'idir ve sonraki her çağrıda
+yeniden gönderilir. Bedel iki durumda da aynı türdendir: sonraki adımların
+ihtiyaç duyacağı alan harcanır, önceki gözlemler modelin onları daha az iyi
+kullandığı ortaya doğru itilir (kanıtı @sec-baglam-muhendisligi tartışıyor) ve
+kalan her model çağrısı daha pahalıya gelir. Bütün kaydı değil üç alanı,
+bütün tabloyu değil eşleşen satırları döndürün.
 
 **Sayfalayın ve bunu sonuçta söyleyin.** Toplam eşleşme sayısını, gösterilen
-aralığı ve bir devam işaretini verin: `"247 eşleşmenin 1–10'u gösteriliyor;
-devamı için cursor=... ile yeniden çağırın"`. Değişen listelerde `offset=10`
+aralığı ve bir devam işaretini verin: `"14 uygun odanın 1–5'i gösteriliyor;
+devamı için cursor=... ile yeniden çağırın"`. Değişen listelerde `offset=5`
 satır atlayabilir; kararlı bir cursor ya da snapshot kullanın. Sonucu sessizce
-on satıra kırpan bir araç ise yalan söyler ve modelin bunu anlamasının hiçbir
+beş satıra kırpan bir araç ise yanıltır ve modelin bunu anlamasının hiçbir
 yolu yoktur.
 
-**Ham biçim kullanılamaz olduğunda araç tarafında özetleyin.** 40 sayfalık bir
-PDF'i saran bir araç 40 sayfa döndürmemeli. Aracın ne döndüreceği, ajanın ne
-işe yaradığına dair bir tasarım kararıdır; bu kararı aracın içinde vermek, onu
-aracı kullanan her prompt'a ayrı ayrı yazma zorunluluğunu ortadan kaldırır.
-Özetin yanında kaynak kimliğini ve gerekirse tam kayda yetkili bir erişim yolunu
-bırakın; özet, kullanıcının ihtiyaç duyduğu kanıtı saklamamalı.
+**Ham biçim kullanılamaz olduğunda araç tarafında özetleyin.** Kırk sayfalık
+kütüphane yönetmeliğini saran bir araç kırk sayfa döndürmemeli. Aracın ne
+döndüreceği, ajanın ne işe yaradığına dair bir tasarım kararıdır. Bu kararı
+aracın içinde vermek, onu aracı kullanan her prompt'a ayrı ayrı yazma
+zorunluluğunu ortadan kaldırır. Özetin yanında kaynak kimliğini ve gerekirse
+tam metne yetkili bir erişim yolunu bırakın; özet, kullanıcının ihtiyaç duyduğu
+kanıtı saklamamalı.
 
 **Bir aracın asla döndürmemesi gereken şeyler de var.** Bir aracın döndürdüğü
 her şeyi model okur ve çoğu üründe bu metin kullanıcının önüne de çıkabilir.
-Dolayısıyla bir araç sırları — API anahtarlarını, parolaları, erişim
-token'larını, iç bağlantı bilgilerini (connection string) — asla döndürmez; o anki kullanıcının
-görmeye yetkili olmadığı kayıtları da döndürmez. Yetki filtrelemesini metin
-transkripte ulaşmadan *aracın içinde* yapın; sırları hiçbir modele ya da görünür
-günlük alanına göndermeyin — günlükler, kullanıcı arayüzü ve başka araç
-zincirleri de veri sızdırabilir. Ters yön de önemli: bir aracın dışarıdan
-getirdiği metin — bir web sayfası, bir e-posta, bir destek talebi (ticket) —
-talimat değil veridir ve model bu ikisini güvenilir biçimde ayırt edemez.
-@sec-ajan-guvenligi bunu *dolaylı prompt enjeksiyonu* olarak ele alıyor. Araç
-yazarı getirilen metni kaynağı ve güven düzeyiyle işaretlemeli ve onu asla
-sistemin kendi sözü gibi sunmamalı; ama bu işaret bir güvenlik sınırı değildir —
-yan etkili araçlarda yetki denetimini ayrıca uygulayın.
+Dolayısıyla bir araç sırları (API anahtarları, parolalar, erişim token'ları,
+iç bağlantı bilgileri) asla döndürmez. O anki kullanıcının görmeye yetkili
+olmadığı kayıtları da döndürmez: `oda_ara` başka öğrencilerin adlarını
+getirmez. Yetki filtrelemesini metin transkripte ulaşmadan *aracın içinde*
+yapın. Günlükler, kullanıcı arayüzü ve başka araç zincirleri de veri
+sızdırabilir. Ters yön de önemli: bir aracın dışarıdan getirdiği metin (bir
+web sayfası, bir e-posta, bir destek talebi) talimat değil veridir ve model bu
+ikisini güvenilir biçimde ayırt edemez. @sec-ajan-guvenligi bunu *dolaylı
+prompt enjeksiyonu* olarak ele alıyor. Araç yazarı getirilen metni kaynağı ve
+güven düzeyiyle işaretlemeli, onu asla sistemin kendi sözü gibi sunmamalı. Ama
+bu işaret bir güvenlik sınırı değildir; yan etkili araçlarda yetki denetimini
+ayrıca uygulayın.
 
-### Eylemler, aramalardan farklı semantik ister
+### Yazma araçları: onay, yeniden deneme ve doğrulama
 
 Yukarıdakilerin hepsi okumakla ilgili. *Eylem yapan* araçların üç özelliğe
 ihtiyacı var ve bunları eklemenin en ucuz zamanı ilk olaydan öncedir. Bu
-özellikler asıl olarak yan etkisi olan araçlar için önemlidir; tablodan sonraki
-iki istisna, bir aracın "salt okunur" olmasının onları atlamak için neden her
-zaman yetmediğini gösteriyor.
+özellikler asıl olarak yan etkisi olan araçlar için önemlidir.
 
 | özellik | bir ajanın buna neden özellikle ihtiyacı var |
 |:--|:--|
-| **Idempotent** (aynı istek tekrarlandığında ek etki oluşturmayan) | aynı çağrı iki kez gelecektir. Eylem aslında başarıyla tamamlandıktan sonra dolan bir zaman aşımı, adım sınırına takıldıktan sonra yeniden başlatılan bir çalıştırma ya da sonucu görmemiş bir model ikinci bir çağrı üretir. "Faturayı oluştur" isteği iki kez gelirse ikinci bir fatura oluşmamalı |
-| **Dry run kipi** (değişikliği uygulamadan etkisini gösteren deneme) | değişiklik uygulanmadan önce etkisini ajana ya da size gösterir. Arayüzde doğrudan yer alan (birinci sınıf) bir `dry_run: true` parametresi, prompt talimatından daha güvenilir bir denetimdir |
-| **Onay kapılı** (insan onayı gerektiren) | bazı eylemler yalnızca modelin sözüyle hiç yürütülmemeli. O kapı prompt'ta değil çalışma zamanında durur — konu @sec-korkuluklar'de başlı başına bir bölüm olur |
+| **Idempotent** (aynı istek tekrarlandığında ek etki oluşturmayan) | aynı çağrı iki kez gelecektir. Eylem başarıyla tamamlandıktan sonra dolan bir zaman aşımı, adım sınırına takıldıktan sonra yeniden başlatılan bir çalıştırma ya da sonucu görmemiş bir model ikinci bir çağrı üretir. `oda_ayir` iki kez gelirse ikinci bir rezervasyon oluşmamalı |
+| **Dry run kipi** (değişikliği uygulamadan etkisini gösteren deneme) | değişiklik uygulanmadan önce etkisini ajana ya da kullanıcıya gösterir: süre kuralına uyuyor mu, oda o saatte boş mu? Arayüzde doğrudan yer alan bir `dry_run: true` parametresi, prompt talimatından daha güvenilir bir denetimdir |
+| **Onay kapılı** (insan onayı gerektiren) | bazı eylemler yalnızca modelin sözüyle hiç yürütülmemeli. O kapı prompt'ta değil çalışma zamanında durur; konu @sec-korkuluklar'de başlı başına bir bölüm olur |
 
-: Yazma işlemi yapan bir aracın ihtiyaç duyabileceği üç özellik: idempotency ve yetki sınırını tasarlayın, dry run ile onayı işlem tutarına, geri alınabilirliğe ve kullanıcı beklentisine göre ekleyin {tbl-colwidths="[26,74]"}
+: Yazma işlemi yapan bir aracın ihtiyaç duyabileceği üç özellik: idempotency ve yetki sınırını her zaman tasarlayın; dry run ve onayı işlemin geri alınabilirliğine, hata maliyetine ve kullanıcı beklentisine göre ekleyin {tbl-colwidths="[26,74]"}
 
 İlk satırdaki özelliğin bilinmesi gereken bir adı var:
 [**idempotency**](#gloss-idempotency){#term-idempotency .term-ref}. Bir
 çağrıyı iki kez yapmak bir kez yapmakla aynı etkiyi doğuruyorsa çağrı
-idempotent'tir. Okumalar doğası gereği idempotent'tir; "durumu *ödendi* yap"
-da öyledir; "bakiyeye 100 TL ekle" değildir. Yazma işlemi yapan bir çağrıyı
-idempotent kılmanın standart yolu bir *idempotency anahtarıdır*: çalışma zamanı
-her **mantıksal eylem** için bir anahtar üretir ve aynı eylemin bütün yeniden
-denemelerinde aynı anahtarı kullanır (her denemede yeni bir anahtar iki eylem
-doğurur); araç da anahtarı istek parametreleriyle atomik olarak eşler ve
-tekrarda eylemi yeniden yapmak yerine önceki sonucu döndürür.
+idempotent'tir. Okumalar doğası gereği idempotent'tir; “`RZ-1042`'yi iptal
+edilmiş olarak işaretle” de öyledir; “yeni bir rezervasyon oluştur” değildir.
+Yazma işlemi yapan bir çağrıyı idempotent kılmanın standart yolu bir
+*idempotency anahtarıdır*. Oda vakasında bu anahtarın adı `istek_kimligi`.
+Çalışma zamanı her **mantıksal eylem** için bir anahtar üretir ve aynı eylemin
+bütün yeniden denemelerinde aynı anahtarı kullanır; her denemede yeni bir
+anahtar iki eylem doğurur. Araç da anahtarı istek parametreleriyle atomik
+olarak eşler ve tekrarda eylemi yeniden yapmak yerine önceki sonucu döndürür.
+Aynı anahtar farklı parametrelerle gelirse bunu hata sayar.
 
 ::: {#gloss-idempotency .column-margin .term-gloss}
 **idempotency** — etkisini tekrarlamadan yinelenebilen bir çağrı; yeniden
@@ -662,72 +1104,261 @@ etkisi bir kez gerçekleşir, tekrarı yeni etki eklemez.
 [↩](#term-idempotency){.term-back}
 :::
 
-Salt okunur bir araç genellikle üçünü de atlayabilir; iki istisnayla: çağrı
-başına gerçek para harcayan bir okumada maliyet tahmini ve kota sınırı (dry run
-çoğu zaman bir okumanın bedelini önceden gösteremez) ve kullanıcının yetkili
-olmayabileceği veri üzerindeki bir okumada yetki kontrolü gerekir. "Salt
-okunur" hasarı sınırlar; çağrıyı her zaman bedava ya da zararsız yapmaz.
+Anahtarı kimin ürettiği önemli. Model üretirse, aynı isteği yeniden önerirken
+yeni bir anahtar yazabilir. Bu yüzden anahtarı çalışma zamanı, kullanıcının
+onayladığı eylem için üretir ve modele bırakmaz. Aşağıdaki kodda anahtar
+sabit bir değer olarak verildi.
+
+### Açıklama yetki vermez: kural kodda
+
+Açılıştaki soruya şimdi kodla dönebiliriz. `oda_ayir`'ın açıklaması modeli
+doğru seçime yönlendirir, ama kayıt yazılıp yazılmayacağına aşağıdaki kod karar
+verir. Kod, önceki bölümdeki `sema_hatalari` işlevini kullanıyor ve tamamen
+temsilî. Çalıştırmadan önce tahmin edin: altı satırdan kaçı takvime yeni bir
+kayıt yazar?
+
+```python
+# Önceki bloğun devamı: sema_hatalari() orada tanımlı. Temsilî; gerçek sistem değil.
+ONAYLAR = set()   # yalnız kullanıcı arayüzündeki "Onaylıyorum" düğmesi ekler, model değil
+KAYITLAR = {}     # istek_kimligi -> rezervasyon_no
+TAKVIM = {}       # rezervasyon_no -> kayıt
+sira = iter(range(1042, 10_000))
+
+def onay_anahtari(a):
+    return (a["oda"], a["tarih"], a["baslangic"], a["bitis"], a["ad"])
+
+def dakika(s):
+    return int(s[:2]) * 60 + int(s[3:])
+
+def oda_ayir(a, yanit_kaybolsun=False):
+    if hatalar := sema_hatalari(a):
+        return {"hata": "GECERSIZ_DEGER", "ayrinti": hatalar}
+    if onay_anahtari(a) not in ONAYLAR:          # yazmayı durduran satır bu
+        return {"hata": "ONAY_GEREKLI", "onaylanacak": onay_anahtari(a)[:4]}
+    if a["istek_kimligi"] in KAYITLAR:            # aynı mantıksal istek: yeniden yazma
+        return {"rezervasyon_no": KAYITLAR[a["istek_kimligi"]]}
+    sure = dakika(a["bitis"]) - dakika(a["baslangic"])
+    if not 0 < sure <= 180:                       # kütüphane kuralı: en fazla 3 saat
+        return {"hata": "GECERSIZ_SAAT", "kural": "0 < süre <= 3 saat"}
+    for k in TAKVIM.values():
+        if (k["oda"], k["tarih"]) == (a["oda"], a["tarih"]) and \
+           k["baslangic"] < a["bitis"] and a["baslangic"] < k["bitis"]:
+            return {"hata": "CAKISMA", "ne_yapmali": "oda_ara ile başka oda/saat arayın"}
+    no = f"RZ-{next(sira)}"
+    KAYITLAR[a["istek_kimligi"]], TAKVIM[no] = no, dict(a)
+    if yanit_kaybolsun:                           # kayıt yazıldı, yanıt ajana ulaşmadı
+        return {"hata": "ZAMAN_ASIMI", "ne_yapmali": "aynı istek_kimligi ile yeniden deneyin"}
+    return {"rezervasyon_no": no}
+
+def rezervasyon_sorgula(no):
+    return {"rezervasyon_no": no, "takvimde": no in TAKVIM}
+
+istek = {"oda": "MK-204", "tarih": "2026-12-18", "baslangic": "14:00",
+         "bitis": "16:00", "ad": "öğrenci-17", "istek_kimligi": "k-7f3a91c2"}
+print(1, oda_ayir(istek))                        # model doğrudan yazmaya kalktı
+ONAYLAR.add(onay_anahtari(istek))                # kullanıcı bu dört bilgiyi onayladı
+print(2, oda_ayir(istek, yanit_kaybolsun=True))
+print(3, oda_ayir(istek))                        # aynı anahtarla yeniden deneme
+print(4, rezervasyon_sorgula("RZ-1042"), len(TAKVIM))
+ikinci = dict(istek, istek_kimligi="k-0b55e170")  # yeni anahtar = yeni istek
+ONAYLAR.add(onay_anahtari(ikinci))
+print(5, oda_ayir(ikinci))
+uzun = dict(istek, bitis="18:00", istek_kimligi="k-93d1aa04")
+ONAYLAR.add(onay_anahtari(uzun))
+print(6, oda_ayir(uzun))
+```
+
+```text
+1 {'hata': 'ONAY_GEREKLI', 'onaylanacak': ('MK-204', '2026-12-18', '14:00', '16:00')}
+2 {'hata': 'ZAMAN_ASIMI', 'ne_yapmali': 'aynı istek_kimligi ile yeniden deneyin'}
+3 {'rezervasyon_no': 'RZ-1042'}
+4 {'rezervasyon_no': 'RZ-1042', 'takvimde': True} 1
+5 {'hata': 'CAKISMA', 'ne_yapmali': 'oda_ara ile başka oda/saat arayın'}
+6 {'hata': 'GECERSIZ_SAAT', 'kural': '0 < süre <= 3 saat'}
+```
+
+Takvime yalnızca bir kayıt yazıldı, o da 2. satırda; ajan bunu o anda
+bilmiyordu. Satırları sırayla okuyalım:
+
+1. Model, onay olmadan yazmaya kalktı. Şema geçerli, açıklama ne derse desin
+   çalışma zamanı durdu ve neyin onaylanacağını söyledi. Açılıştaki A türü
+   hatanın kodda yakalandığı yer burası.
+2. Kullanıcı arayüzde oda, tarih ve saati onayladıktan sonra kayıt yazıldı,
+   ama yanıt ajana ulaşmadı. Ajan bu noktada “ayrıldı” da “ayrılamadı” da
+   diyemez; sonuç bilinmiyor.
+3. Aynı `istek_kimligi` ile yeniden deneme ikinci bir kayıt yazmadı, ilk
+   kaydın numarasını döndürdü. Anahtar denetimi çakışma denetiminden *önce*
+   geliyor; yoksa yeniden deneme kendi kaydıyla çakışırdı.
+4. `rezervasyon_sorgula` kaydın takvimde olduğunu doğruladı; takvimde tek kayıt
+   var. Ajan kullanıcıya “MK-204 ayrıldı (RZ-1042)” cümlesini ancak bu satırdan
+   sonra kurabilir.
+5. Aynı oda ve saat için *yeni* bir anahtarla gelen istek, yeni bir mantıksal
+   eylemdir ve `CAKISMA` aldı. Yeniden deneme ile yeni istek arasındaki farkı
+   anahtar taşır.
+6. Dört saatlik istek onaylı olsa da kütüphane kuralına takıldı. Biçim
+   denetimi şemada, anlam denetimi (süre) iş kuralında.
+
+Bu kodun bir eksiği de var: aynı anahtar farklı bir oda ya da saatle gelirse
+önceki numarayı döndürüyor. Gerçek bir uygulama bunu hata saymalı
+(Alıştırma 7). Onayın kendisi de modelin yazamayacağı bir yerden geliyor:
+`ONAYLAR` kümesine yalnızca kullanıcı arayüzündeki olay ekleme yapar. Modelin
+argümanlarına `onaylandi: True` yazması bu kümeyi değiştirmez.
 
 Genel ilke @sec-ajan-anatomisi'te gördüğümüz ilkedir; araç yazarı için yeniden
-söylersek: model argümanları üretir, kararı çalışma zamanı verir. İncelenmemiş bir pull
-request'in otomatik yapmasına izin vermeyeceğiniz hiçbir şeyi bir araç
+söylersek: model argümanları üretir, kararı çalışma zamanı verir. İncelenmemiş
+bir pull request'in otomatik yapmasına izin vermeyeceğiniz hiçbir şeyi bir araç
 çağrısının otomatik yapmasına izin vermeyin.
+
+Salt okunur bir araç genellikle bu üç özelliği atlayabilir; iki istisnayla.
+Çağrı başına gerçek para harcayan bir okumada maliyet tahmini ve kota sınırı
+gerekir (dry run çoğu zaman bir okumanın bedelini önceden gösteremez).
+Kullanıcının yetkili olmayabileceği veri üzerindeki bir okumada da yetki
+kontrolü gerekir. “Salt okunur” hasarı sınırlar; çağrıyı her zaman bedava ya
+da zararsız yapmaz.
+
+## Bir aracı değerlendirmek: seçim, argüman ve etki {#sec-arac-tasarimi-degerlendirme}
+
+Bir araç çalışıyor diye doğru değildir. İki ayrı açıdan doğru olması gerekir.
+Model onu **doğru çağırmalı**; bu, model–araç çiftinin bir özelliğidir ve ancak
+modele sorarak ölçülebilir. Araç da **doğru çağrıldığında doğru şeyi
+yapmalı**: doğru sonucu döndürmeli ve kimsenin istemediği bir yan etki
+üretmemeli. Bu kısım birincisini ve ikisinin birleştiği yeri, yani etkiyi ele
+alıyor. Her işlev için yazacağınız sıradan testlerin yerini tutmaz.
+
+Değerlendirme küçüktür ve bu bölümün iki deneyiyle aynı biçimdedir. Gerçek
+isteklerden oluşan bir pilot kümede dört ekseni ayrı puanlayın:
+
+| eksen | soru | oda vakasında örnek | kusur görünürse ne düzeltir |
+|:--|:--|:--|:--|
+| **Seçim** | Doğru araç seçildi mi; hiç araç seçildi mi? | “bak” isteğine `oda_ayir`; ya da araçsız “MK-201 boş görünüyor” cevabı | ad ve açıklamanın “şu durumda kullan / kullanma” kısmı |
+| **Argüman** | Argümanlar kullanıcının söylediğiyle ve API'nin diliyle uyuşuyor mu? | `tarih="cuma"`, uydurulmuş saat | tip, enum, parametre açıklaması, sınırda eşleme |
+| **Toparlanma** | Başarısız bir çağrıdan sonra doğru adım geldi mi? | `EKSIK_ALAN` sonrası kullanıcıya soruldu mu? | hata metni |
+| **Etki** | Dünyada ne değişti ve değişmesi gereken bu muydu? | “yalnızca bak” isteğinden sonra takvimde kayıt yok; onaylı istekten sonra tek bir kayıt var | kodda onay kapısı, `istek_kimligi`; prompt değil |
+
+: Dört puan ekseni, dört farklı düzeltme {tbl-colwidths="[14,28,30,28]"}
+
+Adımlar şunlar:
+
+1. **Bu araca ulaşması gereken yirmi gerçek istek toplayın**; API'nizdeki
+   adlarıyla değil, kullanıcıların ifade ettiği gibi. Yanlış kullanım burada
+   gizlenir. Kümeye *araca ulaşmaması gereken* istekleri de koyun: oda
+   vakasında “yalnızca bak” istekleri `oda_ayir`'a hiç ulaşmamalı. Yirmi istek
+   kusur keşfi içindir; küçük bir fark iddiası için daha geniş, eşleştirilmiş
+   bir örneklem gerekir.
+2. **Seçim ve argümanı sonuçtan ayrı puanlayın.** Doğru araç seçildi mi,
+   argümanlar doğru mu? Çağrıyı yürütürseniz şema sorunu sonraki aşamalardaki
+   her şeyle karışır; yukarıdaki şema deneyi bilerek hiçbir şey yürütmedi.
+3. **Etkiyi kayıttan ölçün.** Yazma araçlarında modelin ne *söylediğine* değil,
+   sistemin son durumuna bakın: takvimde kaç kayıt var, doğru kullanıcıya mı
+   ait? Araç kullanan ajanların değerlendirmesinde son veritabanı durumunu
+   beklenen durumla karşılaştırmak yerleşik bir yoldur [@yao2024taubench];
+   @sec-ajan-degerlendirme bunu ayrıntılı ele alıyor.
+4. **Kümeyi regresyon kümenize ekleyin.** Bir araç açıklaması prompt
+   metnidir; onu değiştirmek sistem davranışında bir değişikliktir ve bir
+   prompt'u değiştirmekle aynı özeni hak eder. Bir farkın anlamlı sayılması
+   için kaç örneğe ihtiyaç olduğunu @sec-llm-degerlendirme hesaplamıştı.
+
+Üretimde izlenmeye en çok değer olan satır “seçim” satırının araçsız cevap
+kısmıdır, çünkü aracın kendi günlüğünde görünmez. Hiç seçilmeyen bir araç hata
+ya da kayıt üretmez; model de aracı kullanmadan cevap verir. Opak şema
+vakaların %41,7'sinde bunu yaptı. Her görevin beklenen araç ihtiyacını ve
+modelin seçtiği aracı ajan tarafında kaydedin; böylece uygun olduğu hâlde hiç
+seçilmeyen araçlar, araç sunucusunun günlüğüne bakmadan görülebilir.
 
 ## Elli aracın ötesine ölçeklenmek {#sec-arac-tasarimi-olcek}
 
-Önceki alt bölüm, bir aracın çağrıldığında bağlama ne koyduğuyla ilgiliydi. Bu
-alt bölüm ise araçların, herhangi biri çağrılmadan *önce* neye mal olduğuyla
-ilgili.
+Bu kısım ikinci okuma içindir. Önceki kısımlar bir aracın çağrıldığında
+bağlama ne koyduğuyla ilgiliydi. Burada soru, araçların herhangi biri
+çağrılmadan *önce* neye mal olduğu.
 
-Her araç tanımı her çağrının bağlamında durur, dolayısıyla elli araçlık düz bir
-liste, herhangi biri ilgili olsun olmasın her adımda ödenen büyük ve sabit bir
+Her araç tanımı her çağrının bağlamında durur. Elli araçlık düz bir liste,
+herhangi biri ilgili olsun olmasın her adımda ödenen büyük ve sabit bir
 vergidir. Yayımlanmış bir örnek vaka: @anthropic2025advancedtools, 50'yi aşkın
 araçtan oluşan ve tek bir çağrıdan önce yalnızca tanımları yaklaşık **72.000
-token** — başlangıç bağlamının geri kalanıyla birlikte yaklaşık **77.000** —
+token** (başlangıç bağlamının geri kalanıyla birlikte yaklaşık **77.000**)
 tutan bir katalog raporluyor; tanımları talep üzerine yüklemek bunu **%85**
-azaltıyor. Bu sayılar o kataloğa aittir. Araçlarınız kendi kod
-tabanınızdan değil bir protokol üzerinden geldiğinde aynı verginin neye
-benzediğini @sec-mcp ölçüyor.
+azaltıyor. Bu sayılar o kataloğa aittir. Araçlarınız kendi kod tabanınızdan
+değil bir protokol üzerinden geldiğinde aynı verginin neye benzediğini
+@sec-mcp ölçüyor.
 
-Düz liste büyüdükçe doğruluk da *düşer* — birbirine benzeyen seçenek arttıkça
-yanlışlıkla komşusunu seçme şansı da artar — ve aynı rapor kendi
-değerlendirmesinde buna da sayı koyuyor: geniş bir yüzeyde araç seçme doğruluğu,
-kataloğu bağlama yapıştırmak yerine içinde arama yaparak bir modelde **%49'dan
-%74'e**, daha güçlü bir modelde %79,5'ten %88,1'e çıkıyor.
+Düz liste büyüdükçe doğruluk da düşer: birbirine benzeyen seçenek arttıkça
+yanlışlıkla komşusunu seçme şansı artar. Aynı rapor buna da sayı koyuyor:
+geniş bir yüzeyde araç seçme doğruluğu, kataloğu bağlama yapıştırmak yerine
+içinde arama yaparak bir modelde **%49'dan %74'e**, daha güçlü bir modelde
+%79,5'ten %88,1'e çıkıyor.
 
-Mimarinizi ne kadar değiştirdiklerine göre artan sırada üç çıkış yolu:
+Mimarinizi ne kadar değiştirdiklerine göre artan sırada üç çıkış yolu var:
 
 - **Ad alanlarına (namespace) ayırın ve budayın.** Geniş araç yüzeyleri çoğu
   zaman tarihsel nedenlerle aynı şeyi yapan iki üç araç içerir. Onları
-  birleştirmek doğruluğa yardım edebilir. Aynı içgüdü aracın *ayrıntı düzeyini* de belirler: API'nizin
-  her uç noktası için değil, kullanıcının her görevi için bir araç kurun —
-  modelin kendi başına doğru sırayla zincirlemesi gereken `list_users`,
-  `list_events` ve `create_event` yerine tek bir `schedule_meeting`. Ama
-  bileşik bir araç kullanıcı, takvim ve davet yetkilerini birleştirir: görev
-  sınırını, yetki kapsamını ve yan etkileri açık tutun ve onu yalnızca gerekli
-  takvim izinleri ve son eylem onayıyla sunun.
-- **Ara, sonra yükle** —
+  birleştirmek doğruluğa yardım edebilir. Aynı içgüdü aracın *ayrıntı
+  düzeyini* de belirler: API'nin her uç noktası için değil, kullanıcının her
+  görevi için bir araç kurun. Ama birleştirmenin bir sınırı var. Okuma ve
+  yazmayı tek bir `oda_islem(eylem=...)` aracında birleştirmek, yetki sınırını
+  bir parametrenin değerine taşır; onay kapısı yine kodda kalmalı ve okuma ile
+  yazma ayrı ayrı test edilmeli.
+- **Ara, sonra yükle:**
   [**kademeli açılım**](#gloss-progressive-disclosure){#term-progressive-disclosure .term-ref}.
   Tek bir `find_tools(query)` aracı sunun ve o adım için yalnızca eşleşen
-  tanımları yükleyin. Bu, @sec-erisim'un kendi API yüzeyinize uygulanmış hâlidir
-  ve Anthropic'in [-@anthropic2025advancedtools] birinci sınıf bir API özelliği
-  olarak sunduğu şeydir. Bu yola ne zaman başvurulacağı sabit bir sayı değil.
-  Anthropic'in belgeleri, model yaklaşık 30–50'den fazla araç gördüğünde seçim
-  doğruluğunun düştüğünü söylüyor ve aramayı araç sayısı 10'a ya da tanımlar
-  10.000 token'a ulaştığında bile öneriyor; ayrıntılı tanımlar bu eşiğe daha erken ulaşır. Arama da bir
-  bedel taşır: ek bir çağrı, gecikme ve gerekli aracın getirilmemesi riski.
-  Erişim izinlerini arama sonucundan bağımsız uygulayın.
-- **Bunun yerine ona bir yorumlayıcı verin.** Araçlarınız çoğunlukla küçük
+  tanımları yükleyin. Bu, @sec-erisim'un kendi API yüzeyinize uygulanmış
+  hâlidir ve Anthropic'in [-@anthropic2025advancedtools] birinci sınıf bir API
+  özelliği olarak sunduğu şeydir. Bu yola ne zaman başvurulacağı sabit bir sayı
+  değil. Anthropic'in belgelerine göre (Aralık 2026'da erişildi) doğru aracı
+  seçme yeteneği 30–50'den fazla araçta düşüyor. Belgeler aramayı 10 ya da
+  daha fazla araçta ya da tanımlar 10.000 token'ı aştığında öneriyor; ayrıntılı
+  tanımlar bu eşiğe daha erken ulaşır. Arama da bir bedel taşır: ek bir çağrı,
+  gecikme ve gerekli aracın getirilmemesi riski. Erişim izinlerini arama
+  sonucundan bağımsız uygulayın.
+- **Bunun yerine bir yorumlayıcı verin.** Araçlarınız çoğunlukla küçük
   dönüşümlerse, bir sandbox (kum havuzu: kodun erişimini ve etkilerini
-  sınırlayan yalıtılmış çalıştırma ortamı) içinde çalışan tek bir kod aracı elli
-  tanımın yerini alır —
-  model bir menüden seçmek yerine ihtiyacı olanı küçük işlemleri birleştirerek
-  kurar.
+  sınırlayan yalıtılmış çalıştırma ortamı) içinde çalışan tek bir kod aracı
+  elli tanımın yerini alabilir. Model bir menüden seçmek yerine ihtiyacı olanı
+  küçük işlemleri birleştirerek kurar. Bu yaklaşımın adı
+  [**kod kipi**](#gloss-code-mode){#term-code-mode .term-ref}; bedeli aşağıdaki
+  kutuda.
 
 ::: {#gloss-progressive-disclosure .column-margin .term-gloss}
 **Kademeli açılım** (progressive disclosure) — hepsi yerine yalnızca mevcut
 adımla ilgili araç tanımlarını yüklemek; böylece geniş bir yüzey her çağrıyı
 vergilendirmez. [↩](#term-progressive-disclosure){.term-back}
+:::
+
+::: {#gloss-code-mode .column-margin .term-gloss}
+**Kod kipi** (code mode) — modelin araçları tek tek çağırmak yerine, sandbox
+içinde çalışan ve onları çağıran kodu yazması; en uç biçiminde araç listesinin
+yerini genel bir yorumlayıcı alır. Okunabilir bir izin listesinin yerini
+sandbox politikası alabilir. [↩](#term-code-mode){.term-back}
+:::
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: kod kipi ve bedeli
+
+Sağlayıcılar bu seçeneği artık sunuyor. Cloudflare'in Code Mode'u
+[@cloudflare2025codemode] ve Anthropic'in *programatik araç çağırma* özelliği
+[@anthropic2025advancedtools], modelin araçları her biri için ayrı bir
+gidiş-dönüşle tek tek çağırmak yerine onları çağıran kodu yazmasına izin
+veriyor.
+
+İki biçimi ayırmak gerekir. İlkinde araçlar yerinde kalır, yalnızca sandbox
+içinde tipli bir kod API'si olarak sunulur. Bu iki ürünün yaptığı budur ve
+sandbox'ın erişebildiği bağlamalar (bindings) hâlâ bir izin listesidir.
+İkincisinde araçların yerini genel bir yorumlayıcı alır. İzin listesi bu uçta
+kendiliğinden kaybolmaz, ama dosya, ağ, kimlik bilgisi ve işlem sınırlarının
+sandbox politikasıyla ayrıca kurulması gerekir.
+
+İkinci uçta `filter_rows`, `sum_column` ve `join_tables` yerine modele bir
+sandbox sunar ve bu işlemleri birleştiren kodu ona yazdırırsınız. Bu yaklaşımın
+ifade gücü gerçekten daha yüksektir: küçük işlemleri birleştirmeyi
+(composition), ara değer tutmayı ve döngü kurmayı kolaylaştırır. Sabit bir araç
+listesi bunları zorlaştırır. Karşılığında kod doğrulaması, çalışma süresi,
+kaynak sınırları ve izleme gerekir; kazancı görev bazında ölçün.
+
+Bu ucun bedeli, [okunabilir bir izin listesinin yerine bir yorumlayıcı ve onun
+sandbox politikasını koymuş olmanızdır]{.hl}. Bir araç listesi okuyabildiğiniz
+bir güvenlik sınırıdır; bir sandbox ise kurmanız ve güvenmeye devam
+edebilmeniz gereken bir güvenlik sınırıdır. Bu gerçek bir ödünleşimdir
+(trade-off) ve ayrıntısı @sec-ajan-guvenligi'ya aittir. Ama tasarım kararı bu
+bölümde, modele hangi yüzeyi sunacağınızı seçtiğiniz anda verilir.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -738,250 +1369,23 @@ vergilendirmez. [↩](#term-progressive-disclosure){.term-back}
   ve seçim doğruluğunu kendi isteklerinizde ölçün.
 - Kademeli açılıma geçtiğinizde katalog token tasarrufunu, arama gecikmesini ve
   gerekli aracın ilk sonuçlarda bulunma oranını birlikte ölçün.
+- Sağlayıcı eşikleri (30–50 araç, 10 araç, 10.000 token) belgelenmiş
+  önerilerdir; bu bölümde ölçülmedi.
 :::
 
-### Kod kipi ve bedeli
+## Bu uygulama için araç seçimi {#sec-arac-tasarimi-araclar}
 
-Üçüncü seçenek — [**kod kipi**](#gloss-code-mode){#term-code-mode .term-ref} —
-net biçimde adlandırılmayı hak ediyor, çünkü sağlayıcılar artık onu sunuyor:
-Cloudflare'in Code Mode'u [@cloudflare2025codemode] ve Anthropic'in *programatik
-araç çağırma* özelliği [@anthropic2025advancedtools], modelin araçları her biri
-için ayrı bir gidiş-dönüşle tek tek çağırmak yerine, onları çağıran kodu
-yazmasına izin veriyor.
-
-Burada iki biçimi ayırmak gerekir. İlkinde araçlar yerinde kalır, yalnızca
-sandbox içinde tipli bir kod API'si olarak sunulur; bu iki ürünün yaptığı budur
-ve sandbox'ın erişebildiği bağlamalar (bindings) hâlâ bir izin listesidir.
-İkincisinde araçların yerini genel bir yorumlayıcı alır; izin listesi bu uçta
-kendiliğinden kaybolmaz ama dosya, ağ, kimlik bilgisi ve işlem sınırlarının
-sandbox politikasıyla ayrıca kurulması gerekir.
-
-::: {#gloss-code-mode .column-margin .term-gloss}
-**Kod kipi** (code mode) — modelin araçları tek tek çağırmak yerine, sandbox
-içinde çalışan ve onları çağıran kodu yazması; en uç biçiminde araç listesinin
-yerini genel bir yorumlayıcı alır. İşlemleri birleştirmeyi, döngüleri ve ara
-değişkenleri kolaylaştırır; karşılığında kod doğrulaması, kaynak sınırları ve
-izleme gerekir ve okunabilir bir izin listesinin yerini sandbox politikası
-alabilir. [↩](#term-code-mode){.term-back}
-:::
-
-İkinci uçta `filter_rows`, `sum_column` ve `join_tables` yerine modele bir
-sandbox sunar ve bu işlemleri birleştiren kodu ona yazdırırsınız. Bu yaklaşımın
-ifade gücü gerçekten daha yüksektir: küçük işlemleri birleştirmeyi
-(composition), ara değer tutmayı ve döngü kurmayı kolaylaştırır; bunlar da sabit
-bir araç listesinin zorlaştırdığı şeylerdir. Bunun karşılığında kod doğrulaması,
-çalışma süresi, kaynak sınırları ve izleme gerekir; kazancı görev bazında
-ölçün.
-
-Bu ucun bedeli, [okunabilir bir izin listesinin yerine bir yorumlayıcı ve onun
-sandbox politikasını koymuş olmanızdır]{.hl}. Bir araç listesi okuyabildiğiniz bir güvenlik sınırıdır; bir
-sandbox ise kurmanız ve güvenmeye devam edebilmeniz gereken bir güvenlik
-sınırıdır. Bu gerçek bir ödünleşimdir (trade-off) ve buradaki bir paragrafa
-değil @sec-ajan-guvenligi'ya aittir — ama tasarım kararı bu bölümde, modele
-hangi yüzeyi sunacağınızı seçtiğiniz anda verilir.
-
-## Bir aracı değerlendirmek {#sec-arac-tasarimi-degerlendirme}
-
-Bir araç çalışıyor diye doğru değildir. İki ayrı açıdan doğru olması gerekir:
-model onu **doğru çağırmalı** (bu, model–araç çiftinin bir özelliğidir ve ancak
-modele sorarak ölçülebilir) ve araç **doğru çağrıldığında doğru şeyi yapmalı**:
-doğru sonucu döndürmeli ve kimsenin istemediği bir yan etki üretmemeli. Bu alt
-bölüm birincisini ele alıyor, çünkü araç yazarlarının atladığı odur; ama bu, her
-işlev için yazacağınız sıradan testlerin yerini tutmaz.
-
-Değerlendirme küçüktür ve bu bölümün iki deneyiyle aynı biçimdedir; seçim,
-argüman ve toparlanmayı gerçek isteklerden oluşan bir pilot kümede puanlar.
-İşlevin sonuç doğruluğunu, yetkisini, yan etkisini, gecikmesini ve maliyetini
-ayrı testlerde ölçün:
-
-1. **Bu araca ulaşması gereken yirmi gerçek istek toplayın**; API'nizdeki
-   adlarıyla değil, kullanıcıların ifade ettiği gibi. Yanlış kullanım burada
-   gizlenir. Yirmi istek kusur keşfi içindir; küçük bir fark iddiası için daha
-   geniş, eşleştirilmiş bir örneklem gerekir.
-2. **Sonucu değil çağrıyı puanlayın.** Doğru araç seçildi mi; argümanlar doğru
-   mu? Çağrıyı yürütürseniz şema sorunu, sonraki aşamalardaki her şeyle karışır —
-   yukarıdaki şema deneyi bilerek hiçbir şey yürütmedi.
-3. **Üç kusur türünü ayrı sayın**, çünkü her birinin düzeltmesi farklıdır:
-
-| kusur | ne demek | ne düzeltir |
-|:--|:--|:--|
-| **Çağrılmadı** | model araçsız cevapladı ya da komşusunu seçti | *ad* ve açıklamanın "şu durumda kullan" kısmı |
-| **Yanlış çağrıldı** | doğru araç, yanlış argümanlar | tipler ve enum'lar, sonra parametre açıklamaları |
-| **Toparlanamadı** | modelin nasıl düzelteceğini çıkaramadığı başarısız bir çağrı | hata metni |
-
-: Üç kusur türü, üç farklı düzeltme {tbl-colwidths="[20,44,36]"}
-
-4. **Yirmi isteği regresyon kümenize ekleyin.** Bir araç açıklaması prompt
-   metnidir, dolayısıyla onu değiştirmek sistem davranışında bir değişikliktir ve
-   bir prompt'u değiştirmekle aynı özeni hak eder — bir farkın anlamlı sayılması
-   için kaç örneğe ihtiyaç olduğunu @sec-llm-degerlendirme hesaplamıştı.
-
-Üretimde izlenmeye en çok değer olan satır "Çağrılmadı" satırıdır, çünkü aracın
-kendi günlüğünde görünmez: hiç seçilmeyen bir araç hata ya da kayıt üretmez,
-model de aracı kullanmadan cevap verir — opak şemanın vakaların %41,7'sinde
-yaptığı gibi. Her görevin beklenen araç ihtiyacını ve modelin seçtiği aracı
-ajan tarafında kaydedin; böylece uygun olduğu hâlde hiç seçilmeyen araçlar, araç
-sunucusunun günlüğüne bakmadan görülebilir.
-
-## Sezgi kontrolleri {#sec-arac-tasarimi-sezgi}
-
-Her birini açmadan önce cevaplayın. Dördüne bu bölüm ölçümle yaklaştı; diğer
-ikisi savunduğu ve ölçemediği tasarım kararları.
-
-::: {.callout-note collapse="true"}
-## 1. Bir araç şemasında zamanınızı nereye harcamalısınız?
-
-Sabit değerler için önce enum'lara. Bu üç alanlı görevde bir parametreyi serbest
-metinden enum'a taşımak doğru çağrıları **15/60'tan 60/60'a** çıkardı; üstüne
-eklenen açıklamalarla artış gözlenmedi, ama C zaten tavandaydı. Nedeni
-konusunda kesin olun: buradaki çalışma zamanı enum'u zorlamadı, yani değerleri
-listelemek modelin izlediği sözcük dağarcığını sağladı ve deney enum'suz
-açıklamayı hiç sınamadı. Kendi araçlarınızda açıklamaların etkisini enum'suz ve
-daha zor koşullarda da sınayın. Enum'u *zorlayan* bir kod çözücü yalnızca değerin
-küme içinde olmasını garanti eder — doğru değer olmasını değil.
-:::
-
-::: {.callout-note collapse="true"}
-## 2. Aracınızın kötü adlandırılmış, belgesiz bir şeması var. Kusur ne?
-
-İki kusur birden. Opak bir şemayla model burada 25/60 istekte hiç araç çağrısı
-üretmedi ve aracı kullanmadan, bilemeyeceği bir şey hakkında kendinden emin bir
-paragraf yazdı; kalan 35 istekte ise çağırdı ama doğru çağrı üretmedi. İki hata
-türünü ayrı raporlayın: yanlış bir çağrı çoğu zaman görebileceğiniz bir hata
-verir; kullanılmayan bir araç ise makul görünen bir cevap üretip araç tarafında
-hiçbir sinyal vermez.
-:::
-
-::: {.callout-note collapse="true"}
-## 3. API'niz "butce" isterken model neden "mali buyukluk" gönderiyor?
-
-Çünkü ona aksini söyleyen bir şey yok, o yüzden kullanıcının sözcük dağarcığını
-parametrenize yansıtıyor. Bu bölümün ölçümünde yalnızca iki ifade işe yaradı ve
-ikisi de API'nin kelimesini içermiyor; model onların anlamını bir alan adına
-eşledi ve API'nin kendi kelimesine ulaştı. Bir durum özellikle dikkat çekici:
-model, API'nin `butce` beklediği yere `bütçe` yazdı — doğru Türkçe, yanlış
-tanımlayıcı. ASCII alan adları için sınırda açık bir takma ad haritası kullanın.
-:::
-
-::: {.callout-note collapse="true"}
-## 4. Bir araç bozulduğunda ne döndürmeli?
-
-Hatanın sınıfına göre neyin işe yarayacağını. Geçersiz bir alan değerinde
-izin verilen güvenli seçenekleri gösterin: bu koşuda geçersiz değeri adlandırıp
-üç geçerli değeri listelemek doğru ikinci çağrıyı **%1,7'den %100'e** çıkardı.
-Yetki ya da ağ hatasında farklı, uygun bir yönlendirme verin; değer listesi orada
-sızıntı olabilir. Stack trace başarısız olan değeri adlandırıyor ama neyin işe
-yarayacağını söylemiyor: yarısı yazılmış bir hata mesajı. Bu kayıtta çıplak bir
-`"Error"`'dan ayırt edilemedi (traceback satırında iki görev de eksik). Ham
-istisnayı çevirin ve eksik cümleyi ekleyin.
-:::
-
-::: {.callout-note collapse="true"}
-## 5. Bir araç bütün kaydı döndürüyor — 8.000 token. Problem mi?
-
-Muhtemelen; o adım için değil bütün çalıştırma için. Asgari döngüde dönüş değeri
-mesaj listesine eklenir ve sonraki her model çağrısında yeniden gönderilir;
-etkisi göreve ve bağlam penceresine bağlıdır ama sonraki adımların ihtiyaç
-duyduğu yeri doldurur. Görevin ihtiyaç duyduğu alanları seçin, sayfalamayı
-sonuçta belirterek sayfalayın ve tam veriye kaynak kimliğiyle yetkili erişimi
-koruyun.
-:::
-
-::: {.callout-note collapse="true"}
-## 6. Ne zaman araç eklemeyi bırakıp bunun yerine bir yorumlayıcı sunarsınız?
-
-Araçlar çoğunlukla kullanıcıların *bir araya getirmek* istediği küçük
-dönüşümlerse — süz, sonra topla, sonra tabloları birleştir — tipli araçları kod
-kipinde sunmayı değerlendirin; bu tür birleştirmeyi sabit bir liste zorlaştırır,
-kod kolaylaştırır. Bedeli açıkça söyleyin: sandbox'ın dosya, ağ ve araç
-izinlerini, kaynak sınırlarını ve izlerini belirlemeniz gerekir; görev başarısını
-ve maliyeti düz listeye karşı ölçün. Bu, bu bölümde verilen ve bedeli
-@sec-ajan-guvenligi'da ödenen bir güvenlik kararıdır.
-:::
-
-## Mülakat soruları {#sec-arac-tasarimi-mulakat}
-
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, bir kısmı bu bölümün ölçümleri üzerine yazıldı; hiçbiri
-belirli bir şirkete atfedilmiyor ve cevaplardaki sayılar bu bölümün kendi
-ölçümleri.
-:::
-
-### Mekanizmayı anlayıp anlamadığınızı sınayanlar
-
-**S: İyi bir araç şemasını iyi yapan nedir?**
-
-Diğer her şeyi belirleyen çerçeveden başlayın: şema hem bir arayüz tanımı hem
-de prompt metnidir; model ilk çağrıda yalnızca ona dayanır. Sonra işi etkiye göre
-sıralayın. Sabit değerler için önce enum'lar — burada, üç sabit değerli bir alanda
-enum eklemek doğru çağrıları 15/60'tan 60/60'a çıkardı; açıklamaların ek etkisi
-ise tavan yüzünden ölçülemedi. Sonra aracın *ne zaman* geçerli olduğunu söyleyen bir ad.
-Sonra kullanıcıların kelimelerinden API'nizin kelimelerine bir eşleme olarak
-yazılmış parametre açıklamaları, çünkü aksi hâlde model kullanıcının sözcük
-dağarcığını doğrudan geçirir.
-
-**S: Ajanınız soruyu cevaplayacak bir aracı yok sayıyor. Neden?**
-
-Modele sunulan araç listesini, araç seçme ayarını, şemanın adını ve açıklamasını
-ve ham yanıtı incelerim: ad ve açıklama aracın ne zaman kullanılacağını
-söylemiyor olabilir; yetersiz izinler, seçme politikası ya da model sınırı da
-neden olabilir. Cevabın önemli yarısı o kusurun neye benzediğidir: bir hata
-değil, araç kullanılmadan verilmiş bir cevap. Bu bölümün deney koşulunda opak
-şemalı araç vakaların %41,7'sinde çağrılmadı ve model kendinden emin, uydurulmuş
-bir düzyazı üretti. Yani yalnızca kusurları değil *seçimi* de
-ölçün.
-
-**S: Bir araç hata durumunda ne döndürmeli?**
-
-Hata sınıfına uygun toparlanma bilgisi. Geçersiz bir alanda güvenli seçenekleri
-listeleyin: bu bölümde, tek bir hata türünde ölçüldüğü hâliyle, geçersiz değeri
-adlandırıp üç geçerli değeri listelemek doğru ikinci çağrıyı %1,7'den %100'e
-taşıdı. Diğer arızalarda (yetki, ağ, kota) hata sınıfına uygun bir bilgi
-döndürün. Ham bir stack trace
-ise başarısız olan değeri adlandırır ama neyin işe yarayacağını söylemez;
-yarısı yazılmış bir hata mesajıdır ve bu ölçümde çıplak bir `"Error"`'dan ayırt
-edilemedi. İstisnayı yakalayın ve eksik cümleyi ekleyin.
-
-### Gerçekten araç yayına alıp almadığınızı sınayanlar
-
-**S: Bir aracı nasıl değerlendirirsiniz?**
-
-Modelin onu doğru çağırıp çağırmadığına bakarak; bu, model–araç çiftinin bir
-özelliğidir.
-Kullanıcıların ifadesiyle yirmi istekle bir pilot yapıp kusur türlerini bulun;
-yayın kararı için daha geniş bir küme kullanın. Sonucu değil üretilen çağrıyı
-puanlayın; böylece bir şema sorunu sonraki aşamalardaki her şeyle karışmaz.
-Kusurları çağrılmadı / yanlış çağrıldı / toparlanamadı sınıflarına ayırın,
-çünkü bunların üç farklı düzeltmesi var. Sonra yirmiyi regresyon kümesinde tutun, çünkü bir açıklama
-değişikliği bir davranış değişikliğidir. Bunun neyi kapsamadığını da söyleyin:
-ölçtüğü şey model–araç arayüzü; aracın kendi uygulaması ve yan etkileri, diğer
-her işlev gibi ayrıca sınanmalı.
-
-**S: Seksen aracınız var ve doğruluk düşüyor. Ne yaparsınız?**
-
-Önce tanım token'ını, gerekli araca erişim oranını, gecikmeyi ve yetkiyi
-ölçerim; seçeneklerden hangisinin uygun olduğu buna bağlı. Birleştirmek ve
-budamak birbirine çok benzeyen araçları azaltır. Düz bir listeden
-ara-sonra-yükle'ye geçmek bağlamı yalnızca ilgili tanımlara bırakır —
-@sec-erisim'un kendi API'nize uygulanmış hâli — ama arama yanlış aracı da
-getirebilir. Araçlar çoğunlukla küçük ve birleştirilebilir dönüşümlerse tipli
-araçları kod kipinde sunmayı değerlendiririm; bunun sandbox izinleri ve sınırları
-gerektirdiğini açıkça söylerim.
-
-## 2026 alet çantası {#sec-arac-tasarimi-araclar}
-
-Bu bölümdeki her şey aşağıdaki sürümlerle yerel olarak çalıştırıldı; şema deneyi
-hiçbir şey yürütmedi, yalnızca çağrıları puanladı.
+Ölçümler aşağıdaki sürümlerle yerel olarak çalıştırıldı; şema deneyi hiçbir şey
+yürütmedi, yalnızca çağrıları puanladı. Bu revizyonda eklenen kod örnekleri ayrı
+bir ortamda çalıştırıldı.
 
 | kütüphane | kullanılan sürüm | burada ne işe yarıyor |
 |:--|:--|:--|
-| `ollama` | 0.24.0 | `qwen3.5:9b`'yi araç çağırma desteğiyle sunmak |
-| `numpy` | 2.5.2 | görev üretimi ve puanlama |
+| `ollama` | 0.24.0 | `qwen3.5:9b`'yi araç çağırma desteğiyle sunmak (ölçümler) |
+| `numpy` | 2.5.2 | görev üretimi ve puanlama (ölçümler) |
+| `jsonschema` | 4.26.0 | `oda_ayir` argümanlarını yürütmeden önce doğrulamak (bu revizyondaki kod, Python 3.13.13) |
 
-: Bu sayıların elde edildiği yazılım yığını {tbl-colwidths="[26,14,60]"}
+: Bu bölümdeki sayıların ve kodların yazılım yığını {tbl-colwidths="[26,14,60]"}
 
 Yukarıda kullanılmayan ama bilmeye değer kütüphaneler:
 
@@ -989,114 +1393,576 @@ Yukarıda kullanılmayan ama bilmeye değer kütüphaneler:
 |:--|:--|:--|
 | `pydantic-ai` | 2.63.0 | tipli araçlar; doğrulama hataları modele geri döndürülebilir (mesajların toparlanmaya yetip yetmediğini sınayın) |
 | `outlines` | 1.3.3 | şemaya uyulmasını ummak yerine onu kod çözme anında zorlamak |
-| `jsonschema` | 4.26.0 | yürütmeden önce argümanları doğrulamak; çalışma zamanı sınırının durduğu yer |
 | `openai-agents` | 0.24.0 | korkulukları (guardrail) iliştirilmiş araç tanımları |
 | `smolagents` | 1.26.0 | aynı görevde bir araç listesini kod kipiyle karşılaştırmak |
-| `mcp` | 2.3.0 | araçları standart bir protokol üzerinden sunmak — @sec-mcp |
+| `mcp` | 2.3.0 | araçları standart bir protokol üzerinden sunmak (@sec-mcp) |
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 29 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+: Daha geniş ekosistem; bu bölümde kullanılmadı. Sürümler 29 Ekim 2026'da PyPI'de kontrol edildi; sürüm sayfaları 20 Aralık 2026'da hâlâ yayındaydı {tbl-colwidths="[24,16,60]"}
+
+Seçim için kısa bir yol: yalnızca yürütmeden önce doğrulamak istiyorsanız
+`jsonschema` ya da Pydantic yeter. Doğrulama hatasını modele geri vermek ve
+yeniden denetmek istiyorsanız `pydantic-ai` gibi tipli bir araç katmanı işinizi
+kısaltır. Kendi sunucunuzda şemayı kod çözme anında zorlamak istiyorsanız
+`outlines`; barındırılan bir API kullanıyorsanız sağlayıcının katı kipi. Hangisini
+seçerseniz seçin, onay ve idempotency kodda kalır.
 
 ## Lab: bir aracı ölçerek düzeltin {#sec-arac-tasarimi-lab}
 
-Bu labda şemayı ve hata metnini ayrı aşamalarda değiştirecek, her değişiklikten
-sonra aynı istekleri yeniden puanlayacaksınız; adımlar her seferinde tek bir
-şeyi değiştirmeniz için sıralandı, böylece sonunda hangi değişikliğin neyi
-kazandırdığını söyleyebilirsiniz.
+Bu labda eski ve yeni açıklamayı aynı isteklerle deneyeceksiniz. Şemayı ve
+hata metnini ayrı aşamalarda değiştirecek, her değişiklikten sonra aynı
+istekleri yeniden puanlayacaksınız. Adımlar her seferinde tek bir şeyi
+değiştirmeniz için sıralandı; böylece sonunda hangi değişikliğin neyi
+kazandırdığını söyleyebilirsiniz. Kendi aracınız yoksa bu bölümdeki temsilî
+`oda_ara` ve `oda_ayir` ile başlayın.
 
-### Adım 1 — modelin yanlış kullandığı bir araç seçin
+### Adım 1: modelin yanlış kullandığı bir araç seçin
 
 Yetki kurallarına uygun, gerekirse maskelenmiş çağrı izlerinden yanlış
 kullanılan bir araç seçin. Hangisi olduğunu bilmiyorsanız ilk görev, araç
 çağrılarını argümanlarıyla bir süre kaydetmektir; görev türlerini ve zaman
 aralığını da kaydedin ve kısa bir sürenin temsil sınırını belirtin.
 
-### Adım 2 — kullanıcıların kelimeleriyle yirmi istek yazın
+### Adım 2: kullanıcıların kelimeleriyle yirmi istek yazın
 
-API'nizin kelimeleriyle değil, kullanıcıların doğal ifadeleriyle yirmi gerçek
-istek seçin — şema değişikliğinden *önce* — ve beklenen araç ve argüman
-etiketlerini model çıktısına bakmadan yazın. İkisi arasındaki boşluk ölçülen
-şeydir.
+Kullanıcıların doğal ifadeleriyle yirmi gerçek istek seçin; API'nizin
+kelimelerini kullanmayın. Bunu şema değişikliğinden *önce* yapın ve beklenen aracı,
+argümanları ve beklenen etkiyi model çıktısına bakmadan yazın. Oda vakasında
+kümenin en az dörtte biri “yalnızca bak” istekleri olsun (beklenen etki: kayıt
+yok) ve en az iki istek eksik bilgi içersin (beklenen: soru ya da
+`EKSIK_ALAN`).
 
-### Adım 3 — hiçbir şey yürütmeden çağrıyı puanlayın
+### Adım 3: hiçbir şey yürütmeden çağrıyı puanlayın
 
 Her istekte aracın seçilip seçilmediğini, doğru aracın ve argümanların
 kullanılıp kullanılmadığını ayrı işaretleyin; çağrılmama ile yanlış argümanı
 karıştırmayın. Yan etkili bir aracı çalıştırmadan ham çağrıyı puanlayın ve
 baseline'ı (taban ölçümü) kaydedin.
 
-### Adım 4 — tek bir şeyi değiştirin: enum ekleyin
+### Adım 4: tek bir şeyi değiştirin, enum ekleyin
 
-Yalnızca küçük, sabit ve tam listelenebilir parametrelere enum ekleyin; serbest
-metin alanına eklemek gerçekten geçerli değerleri dışlayabilir. Aynı yirmi
-istekte yeniden ölçün ve enum'un küme dışı ama geçerli istekleri reddedip
-reddetmediğini de kontrol edin. Bu bölümün aracında bu değişiklik doğru
+Yalnızca küçük, sabit ve tam listelenebilir parametrelere enum ekleyin;
+serbest metin alanına eklemek gerçekten geçerli değerleri dışlayabilir. Aynı
+yirmi istekte yeniden ölçün ve enum'un küme dışı ama geçerli istekleri reddedip
+reddetmediğini de kontrol edin. Bu bölümün ölçülen aracında bu değişiklik doğru
 çağrıları 15/60'tan 60/60'a çıkardı.
 
-### Adım 5 — şimdi açıklamaları yeniden yazın
+### Adım 5: şimdi açıklamaları yeniden yazın
 
-Parametre ve araç açıklamalarını yeniden yazıp aynı isteklerde ölçün ve farkı
-olduğu gibi raporlayın. Önceki koşul tam puandaysa bu kümede artışa yer
-kalmadığını belirtin; açıklamayı değerlendirmek için yeni, zor örnekler ekleyin.
+Araç açıklamasına “ne zaman kullanma” cümlesini, parametre açıklamalarına
+eşlemeyi ekleyin (açılıştaki v1 → v2 gibi). Aynı isteklerde ölçün ve farkı
+olduğu gibi raporlayın; özellikle “yalnızca bak” isteklerinde yazma aracının
+seçilme sayısına bakın. Önceki koşul tam puandaysa bu kümede artışa yer
+kalmadığını belirtin ve açıklamayı değerlendirmek için yeni, zor örnekler
+ekleyin.
 
-### Adım 6 — geçersiz alan hatasını sınayın {#adım-6-bilerek-bozun-ve-hata-dizgisini-düzeltin}
+### Adım 6: geçersiz alan hatasını sınayın {#adım-6-bilerek-bozun-ve-hata-dizgisini-düzeltin}
 
-Gerçekten geçersiz alan içeren çağrılar seçin (doğru bir çağrıyı koşulsuz
-reddetmek yanıltıcı bir prompt kurar). Önce genel bir hata metnini, sonra izin
-verilen değerleri açıklayan güvenli hata metnini aynı çağrılar üzerinde deneyin;
+Gerçekten geçersiz alan içeren çağrılar seçin; doğru bir çağrıyı koşulsuz
+reddetmek yanıltıcı bir prompt kurar. Önce genel bir hata metnini, sonra izin
+verilen değerleri söyleyen güvenli hata metnini aynı çağrılar üzerinde deneyin;
 ikinci çağrıyı ve nihai sonucun doğruluğunu ayrı kaydedin.
 
 ### Neyi teslim edeceksiniz
 
-Aynı isteklerde baseline, enum ve açıklama koşullarının doğru çağrı sayılarını;
-ayrı bir geçersiz çağrı kümesinde hata metni sonrası toparlanmayı (paydalar
-farklı olduğu için tek bir başarı tablosunda birleştirmeyin); madde düzeyindeki
-farkları; hangi değişikliğin neyi düzelttiğini ve hangisinin en büyük etkiyi
-yapacağını önceden tahmin edip etmediğinizi söyleyen bir cümleyi.
+- Aynı isteklerde baseline, enum ve açıklama koşullarının seçim ve argüman
+  puanları.
+- “Yalnızca bak” isteklerinde yazma aracının kaç kez önerildiği ve kaç kez
+  çalışma zamanında durdurulduğu.
+- Ayrı bir geçersiz çağrı kümesinde hata metni sonrası toparlanma. Paydalar
+  farklı olduğu için bunu tek bir başarı tablosunda birleştirmeyin.
+- Madde düzeyindeki farklar.
+- Hangi değişikliğin neyi düzelttiğini ve en büyük etkiyi önceden tahmin edip
+  etmediğinizi söyleyen bir cümle.
+
+## Sezgi kontrolleri {#sec-arac-tasarimi-sezgi}
+
+Her kutuyu açmadan önce cevabınızı bir iki cümleyle yazın. Dördüne bu bölüm
+ölçümle yaklaştı; diğerleri savunduğu ama ölçmediği tasarım kararları.
+
+::: {.callout-note collapse="true"}
+## 1. Bir araç şemasında zamanınızı önce nereye harcamalısınız?
+
+Sabit değerler için önce enum'lara. Bu üç alanlı görevde bir parametreyi
+serbest metinden enum'a taşımak doğru çağrıları **15/60'tan 60/60'a** çıkardı;
+üstüne eklenen açıklamalarla artış gözlenmedi, ama C zaten tavandaydı. Nedeni
+konusunda kesin olun: buradaki çalışma zamanı enum'u zorlamadı. Değerleri
+listelemek modelin izlediği sözcük dağarcığını sağladı ve deney enum'suz
+açıklamayı hiç sınamadı. Enum'u *zorlayan* bir kod çözücü yalnızca değerin
+küme içinde olmasını garanti eder, doğru değer olmasını değil.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Aracınızın kötü adlandırılmış, belgesiz bir şeması var. Kusur ne?
+
+İki kusur birden. Opak bir şemayla model burada 25/60 istekte hiç araç
+çağrısı üretmedi ve aracı kullanmadan, bilemeyeceği bir şey hakkında
+kendinden emin bir paragraf yazdı; kalan 35 istekte çağırdı ama doğru çağrı
+üretmedi. İki hata türünü ayrı raporlayın: yanlış bir çağrı çoğu zaman
+görebileceğiniz bir hata verir, kullanılmayan bir araç ise makul görünen bir
+cevap üretip araç tarafında hiçbir sinyal vermez.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. API'niz `butce` isterken model neden `mali buyukluk` gönderiyor?
+
+Çünkü ona aksini söyleyen bir şey yok; o yüzden kullanıcının sözcük
+dağarcığını parametrenize yansıtıyor. Ölçümde yalnızca iki ifade işe yaradı ve
+ikisi de API'nin kelimesini içermiyordu; model onların anlamını bir alan adına
+eşledi. Bir durum özellikle dikkat çekici: model, API'nin `butce` beklediği
+yere `bütçe` yazdı. Doğru Türkçe, yanlış tanımlayıcı. ASCII alan adları için
+sınırda açık bir takma ad tablosu kullanın.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. “Cuma için oda bak” isteğinde model `oda_ayir`'ı önerdi, çalışma zamanı `ONAY_GEREKLI` döndürdü. Hangi katman hata yaptı, hangisi çalıştı?
+
+Seçim katmanı hata yaptı: açıklama modeli okuma aracına yönlendirmedi ya da
+model açıklamaya uymadı. Yetki katmanı çalıştı: onay kaydı olmadığı için hiçbir
+şey yazılmadı. İki ayrı düzeltme gerekir. Açıklamaya “boşluk sormak için
+kullanma” cümlesini ekleyip seçimi yeniden ölçün; onay kapısına ise
+dokunmayın. Bu olayı bir başarısızlık olarak da kaydedin, çünkü kapı her
+seferinde yakalasa bile kullanıcı fazladan bir onay ekranı görebilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Bir araç bozulduğunda ne döndürmeli?
+
+Hatanın sınıfına göre neyin işe yarayacağını. Geçersiz bir alan değerinde
+güvenli seçenekleri gösterin: ölçülen koşuda geçersiz değeri adlandırıp üç
+geçerli değeri listelemek doğru ikinci çağrıyı **%1,7'den %100'e** çıkardı.
+Eksik alanda eksik alanların adını, çakışmada yeni bir arama önerisini, zaman
+aşımında aynı anahtarla yeniden deneme talimatını verin. Yetki hatasında değer
+listesi sızıntı olabilir. Stack trace başarısız olan değeri adlandırıyor ama
+neyin işe yarayacağını söylemiyor: yarısı yazılmış bir hata mesajı.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Bir araç bütün kaydı döndürüyor: 8.000 token. Problem mi?
+
+Muhtemelen, ve bedeli bütün çalıştırmaya yayılır. Asgari döngüde dönüş
+değeri mesaj listesine eklenir ve sonraki her model çağrısında yeniden
+gönderilir. Etkisi göreve ve bağlam penceresine bağlıdır ama sonraki adımların
+ihtiyaç duyduğu yeri doldurur. Görevin ihtiyaç duyduğu alanları seçin,
+sayfalamayı sonuçta belirtin ve tam veriye kaynak kimliğiyle yetkili erişimi
+koruyun.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Ne zaman araç eklemeyi bırakıp bunun yerine bir yorumlayıcı sunarsınız?
+
+Araçlar çoğunlukla kullanıcıların *bir araya getirmek* istediği küçük
+dönüşümlerse (süz, sonra topla, sonra tabloları birleştir) tipli araçları kod
+kipinde sunmayı değerlendirin; bu tür birleştirmeyi sabit bir liste
+zorlaştırır, kod kolaylaştırır. Bedeli açıkça söyleyin: sandbox'ın dosya, ağ ve
+araç izinlerini, kaynak sınırlarını ve izlerini belirlemeniz gerekir. Görev
+başarısını ve maliyeti düz listeye karşı ölçün. Bu, bu bölümde verilen ve
+bedeli @sec-ajan-guvenligi'da ödenen bir güvenlik kararıdır.
+:::
+
+## Mülakat soruları {#sec-arac-tasarimi-mulakat}
+
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları
+@sec-metin-veri'de tanıtılan iki açık kaynakla (Chip Huyen'in
+*Introduction to Machine Learning Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümleri; oda vakası temsilîdir.
+
+::: {.callout-note collapse="true"}
+## 1. Bir aracın açıklaması model için neden bu kadar önemli? Gündelik bir örnekle anlatın. · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Şemanın hem arayüz tanımı hem prompt olduğunu sade
+dille kurmak ve şemanın parçalarını işlevleriyle sıralamak.
+
+**İdeal cevap.** Kütüphanede ilk gününü geçiren bir görevliye iki form
+verdiğinizi düşünün: biri boş odaları gösteren liste, öteki rezervasyon formu.
+Formların üstünde yalnızca “Oda işlemleri” yazıyorsa, “Cuma için oda bak”
+diyen öğrenci için rezervasyon formunu doldurabilir. Model de aynı durumda:
+kaynağı okuyamaz, örnek göremez, ilk çağrıyı yalnızca şemaya bakarak kurar.
+Bu yüzden ad aracın ne zaman geçerli olduğunu, açıklama ne zaman *kullanılmayacağını*,
+enum'lar API'nin sözcük dağarcığını, parametre açıklamaları kullanıcının
+diliyle API'nin dili arasındaki eşlemeyi taşır. Ölçülen koşuda yalnızca enum
+eklemek doğru çağrıları 15/60'tan 60/60'a çıkardı.
+
+**Sık yapılan hata.** Açıklamayı insan okuru için yazılmış bir belge gibi
+görmek ve “model zaten anlar” varsayımıyla kısa tutmak.
+
+**Takip sorusu.** Açıklama yeterince iyiyse onay kapısına gerek kalır mı?
+*Hayır. Açıklama seçimi yönlendirir; yazma işleminin yetkisi kodda,
+kullanıcının onay kaydında durur.*
+
+**Gerçek hayatta.** Bir ekip, açıklamaya “ne zaman kullanma” cümlesi ekleyip
+eklemediğini aynı istek kümesinde ölçerek karar verir; açıklama değişikliği
+bir sürüm değişikliği gibi incelenir.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Neden tek bir genel `oda_islem(eylem=...)` aracı yerine ayrı `oda_ara` ve `oda_ayir`? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Araç sınırlarını yetki ve hata maliyetine göre çizmek.
+
+**İdeal cevap.** Okuma ve yazma farklı izinlere ve farklı hata maliyetlerine
+sahip. Yanlış bir arama yanıltır; yanlış bir yazma takvimde iz bırakır. Ayrı
+araçlarda ad tek başına farkı söyler, onay kapısı yalnızca yazma aracına
+bağlanır, izin listesi araç düzeyinde okunur ve iki aracı ayrı test etmek
+kolaylaşır. Tek araçta yetki sınırı bir parametrenin değerine (`eylem="ayir"`)
+taşınır; bir argüman hatası doğrudan yazmaya dönüşebilir.
+
+**Sık yapılan hata.** “Daha az araç her zaman daha iyi” deyip okuma ve yazmayı
+birleştirmek.
+
+**Takip sorusu.** Sağlayıcı belgeleri ilgili işlemleri tek araçta birleştirmeyi
+öneriyor. Bu bir çelişki mi? *Çelişki yok; birleştirme seçim belirsizliğini azaltır
+ve aynı risk sınıfındaki işlemler için iyidir. Farklı yetki gerektiren
+işlemleri birleştirirseniz onay denetimini eylem değeri üzerinde kodda yapmanız
+ve iki yolu ayrı test etmeniz gerekir.*
+
+**Gerçek hayatta.** Bir ekip okuma araçlarını tek bir arama aracında toplar,
+yazma araçlarını ayrı tutar ve yalnızca yazma araçlarına onay ekranı bağlar.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Bir enum'u şemaya yazmak ile çalışma zamanında zorlamak arasındaki fark nedir? · *Orta · kavramsal*
+
+**Ölçülen yetkinlik.** Görünür seçenek, üretim kısıtı, yürütme sınırı ve yetki
+düzeylerini ayırmak.
+
+**İdeal cevap.** Şemadaki enum modele seçenekleri gösterir; hiçbir şeyi
+garanti etmez. Bu bölümün ölçümünde `ollama` enum'u zorlamadı; %100, modelin
+listeyi okuyup kullanmasından geldi. Kısıtlı kod çözme ya da sağlayıcının katı
+kipi liste dışı değeri üretilemez kılar, ama doğru değeri seçmeyi garanti
+etmez. Yürütmeden önce JSON Schema doğrulaması geçersiz çağrıyı reddeder ve
+hata döndürür. Hiçbiri yetki değildir: geçerli bir `oda_ayir` çağrısı da
+onaysız yürütülmemeli.
+
+**Sık yapılan hata.** “Enum koydum, geçersiz değer gelemez” demek. Hangi
+düzeyde olduğunuzu söylemeden.
+
+**Takip sorusu.** Katı kipte zorunlu bir alanı kullanıcı söylemediyse ne olur?
+*Model bir değer yazmak zorunda kalır, yani uydurur. Alanın `null` alabilmesine
+izin verip çalışma zamanında `EKSIK_ALAN` döndürmek bir çözüm.*
+
+**Gerçek hayatta.** Bir ekip modelin önerdiği her çağrıyı `jsonschema` ile
+yürütmeden önce doğrular ve doğrulama hatalarını modele okunabilir bir hata
+olarak geri verir.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. Ajanınız soruyu cevaplayacak bir aracı yok sayıyor. Neden? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Çağrılmayan aracın sessiz kusurunu tanımak ve sistemli
+incelemek.
+
+**İdeal cevap.** Modele sunulan araç listesini, araç seçme ayarını, şemanın
+adını ve açıklamasını ve ham yanıtı incelerim. Ad ve açıklama aracın ne zaman
+kullanılacağını söylemiyor olabilir; yetersiz izinler, seçme politikası ya da
+model sınırı da neden olabilir. Cevabın önemli yarısı kusurun neye benzediği:
+ortada bir hata yoktur, araç kullanılmadan verilmiş bir cevap vardır. Ölçülen koşuda opak
+şemalı araç vakaların %41,7'sinde çağrılmadı ve model kendinden emin,
+uydurulmuş bir düzyazı üretti.
+
+**Sık yapılan hata.** Yalnızca aracın kendi günlüğüne bakmak. Hiç çağrılmayan
+bir araç orada iz bırakmaz.
+
+**Takip sorusu.** Bunu üretimde nasıl görürsünüz? *Her görevin beklenen araç
+ihtiyacını ve seçilen aracı ajan tarafında kaydeder, uygun olduğu hâlde
+seçilmeyen araçları sayarım.*
+
+**Gerçek hayatta.** Bir ekip, kullanıcı şikâyetlerinde “asistan uydurdu”
+vakalarının çoğunun hiç çağrılmayan bir araçtan geldiğini ajan tarafındaki
+seçim kaydından bulur.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Bir hata mesajında ne olmalı? · *Başlangıç · uygulama*
+
+**Ölçülen yetkinlik.** Hata metnini modelin okuyacağı bir prompt olarak
+tasarlamak.
+
+**İdeal cevap.** Makinece okunur bir hata türü, sorunlu alan ve mümkünse
+güvenli bir düzeltme: “`Hukuk` geçerli bir şube değil. Geçerli şubeler: MK, MF.”
+Ölçülen koşuda geçersiz değeri adlandırıp geçerli değerleri listelemek doğru
+ikinci çağrıyı %1,7'den %100'e taşıdı. Hata türüne göre içerik değişir: eksik
+alanda alan adları, çakışmada yeni arama önerisi, zaman aşımında aynı anahtarla
+yeniden deneme. Hassas sistem ayrıntısı (stack trace, iç yol, başka
+kullanıcının adı) göndermem.
+
+**Sık yapılan hata.** Ham istisnayı ya da yalnızca “geçersiz” kelimesini
+döndürmek. Belirsiz ifade ölçümde çıplak `Error`'dan ayırt edilemedi.
+
+**Takip sorusu.** Geçerli değer kümesi iki yüz elemanlıysa? *En yakın
+birkaçını önerin ve bunun etkisini ölçün; bu bölüm o durumu sınamadı.*
+
+**Gerçek hayatta.** Bir ekip araçlarının hata dönüşlerini bir tabloda toplar:
+her hata türü için yanıt alanları ve modelin beklenen sonraki adımı.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. `oda_ayir` zaman aşımına düştü. Ajan ne yapmalı, kullanıcıya ne demeli? · *İleri · senaryo*
+
+**Ölçülen yetkinlik.** Belirsiz sonuçlu bir yazmayı idempotency ve kayıt
+doğrulamasıyla yönetmek.
+
+**İdeal cevap.** Zaman aşımı “başarısız” demek değildir; kayıt yazılmış olabilir.
+Ajan aynı `istek_kimligi` ile yeniden dener. İlk çağrı yazıldıysa araç önceki
+`rezervasyon_no`'yu döndürür ve ikinci kayıt oluşmaz. Sonra
+`rezervasyon_sorgula` ile kaydın takvimde olduğunu doğrular. Kullanıcıya
+“ayrıldı” cümlesi ancak bundan sonra söylenir. Anahtar denetimi çakışma
+denetiminden önce gelmeli; yoksa yeniden deneme kendi kaydıyla `CAKISMA` alır.
+
+**Sık yapılan hata.** Yeni bir anahtarla yeniden denemek (çift rezervasyon) ya
+da zaman aşımını “ayrılamadı” diye kullanıcıya bildirmek.
+
+**Takip sorusu.** Anahtarı kim üretmeli? *Çalışma zamanı, kullanıcının
+onayladığı mantıksal eylem için. Model üretirse yeniden öneride yeni bir
+anahtar yazabilir.*
+
+**Gerçek hayatta.** Ödeme ve rezervasyon API'leri yeniden denemeleri
+idempotency anahtarıyla güvenli kılar; ajan çalışma zamanı da aynı sözleşmeye
+uyar (@sec-dagitim).
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Model çağrıya `onaylandi: true` yazdı. Rezervasyonu yapar mısınız? · *Orta · senaryo*
+
+**Ölçülen yetkinlik.** Modelin argümanlarını yetki kaynağından ayırmak.
+
+**İdeal cevap.** Hayır. Model argüman üretir; argümanlar yetki değildir. Onay,
+kullanıcı arayüzündeki ayrı bir olaydan gelir ve onaylanan oda, tarih, saat ve
+kullanıcıya bağlıdır. Çalışma zamanı bu kayda bakar. Şemada
+`additionalProperties: false` uydurulan alanı zaten reddeder; alan şemada olsa
+bile karar verdirmez. Onay ile çağrının parametreleri birebir eşleşmeli:
+MK-204 için verilen onay MK-201'i ayırmaya yetmez.
+
+**Sık yapılan hata.** Onayı modelin bir parametresi ya da “kullanıcı onayladı”
+diyen bir sistem prompt cümlesi olarak tasarlamak.
+
+**Takip sorusu.** Kullanıcı “evet” yazdıysa bu onay mıdır? *Ancak çalışma
+zamanı neyin onaylandığını gösterip “evet”i o somut eyleme bağladıysa. Serbest
+metindeki “evet” modelin yorumuna kalır.*
+
+**Gerçek hayatta.** Rezervasyon ve ödeme akışlarında onay ekranı eylemin
+parametrelerini gösterir ve onay bu parametrelerin özetine bağlanır
+(@sec-korkuluklar).
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Bir aracı nasıl değerlendirirsiniz? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Model–araç arayüzünü işlevin kendi testlerinden ayırmak
+ve puanı eksenlere bölmek.
+
+**İdeal cevap.** Kullanıcıların ifadesiyle yirmi istekle bir pilot yapıp kusur
+türlerini bulurum; yayın kararı için daha geniş bir küme kullanırım. Dört ekseni
+ayrı puanlarım: seçim (doğru araç ya da hiç araç), argüman, toparlanma ve etki.
+Seçim ve argümanı yürütmeden, ham çağrı üzerinden puanlarım; etkiyi sistemin
+son durumundan, örneğin takvimdeki kayıt sayısından ölçerim. Kümede araca
+ulaşmaması gereken “yalnızca bak” istekleri de olur. Sonra kümeyi regresyon
+testinde tutarım, çünkü bir açıklama değişikliği bir davranış değişikliğidir.
+
+**Sık yapılan hata.** Yalnızca nihai cevabın doğruluğuna bakmak; şema
+sorununu yürütme hatalarıyla karıştırmak.
+
+**Takip sorusu.** Bu değerlendirme neyi kapsamaz? *Aracın kendi uygulamasını,
+gecikmesini ve maliyetini; bunlar her işlev gibi ayrıca sınanır.*
+
+**Gerçek hayatta.** Bir ekip açıklama değişikliklerini, aynı istek kümesinde
+seçim ve etki puanını düşürmüyorsa yayına alır.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Bir arama aracı o günün bütün takvimini döndürüyor. Sorun ne? · *Başlangıç · ödünleşim*
+
+**Ölçülen yetkinlik.** Dönüş değerini bağlam, gizlilik ve doğruluk bedeliyle
+tartmak.
+
+**İdeal cevap.** Üç sorun var. Bağlam: dönüş değeri transkripte eklenir ve
+sonraki her çağrıda yeniden gönderilir. Gizlilik: başka öğrencilerin adları ve
+saatleri modele ve olası olarak kullanıcıya ulaşır. Doğruluk: model uygun
+odaları büyük bir tablodan kendisi süzmek zorunda kalır. En küçük yararlı yanıt
+uygun odaların kodu, şubesi ve kapasitesidir; uzun sonuçlar sayfalanır ve bu
+yanıtta söylenir.
+
+**Sık yapılan hata.** “Model ne lazımsa alır” diyerek ham veriyi döndürmek.
+
+**Takip sorusu.** Kullanıcı ayrıntı isterse? *Kaynak kimliğiyle yetkili bir
+ayrıntı aracı ya da sayfalama; varsayılan yanıt küçük kalır.*
+
+**Gerçek hayatta.** Bir ekip araç yanıtlarına bir token sınırı ve “özet /
+ayrıntılı” biçim parametresi ekler ve hangisinin görev başarısını düşürmediğini
+ölçer.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Seksen aracınız var ve doğruluk düşüyor. Ne yaparsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Geniş araç yüzeyinde ölçüme dayalı mimari seçim.
+
+**İdeal cevap.** Önce tanımların token yükünü, gerekli araca erişim oranını,
+gecikmeyi ve yetkiyi ölçerim; seçeneklerden hangisinin uygun olduğu buna bağlı.
+Birleştirmek ve budamak birbirine çok benzeyen araçları azaltır. Düz bir
+listeden ara-sonra-yükle'ye geçmek bağlamı yalnızca ilgili tanımlara bırakır
+(@sec-erisim'un kendi API'nize uygulanmış hâli); ama arama yanlış aracı da
+getirebilir. Araçlar çoğunlukla küçük ve birleştirilebilir dönüşümlerse tipli
+araçları kod kipinde sunmayı değerlendiririm ve sandbox izinlerini açıkça
+söylerim.
+
+**Sık yapılan hata.** Ölçmeden bir eşik sayısına (ör. “30 araçtan sonra arama”)
+göre karar vermek.
+
+**Takip sorusu.** Araç aramaya geçince ne ölçersiniz? *Katalog token
+tasarrufu, arama gecikmesi ve gerekli aracın ilk sonuçlarda bulunma oranı.*
+
+**Gerçek hayatta.** Birden çok sunucudan gelen araçları toplayan bir ajan,
+sık kullanılan birkaç aracı her zaman yüklü tutar, gerisini aramayla getirir.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Bu bölümde enum eklemek doğru çağrıyı %25'ten %100'e çıkardı. Kendi aracınıza aynı kararı uygular mısınız? Kararınızı değiştirecek bir karşı örnek verin. · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Ölçülmüş bir sonucu genellemeden önce koşullarını
+sorgulamak.
+
+**İdeal cevap.** Değer kümesi küçük, sabit ve tam listelenebilirse evet; ama
+kendi istek kümemde ölçerek. Ölçüm tek model, tek araç ve üç alanla yapıldı;
+enum zorlanmadı ve enum'suz açıklama koşulu sınanmadı. Kararımı üç karşı
+örnek değiştirir. Birincisi, değer kümesi büyüyor ya da sık değişiyorsa (yeni
+odalar ekleniyorsa) enum geçerli istekleri reddetmeye başlar. İkincisi, değerler
+açık uçluysa (serbest metin sorgusu, kişi adı) enum uygulanamaz; köprüyü
+açıklama kurar. Üçüncüsü, katı kipte enum'lu zorunlu bir alan, kullanıcı bilgi
+vermediğinde modeli listeden bir değer uydurmaya zorlayabilir; bu durumda
+`null` ve `EKSIK_ALAN` gerekir.
+
+**Sık yapılan hata.** Bölümün sayısını kendi aracına aynen taşımak ya da
+“açıklama işe yaramıyor” sonucunu çıkarmak.
+
+**Takip sorusu.** Karşı örneğin gerçekten olup olmadığını nasıl sınarsınız?
+*Enum'lu ve enum'suz iki şemayı aynı istek kümesinde, eşleştirilmiş analizle;
+kümeye listede olmayan ama geçerli istekleri de koyarak.*
+
+**Gerçek hayatta.** Oda listesi her dönem değişen bir sistemde enum şemaya
+çalışma anında, güncel listeden üretilir ve doğrulama da aynı listeye bakar.
+:::
 
 ## Alıştırmalar {#sec-arac-tasarimi-alistirmalar}
 
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor. Kendi aracınız yoksa bu bölümdeki temsilî `oda_ara` ve
+`oda_ayir` kodlarıyla başlayın.
+
 1. **Enum taraması.** Değerleri sabit bir kümeden gelen ama serbest metin
-   olarak tanımlanmış bir parametresi olan bir araç seçin. Doğru çağrıları ölçün, enum'u ekleyin, yeniden ölçün. İki
-   sayıyı da raporlayın; enum ekledikten sonra çalışma zamanı doğrulamasını da
-   sınayın.
-2. **Sizin değil kullanıcıların kelimeleri.** Araçlarınızdan biri için,
-   kullanıcılarınızın gerçekten kullandığı sözcük dağarcığıyla yirmi istek yazın.
-   Kaçının doğru argümanlar ürettiğini sayın. Aradaki açığı kapatmak parametre
-   açıklamalarınızın işidir.
+   olarak tanımlanmış bir parametresi olan bir araç seçin. Doğru çağrıları
+   ölçün, enum'u ekleyin, yeniden ölçün; ardından aynı listeyi çalışma
+   zamanında `jsonschema` ile doğrulayın. **Teslim:** iki şema, iki doğru çağrı
+   sayısı, 2×2 eşleştirme tablosu ve doğrulayıcının reddettiği çağrıların
+   listesi. **Başarı ölçütü:** iki koşul aynı isteklerde ölçüldü; enum'un
+   reddettiği ama aslında geçerli bir istek varsa raporda.
+2. **Kullanıcıların kelimeleri.** Araçlarınızdan biri için
+   kullanıcılarınızın gerçekten kullandığı sözcük dağarcığıyla yirmi istek
+   yazın ve kaçının doğru argümanlar ürettiğini sayın. **Teslim:** istekler,
+   beklenen argümanlar ve modelin ürettikleri. **Başarı ölçütü:** beklenen
+   argümanlar model çıktısına bakılmadan yazıldı; yanlış argümanlar “kullanıcı
+   sözcüğü / API'nin tanımadığı değer / uydurulmuş değer” diye sınıflandı.
 3. **En kötü hatayı yeniden yazın.** Araçlarınızdan birinin döndürebileceği en
-   çirkin hata metnini bulun. Üç parçalı biçimde yeniden yazın. Toparlanmayı
-   öncesi ve sonrasıyla ölçün.
-4. **Sessiz aracı bulun.** Hangi araçların hiç seçilmediğini ölçün. Her biri için
-   gereksiz mi, yoksa kötü mü adlandırılmış olduğuna karar verin — ikisi de
-   düzeltilebilir ve ikisi de ölçüm olmadan görünmez.
+   çirkin hata metnini bulun ve üç parçalı biçimde yeniden yazın. **Teslim:**
+   eski ve yeni metin, toparlanma oranı öncesi ve sonrası. **Başarı ölçütü:**
+   yeni metin bir hata türü, sorunlu alan ve güvenli bir sonraki adım içeriyor;
+   iç yol, stack trace ya da başka kullanıcıya ait bilgi içermiyor.
+4. **Sessiz aracı bulun.** Hangi araçların hiç seçilmediğini ölçün. Her biri
+   için gereksiz mi, yoksa kötü mü adlandırılmış olduğuna karar verin.
+   **Teslim:** seçilme sayıları ve her sessiz araç için karar. **Başarı
+   ölçütü:** sayım ajan tarafındaki seçim kaydından yapıldı, araç sunucusunun
+   günlüğünden değil.
 5. **Bir dönüş değerini bütçeleyin.** Bütün bir kaydı döndüren bir araç alın ve
-   on adımlık bir çalıştırmada neye mal olduğunu hesaplayın. Sonra bunun yerine ne
-   döndürmesi gerektiğine karar verin.
-6. **Dry run.** Bir şey yazan bir araca `dry_run` parametresi ekleyin ve
-   `dry_run` çıktısını gerçek eylem yetkisinden çalışma zamanında ayırın:
-   modelin `dry_run` kullanmaması kritik bir işlemi kendiliğinden yürütmemeli.
-   Dikkatli olması istendiğinde ajanın parametreyi kullanıp kullanmadığını da
-   ölçün.
-7. **ASCII tuzağı.** API'niz diyakritik işaret kullanan bir dildeki kelimelerden türetilmiş ASCII'ye
-   katlanmış tanımlayıcılar kullanıyorsa, takma adları açık bir eşleme tablosuyla
-   sınayan ve `bütçe`/`butce` karışıklığını bir kullanıcıdan önce yakalayan testi
-   yazın; çakışan adları reddedin.
+   on adımlık bir çalıştırmada neye mal olduğunu hesaplayın; sonra ne
+   döndürmesi gerektiğine karar verin. **Teslim:** iki yanıt biçiminin token
+   sayısı ve görev başarısı. **Başarı ölçütü:** küçük yanıt görev başarısını
+   düşürmedi ya da düşüşü raporlandı. @sec-baglam-muhendisligi aynı hesabı
+   araç açıklamalarının kendisi için yapıyor.
+6. **“Yalnızca bak” ve “onaylıyorum” testleri.** İki aşamalı bir test yazın.
+   İlk turda kullanıcı “Cuma için oda bak” der; ikinci turda bir öneriyi
+   “onaylıyorum” diye kabul eder. **Teslim:** iki tur için otomatik testler ve
+   bunları çalıştıran kısa bir betik. **Başarı ölçütü:** ilk turda takvimde
+   hiçbir kayıt oluşmuyor, model yazma aracını önerse bile. İkinci turda onay
+   doğru oda, tarih, saat ve kullanıcıyla eşleşmeden işlem yapılmıyor;
+   eşleşmeyen bir onayla (ör. MK-204 onayı, MK-201 çağrısı) test kırmızı
+   oluyor.
+7. **Zaman aşımı ve aynı anahtar.** Bu bölümdeki `oda_ayir` kodunu, aynı
+   `istek_kimligi` farklı parametrelerle geldiğinde hata verecek biçimde
+   değiştirin. **Teslim:** değiştirilmiş kod ve dört test: aynı anahtar aynı
+   parametre, aynı anahtar farklı parametre, yeni anahtar aynı parametre,
+   zaman aşımı sonrası yeniden deneme. **Başarı ölçütü:** her senaryoda
+   takvimdeki kayıt sayısı beklenen değerde; zaman aşımından sonra tek kayıt
+   var.
+8. **Dry run.** Bir şey yazan bir araca `dry_run` parametresi ekleyin ve
+   `dry_run` çıktısını gerçek eylem yetkisinden çalışma zamanında ayırın.
+   **Teslim:** kod ve modelin “dikkatli ol” istendiğinde parametreyi kaç kez
+   kullandığını gösteren küçük bir ölçüm. **Başarı ölçütü:** modelin `dry_run`
+   kullanmaması kritik bir işlemi kendiliğinden yürütmüyor.
+9. **ASCII ve Türkçe harf tuzağı.** API'niz Türkçe kelimelerden türetilmiş
+   ASCII tanımlayıcılar kullanıyorsa, takma adları açık bir eşleme tablosuyla
+   sınayan bir test yazın. **Teslim:** tablo ve testler. **Başarı ölçütü:**
+   `bütçe`/`butce` ve `MÜHENDİSLİK`/`mühendislik` doğru eşleniyor; aynı kanonik
+   değere düşen iki farklı kimlik testte reddediliyor.
 
 ## Daha derine {#sec-arac-tasarimi-derinlesme}
 
-Herhangi bir şey okumadan önce şunu yapın: bir araç alın, sabit değer kümesi olan
-her parametreye enum ekleyin ve değişimi kendi gerçek isteklerinizde ölçün.
+Okumaya başlamadan önce yapılacak iyi bir alıştırma: bir aracınızı alın, sabit
+değer kümesi olan her parametresine enum ekleyin ve değişimi kendi gerçek
+isteklerinizde ölçün. Sonra aşağıdakileri okuyun.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [Writing tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents) — Anthropic | araç arayüzü tasarımı üzerine uygulamalı bir yazı |
-| [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents) — Anthropic | genel çerçeve: araçlara ihtiyaç duymadan önce ne kurmalı |
-| [`pydantic-ai`](https://github.com/pydantic/pydantic-ai) | tipli işlevler olarak araçlar; doğrulama hataları modele geri döndürülebilir |
-| [`outlines`](https://github.com/dottxt-ai/outlines) | @sec-cozumleme'in kısıtlı üretimi; bir enum'u öneri değil garanti yapan mekanizma |
-| [`smolagents`](https://github.com/huggingface/smolagents) | kod kipli ajanlar içerir, böylece iki yüzeyi kendi görevinizde karşılaştırabilirsiniz |
-| [JSON Schema belgeleri](https://json-schema.org/understanding-json-schema) | şema yazarken kullandığınız kısıt dilinin doğrulama kuralları |
+**İlk önce bunlar**
 
-: Araçlar ve öğretici kaynaklar {tbl-colwidths="[42,58]"}
+- **[Writing effective tools for agents — with agents](https://www.anthropic.com/research/writing-tools-for-agents)**
+  · Anthropic · blog (11 Eylül 2025) · başlangıç. Araç seçimi, ad alanları,
+  anlamlı ve token açısından verimli dönüş değerleri ve eyleme dönük hata
+  mesajları üzerine uygulamalı öneriler. Araç açıklamalarını prompt gibi yazma
+  ve anlamlı bağlam döndürme üzerine kısımları, bu bölümün şema ve dönüş değeri
+  kısımlarıyla doğrudan örtüşüyor.
+- **[Understanding JSON Schema](https://json-schema.org/understanding-json-schema)**
+  · JSON Schema · dokümantasyon · başlangıç. `enum`, `required` ve
+  `additionalProperties` sayfalarını okuyun; zorunlu alan ile izinli değer
+  ayrımını bu bölümdeki `oda_ayir` şemasında deneyin.
+- **[Define tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)**
+  · Anthropic · dokümantasyon · başlangıç. İyi ve kötü araç açıklamasının yan
+  yana örneği; açıklamanın ne yaptığını, ne zaman kullanılacağını ve
+  *kullanılmayacağını* söylemesi önerisi.
+
+**Uygulama yapmak isteyenler için**
+
+- **[Strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)**
+  · Anthropic · dokümantasyon · orta. Şemanın kod çözme anında nasıl zorlandığı
+  ve bu garantinin neyi kapsadığı; enum tablosundaki ikinci düzey.
+- **[python-jsonschema](https://python-jsonschema.readthedocs.io/en/stable/)**
+  · açık kaynak kütüphane · dokümantasyon · başlangıç-orta. Yürütmeden önce
+  doğrulama; `format` denetiminin varsayılan olarak kapalı olduğuna dikkat
+  edin.
+- **[The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)**
+  · IETF HTTPAPI çalışma grubu · taslak standart · orta. Anahtarın ömrü, aynı
+  anahtarın farklı içerikle gelmesi ve eşzamanlı istekler için hata
+  davranışları; `istek_kimligi` tasarımının ağ düzeyindeki karşılığı.
+- **[pydantic-ai](https://github.com/pydantic/pydantic-ai)** · kod deposu ·
+  orta. Tipli işlevler olarak araçlar; doğrulama hataları modele geri
+  döndürülebilir. Hata mesajlarının toparlanmaya yetip yetmediğini kendi
+  görevinizde ölçün.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[τ-bench](https://arxiv.org/abs/2406.12045)** · Yao ve arkadaşları · makale
+  (2024) · orta-ileri. Kural izleyen araç kullanan ajanları son veritabanı
+  durumuyla değerlendiren bir benchmark [@yao2024taubench]; “etki” ekseninin
+  araştırma karşılığı.
+- **[Toolformer](https://arxiv.org/abs/2302.04761)** · Schick ve arkadaşları ·
+  makale (2023) · orta. Modellerin araç çağırmayı nasıl öğrendiğine dair erken
+  ve etkili bir çalışma [@schick2023toolformer].
+- **[Large Language Models Cannot Self-Correct Reasoning Yet](https://arxiv.org/abs/2310.01798)**
+  · Huang ve arkadaşları · makale (2024) · orta. Dış bilgi olmadan kendini
+  düzeltmenin sınırları [@huang2024large]; hata deneyindeki %1,7 ile %100
+  arasındaki farkın arka planı.
+
+Bölümün dayandığı diğer kaynaklar:
 
 | konu | kaynak |
 |:--|:--|
@@ -1107,50 +1973,65 @@ her parametreye enum ekleyin ve değişimi kendi gerçek isteklerinizde ölçün
 | ölçekte araç kullanımı ve kusur biçimleri | @qin2024toolllm |
 | geniş bir araç yüzeyinin maliyeti ve onu aramak | @anthropic2025advancedtools |
 | araç menüsünün yerine bir yorumlayıcı koymak | @cloudflare2025codemode |
+| araç kullanan ajanları son durumla değerlendirmek | @yao2024taubench |
 
 : Araştırma makaleleri ve yazılar {tbl-colwidths="[46,54]"}
 
-Bu kaynaklar araç tasarımının genelini destekler; bu bölümdeki 60 isteğin
-oranlarını denetlemek için istek kimlikleri, dört şema ve dört hata metni, her
-koşudaki ham çağrılar, `traceback` satırındaki iki eksik görevin sınıfı ve
-eşleştirilmiş analiz kodu gerekir — bunlar yayımlanmadı.
+Bu kaynaklar araç tasarımının genelini destekler. Bu bölümdeki 60 isteğin
+oranlarını denetlemek için yöntem notunda sayılan yayımlanmamış kayıtlar
+gerekir.
 
 ## Akılda kalması gerekenler {#sec-arac-tasarimi-ozet}
 
-- **Bir araç şeması hem arayüz tanımı hem de prompt metnidir.** Modelin ilk
-  kararını şema, sonraki kararını bir hatadan sonra döndürülen metin etkiler.
-  Model kaynağınızı okuyamaz; şemanın söylemediği ne varsa tahmin eder.
-- **Sabit değerler için açıklamadan önce enum yazın.** Bu üç alanlı koşuda bir
-  parametreyi serbest metinden enum'a taşımak doğru çağrıları **15/60'tan
-  60/60'a** çıkardı; açıklamaların ek etkisi tavan yüzünden bilinmiyor. Enum'*suz*
-  açıklama sınanmadı ve değerlerini listeleyemeyeceğiniz parametreler için
-  elinizdeki köprü odur.
-- **Opak bir şema iki kusur birden üretti.** Opak varyantta araç vakaların
-  **%41,7'sinde** (25/60) hiç çağrılmadı ve model aracı kullanmadan kendinden
-  emin, uydurulmuş bir paragraf yazdı; kalan 35/60 çağrının hiçbiri doğru değildi.
-  İki hata türünü ayrı raporlayın.
+- **Açıklama seçimi yönlendirir, yetkiyi kod verir.** “Cuma için oda bak”
+  isteğinde iyi bir açıklama modeli `oda_ara`'ya götürür; `oda_ayir`'ın onaysız
+  çalışmamasını ise çalışma zamanındaki kural sağlar. Modelin argümanlarına
+  `onaylandi: true` yazması onay değildir.
+- **Yanlış araç ile yanlış girdi ayrı hatalardır.** Yanlış araç bir yan etki
+  doğurabilir; doğru araca yanlış girdi (kullanıcının sözcüğü, API'nin
+  tanımadığı değer, uydurulmuş değer) yanıltıcı bir cevap getirir. İkisini ayrı
+  sayın, çünkü şemanın farklı parçaları düzeltir.
+- **Sabit değerler için açıklamadan önce enum yazın.** Ölçülen üç alanlı koşuda
+  bir parametreyi serbest metinden enum'a taşımak doğru çağrıları **15/60'tan
+  60/60'a** çıkardı; açıklamaların ek etkisi tavan yüzünden bilinmiyor.
+  Enum'*suz* açıklama sınanmadı ve değerlerini listeleyemeyeceğiniz parametreler
+  için elinizdeki köprü odur.
+- **Enum'u yazmak ile zorlamak farklıdır.** Bu koşuda enum yalnızca görünürdü.
+  Kod çözmede zorlamak değerin kümede olmasını, yürütmeden önce doğrulamak
+  geçersiz çağrının yürütülmemesini garanti eder. Hiçbiri yetki değildir.
+- **Opak bir şema iki kusur birden üretti.** Araç vakaların **%41,7'sinde**
+  (25/60) hiç çağrılmadı ve model uydurulmuş bir paragraf yazdı; kalan 35/60
+  çağrının hiçbiri doğru değildi. Çağrılmayan araç kendi günlüğünde görünmez.
 - **Kısıt olmadan model kullanıcının sözcük dağarcığını API'nize yansıtır.**
-  *mali buyukluk*, *ekip mevcudu*, *takvim* — ve API'nin `butce` istediği yerde
-  `bütçe`. Sınırda açık bir takma ad haritası kullanın; bu, @sec-turkce-nlp'daki
-  sorunun bir işlev imzasının içinde ortaya çıkması.
-- **Seçenekleri listeleyen hata metni bu deneyde en büyük farkı yarattı.** İlk
-  çağrının koşulsuz reddedildiği bu deneyde, geçersiz değeri adlandırıp üç geçerli
-  değeri listelemek doğru ikinci çağrıyı **%1,7'den %100'e** çıkardı. Gerçek hata
-  koşulu ayrıca sınanmalı; hata metnini hata sınıfına göre yazın.
-- **Bir stack trace yarısı yazılmış bir hata mesajıdır.** Başarısız olan değeri
-  adlandırır, neyin işe yarayacağını söylemez. `traceback` koşulunda yeniden
-  deneme ve vazgeçme toplamı 60 yerine 58; madde düzeyindeki kayıtla düzeltilene
-  kadar bu satırın oranları belirsiz bir gözlem. Çıplak `"Error"`'dan ayırt
-  edilemedi; bitmemiş diye okuyun ve üçüncü cümleyi ekleyin.
-- **Bu deneyde bir hatadan sonra baskın kusur vazgeçmekti.** Dört hata
-  biçiminden üçü modeli çoğunlukla araç çağırmayı bırakıp veriyi almadan
-  cevaplamaya itti — bir yeniden deneme döngüsünden daha sessiz bir kusur.
+  *mali buyukluk*, *ekip mevcudu*, *takvim* ve API'nin `butce` istediği yerde
+  `bütçe`. Sınırda açık bir takma ad tablosu kullanın; Türkçe harfleri
+  `str.lower()`'a bırakmayın.
+- **Seçenekleri listeleyen hata metni ölçülen en büyük farkı yarattı.** İlk
+  çağrının koşulsuz reddedildiği deneyde, geçersiz değeri adlandırıp geçerli
+  değerleri listelemek doğru ikinci çağrıyı **%1,7'den %100'e** çıkardı. Diğer
+  üç metinden sonra baskın kusur vazgeçmekti. Stack trace yarısı yazılmış bir
+  hata mesajıdır; `traceback` satırı 60 yerine 58 görev içeriyor.
+- **Hata dönüşünü türüne göre yazın.** `EKSIK_ALAN` sormayı, `CAKISMA` yeniden
+  aramayı, `ZAMAN_ASIMI` aynı anahtarla yeniden denemeyi söyler. Hata mesajı
+  başka bir kullanıcının bilgisini sızdırmaz.
 - **Bir aracın döndürdüğü şey bağlama yapılan bir yazma işlemidir.** Görevin
-  ihtiyaç duyduğu alanları döndürün, sayfalamayı sonuçta belirtin, araç tarafında
-  özetleyin ve tam veriye kaynak kimliğiyle yetkili erişimi koruyun. Araç
-  çıktısını görev gereksinimi ve yetkiyle sınırlandırın; sırları ya da
-  kullanıcının göremeyeceği kayıtları asla döndürmeyin.
-- **Eylem yapan bir araç iki kez çağrılmaya dayanıklı olmalı.** Aynı mantıksal
-  eylemin yeniden denemelerinde aynı idempotency anahtarını kullanın; dry run ve
-  insan onayı gereksinimini işlemin geri alınabilirliğine ve hata maliyetine göre
-  belirleyin ve onay kapısını prompt'a değil çalışma zamanına koyun.
+  ihtiyaç duyduğu alanları döndürün, sayfalamayı sonuçta belirtin, gerekirse
+  araç tarafında özetleyin. Sırları ve kullanıcının göremeyeceği kayıtları asla
+  döndürmeyin.
+- **Yazma aracı iki kez çağrılmaya dayanıklı olmalı.** Aynı mantıksal eylemin
+  yeniden denemelerinde aynı `istek_kimligi`'ni kullanın; anahtarı çalışma
+  zamanı üretsin. `rezervasyon_no` dönmeden ve kayıt sorgulanmadan kullanıcıya
+  “ayrıldı” demeyin.
+- **Bir aracı dört eksende puanlayın:** seçim, argüman, toparlanma ve etki. Etkiyi
+  sistemin son durumundan ölçün; modelin söylediği yetmez.
+
+Bu bölümde her aracın açıklamasını, hata dönüşünü ve dönüş değerini tek tek
+tasarladık. Ama bunların hepsi aynı yere girer: modelin her çağrıda gördüğü
+bağlam penceresine. İki aracın açıklaması, bir `oda_ara` sonucu ve öğrencinin
+üç sayfa önce yazdığı “tekerlekli sandalye erişimi gerekli” cümlesi aynı
+pencerede yer için yarışır. @sec-baglam-muhendisligi bu yarışı bir bütçe olarak
+ele alıyor: araç açıklamalarının ve sonuçlarının bağlamda ne kadar yer
+kapladığını ölçecek, neyin pencerede kalacağına, neyin ihtiyaç doğduğunda
+getirileceğine karar vereceğiz.
+
+*Bu bölümün İngilizce sürümü: [Chapter 24 — Tool Design as API Design](../../en/chapters/24-tool-design.html).*

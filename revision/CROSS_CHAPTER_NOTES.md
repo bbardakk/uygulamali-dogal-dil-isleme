@@ -73,6 +73,12 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 
 `istek_kimligi` idempotency anahtarıdır. Yazma zaman aşımına düşerse aynı anahtarla yeniden denenir. Böylece aynı oda iki kez ayrılmaz.
 
+**Bölüm 24'ün eklediği ayrıntılar (bağlayıcı):**
+- Ek hata türleri: `EKSIK_ALAN`, `GECERSIZ_DEGER` (her iki araç için) ve `ONAY_GEREKLI` (onaysız yazma).
+- Örnek `ad` değeri `"öğrenci-17"`. `istek_kimligi` biçimi `"k-7f3a91c2"`.
+- `oda_ayir` önce idempotency denetimini (aynı `istek_kimligi` daha önce işlendi mi?), sonra çakışma denetimini yapar.
+- Senaryonun "bugünü": **16 Aralık 2026, Çarşamba**. "Cuma" = 18 Aralık 2026.
+
 **Kurallar:**
 - Okuma, karar ve yazma ayrı olaylardır.
 - "Oda bulundu" ile "oda ayrıldı" farklıdır. `rezervasyon_no` dönmeden ve kayıt sorgulanmadan kullanıcıya "ayrıldı" denmez.
@@ -268,6 +274,36 @@ kullanır. Yeni araç ya da oda eklenebilir, var olanlar değiştirilmez.
 - **Bölüm 24** (`24-arac-tasarimi.qmd:67`) enum'un üç düzeyi için @sec-cozumleme'ye gönderme yapıyor; bu bölümdeki “Sıcaklık ile şema kısıtı iki ayrı işlemdir” tablosu ve 18.4 bununla tutarlı.
 - Onay ve yetki göndermesi @sec-arac-tasarimi'ten @sec-ajan-guvenligi'na kaydırıldı (24. bölümde onay katmanı yok, 36. bölümde var). Vaka bölümüne (@sec-vaka) dair cümle oradaki para iadesi tablosuna göre yazıldı.
 - 13. bölümdeki markdown hatası `make check`'i durduruyor (bkz. Doğrulama).
+
+### 24 · API Tasarımı Olarak Araç Tasarımı
+
+- **23 (şu an revize ediliyor).**
+  - 24 artık 23'teki numaralı satıra (“6”) atıf yapmıyor.
+  - 24'te hâlâ şu üç bağ var:
+    - “asgari döngü istisnayı yakalayıp gözlem olarak geri verir”;
+    - “döngü `ERROR: {e}` döndürür” (stack trace paragrafındaki parantez);
+    - “@sec-ajan-anatomisi durmak bilmeyen bir ajanı bulmuştu”.
+  - 23'teki döngünün hata dönüş biçimi ya da bu bulgu değişirse 24'teki bu üç cümle güncellenmeli.
+- **Ortak oda vakası (23–30, koordinatör / CROSS_CHAPTER_NOTES için).** 24'te eklenen ya da sabitlenenler:
+  - yeni hata türleri `EKSIK_ALAN` (eksik alan listesiyle), `GECERSIZ_DEGER` (geçerli seçeneklerle), `ONAY_GEREKLI` (onaylanacak oda/tarih/saat ile);
+  - `ad` örnek değeri `öğrenci-17`;
+  - `istek_kimligi` biçimi `k-7f3a91c2` (çalışma zamanı üretir, model değil);
+  - ilk rezervasyon numarası `RZ-1042`;
+  - idempotency denetimi çakışma denetiminden önce gelir;
+  - aynı anahtar farklı içerikle gelirse hata;
+  - “bugün 16 Aralık 2026 Çarşamba, cuma = 18 Aralık”;
+  - örnek dolu kayıt: MK-201, 18 Aralık 13.00–15.00;
+  - şube takma adları: merkez/mk → MK, mühendislik/mf → MF.
+- **25.**
+  - Açılışındaki “50.000 token” atfı hâlâ geçerli (sonuçlar bölümü).
+  - 24'ün geçiş paragrafı 25'in revize açılışındaki “tekerlekli sandalye erişimi gerekli” cümlesine dayanıyor; o açılış değişirse geçiş güncellenmeli.
+  - Alıştırma 5, araç açıklamalarının bağlam maliyetini 25'e bağlıyor.
+- **27 (MCP).** Araç arama eşikleri (30–50 araç; 10 araç / 10.000 token) 24'te Aralık 2026 tarihli sağlayıcı belgesi olarak geçiyor; 27 aynı sayıları kullanırsa tutarlı olsun.
+- **28.** `sec-arac-tasarimi-hatalar` çapası korundu; başlık artık “Bir hata mesajı modele ne söylemeli?”.
+- **30.** “Etki” ekseni (son durumdan ölçüm, `yalnızca bak` istekleri) 30'a bağlanıyor.
+- **33 (@sec-dagitim).** Mülakat 6, idempotent yeniden denemeler için 33'e işaret ediyor; 33'te yeniden deneme ve idempotency anlatılmıyorsa atıf yumuşatılmalı.
+- **36 / 37.** Dolaylı prompt enjeksiyonu 36'ya, onay kapısı ve “onay parametre özetine bağlanır” 37'ye işaret ediyor.
+- **35.** `@sec-llm-degerlendirme'deydi` eki elle kontrol edilmeli (`check-suffixes`).
 
 ### Ek A · Ortam Kurulumu
 

@@ -376,6 +376,25 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
 - **incremental parsing** (artımlı ayrıştırma) ve **streaming** (akış).
 - **JSON mode** (JSON kipi) / **strict schema adherence** (şemaya sıkı uyum): ayrım 18.4'te.
 
+### 24 · API Tasarımı Olarak Araç Tasarımı
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `sec-arac-tasarimi` | açıklama seçimi yönlendirir, yetkiyi kod verir | “Cuma için oda bak”, `oda_ara`/`oda_ayir` v1/v2 | read vs write tool, description vs runtime gate | yok (temsilî) | yeni dal SVG'si (4 dal + yan etki sütunu) |
+| `-sema` “Aynı istek, iki ayrı hata” | yanlış araç ile yanlış girdiyi ayırmak | `tarih="cuma"`, `sube="Merkez Kütüphane"` | user vocabulary vs API vocabulary; invented values | yok | tablo: hata / şemada / kodda |
+| `-sema` “Enum: şemaya yazmak…” | görünür / zorlanmış / doğrulanmış / yetkilendirilmiş | `jsonschema` ile `oda_ayir` şeması | ölçülen enum zorlanmamıştı; strict kip ≠ doğru değer; null + `EKSIK_ALAN` | yok | çalıştırılabilir kod (çıktı birebir) |
+| `-hatalar` hata türü tablosu | hata türüne göre güvenli sonraki adım | `CAKISMA` / `ZAMAN_ASIMI` / `ONAY_GEREKLI` | retry only with same key; never “booked” before record check | yok | `oda_ara` kodu |
+| `-sonuclar` “Açıklama yetki vermez” | onay kapısı ve idempotency kodda | `oda_ayir` altı satır | key check before conflict check | yok | çalıştırılabilir kod |
+| `-degerlendirme` | dört eksen: seçim, argüman, toparlanma, etki | “yalnızca bak” istekleri | etkiyi son durumdan ölçmek | yok | tablo |
+| OJS araçları | önce tahmin, sonra ölçüm | iki widget | ölçülen sayılar aynen | yok | CSS değişkenli HTML çubuklar (Plot yerine) |
+
+**Sözlük önerileri.** - Bu bölümde yeni terim eklenmedi.
+- İki yeni terim kutusu sözlükte zaten var olan terimleri kullanıyor: “araç çağrısı” (tool call) ve “kısıtlı kod çözme” (constrained decoding). Bölümde toplam altı kutu var.
+- Öneri, ertelenmiş karar uyarınca yalnızca not olarak:
+  - “idempotency key” → “idempotency anahtarı”;
+  - “dry run” → “deneme çalıştırması (dry run)”;
+  - “approval gate” → “onay kapısı”.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

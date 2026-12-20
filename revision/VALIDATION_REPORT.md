@@ -475,6 +475,38 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Python çıktı blokları 375 px'te yatay kaydırılıyor (kitap genelindeki kod bloğu davranışı).
 - Ölçüm sayıları yeniden üretilmedi (ücretli API ya da model indirme yok). Ölçümler özgün metindeki gibi.
 
+### 24 · API Tasarımı Olarak Araç Tasarımı
+
+- **make check:** aşağıdaki denetimler temiz: glossary-check, check-numbering, check-links, check-glossary-use, check-ojs, check-themes, check-tables, check-markdown.
+  - `check-links` notu: “1 uncited bib entries”; benden değil, ekleme yapmadım.
+  - `check-suffixes`'te 24'e ait satır yok. Kalan tek uyarı 35. bölümde elle bakılacak `@sec-llm-degerlendirme'deydi`.
+  - Çalışma sırasında 25. bölümdeki `@sec-bellek'e/'in` hataları da görünüyordu; ikinci koşuda düzelmişlerdi.
+  - Kendi yazdığım ek hatası (`@sec-ajan-guvenligi'na` → `'ya`) düzeltildi.
+  - **Son koşu** (raporu yazdıktan sonra): `make check` bu kez `check-links`'te durdu. Nedeni, eşzamanlı revize edilen 26. bölümdeki dört bib anahtarı: `maharana2024locomo`, `wu2025longmemeval`, `sumers2024coala`, `park2023generative`. Diğer denetimleri tek tek çalıştırdım:
+    - `check-markdown`: 26:94'te bir sorun;
+    - `check-suffixes`: 26:818 (`'deki` → `'daki`) ve 35;
+    - `check-glossary-use`, `check-ojs`, `check-tables`: temiz.
+    - Bu koşuların hiçbirinde 24'e ait satır yok.
+- **qa_chapter.py 24:** `status_box=False method_note=True short_path=True goals=True sezgi=True mulakat_q=11 exercises=True deeper_links=10 deeper_groups=3 takeaways=True en_link=True svg=2 domain_hits=0 todo=0 dash_per_1k=0.5 not_but_per_1k=0.5`
+- **Sandbox render:** rsync kopyasında `quarto render chapters/24-arac-tasarimi.qmd` başarılı.
+  - Uyarıların tamamı başka bölümlere giden çapraz atıflar; tek dosya render'ında beklenen durum, `check-links` hepsini çözüyor.
+  - Bölüm içi atıflar ve 9 atıf anahtarı çözüldü.
+  - Sayfa yerel sunucuyla tarayıcıda açıldı.
+  - 375 px'te sayfa genişliği 375; yatay taşma yok.
+  - İki OJS aracı açık ve koyu temada çalıştı: tahmin seçimi, açılan çubuklar ve geri bildirim metni denendi. Koyu temada renk değişkenleri geçiyor.
+  - Yeni SVG koyu temada metin taşması olmadan görüntülendi.
+  - Sandbox ve sunucu silindi/durduruldu.
+  - Tarayıcı paneli sekme sınırına takıldığı için 04. bölümün eski bir sandbox dosya sekmesi kapatıldı.
+- **SVG XML ayrıştırma:** iki SVG de `xml.etree.ElementTree` ile ayrıştı (640×452, 760×308).
+- **Çapalar:** özgün dosyadaki bütün `{#sec-…}` / `{#fig-…}` / `{#tbl-…}` çapaları ve Adım 6 çapası yerinde. 24'e dışarıdan gelen 42 çıplak `@sec-arac-tasarimi` atfı ve 28'deki `-hatalar` atfı etkilenmiyor.
+- `check-readability.py` çalıştırılamadı (`wordfreq` kurulu değil). 35 kelime sınırı küçük bir betikle denetlendi.
+
+**Bekleyen / doğrulanamayan.**
+
+- Ölçülen deneylerin ham kayıtları yayımlanmamış (yöntem notunda yazıyor). `traceback` satırındaki iki eksik görev çözülemedi.
+- Oda vakası kodları temsilî. v1/v2 açıklamalarının seçim üzerindeki etkisi hiçbir modelde ölçülmedi; metinde de böyle belirtildi, ölçümü Alıştırma 6'ya bırakıldı.
+- 640 genişlikli yeni SVG 375 px'te ~281 px'e ölçekleniyor. Metin küçük ama okunuyor; kitabın 760'lık şekillerinden daha iri.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).
