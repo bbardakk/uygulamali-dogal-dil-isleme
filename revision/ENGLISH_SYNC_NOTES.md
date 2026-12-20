@@ -672,6 +672,28 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - **retry budget / yeniden deneme bütçesi**: yeniden denemelerin trafiğe oranına konan tavan (örnek: %10).
 - **circuit breaker / devre kesici**: arıza eşiği aşılınca bir bağımlılığa istek göndermeyi soğuma süresi boyunca durduran düzenek.
 
+### 33 · Dağıtım Topolojileri ve Güvenilirlik
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 33 açılış, `sec-dagitim-yeniden-deneme` | zaman aşımının üç sonucu; sorgula, sonra aynı anahtarla dene | `iade_talebi_ac` + `ZAMAN_ASIMI` | sağlayıcı yeniden denemesi (32) ile çift etki (33) ayrımı | yok | üç durum tablosu |
+| `sec-dagitim-yeniden-deneme` Deney kaydı B | serbest metin argümanı oynar, kimlik argümanı sabit kalır | `neden` 4–5 değer, `kod` sabit | A ile B'nin sayıları birbirine aktarılmaz | B'nin EN görev metniyle yeniden koşulması | tablo, `neden` listesi |
+| `sec-dagitim-idempotans` | niyet başına anahtar; dört kurallı servis sözleşmesi | `talep_sorgula`, `ANAHTAR_UYUSMAZLIGI` | anahtar ↔ niyet, parmak izi ↔ içerik | Python çıktısı (seed 33) | SVG zaman çizelgesi, OJS "kaç kayıt" |
+| `sec-dagitim-dayanikli` | çizim adı ve anahtarı | `IadeTalebiAc`, `…/iade-talebi` | iş akışı kimliği = niyet kimliği | yok | `ast.parse` |
+| `sec-dagitim-surum` | kanarya gücü | 40.000/ay, %5, ≈4.700/kol, ≈70 gün | hata bütçesi ≠ kanarya tetikleyicisi | hacim varsayımına göre | yok |
+
+**Sözlük önerileri.** | english | turkish |
+|:--|:--|
+| transactional outbox | işlemsel outbox |
+| durable execution | dayanıklı yürütme |
+| canary deployment | kanarya dağıtımı |
+| shadow deployment | gölge dağıtım |
+| compensating action | telafi eylemi |
+| saga | saga |
+| error budget | hata bütçesi |
+| batch invariance | batch değişmezliği |
+| effectively-once processing | etkin olarak bir kez işleme |
+
 ### 34 · Ajanlar için Gözlemlenebilirlik
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

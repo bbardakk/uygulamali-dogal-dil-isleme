@@ -1,77 +1,280 @@
 # Ajan Tabanlı RAG {#sec-ajan-rag}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 29. bölüm](../../en/chapters/29-agentic-rag.html). Birkaç dakikada
-çalışan küçük bir ölçüm: 660 gerçek Türkçe habere uydurma olgular ekilerek
-kurulan bir derlem üzerinde iki adımlı (two-hop: cevabı iki ayrı belgedeki
-bağlantılı bilgiye dayanan) sorular; karşılaştırma baştan bölümün konusunu
-kayırmasın diye yanında tek adımlı bir kontrol kümesi. Belgeler gerçek, ama
-olgular ve sorular kurgusal; sonuçlar bu yapay soru ve olgu düzenine aittir ve
-üretim trafiğini temsil ettikleri ayrıca gösterilmedi. Sabit hat @sec-rag'nin,
-döngü ise @sec-ajan-anatomisi'ün konusuydu; bu bölüm birini ötekinin içine
-koyduğunuzda ne olduğunu anlatıyor. Yazılım: `ollama` 0.24.0 üzerinden
-`qwen3.5:9b`, `snowballstemmer` 3.1.1, NumPy 2.5.2, Python 3.14.5.
+Cumartesi günü ailesiyle kampüse gelecek bir öğrenci, kütüphane asistanına
+şunu yazıyor: **“Masal saatinin yapıldığı şubeye hangi otobüs gider?”**
+Asistanın arkasında @sec-rag'deki gibi bir sistem var: soruyu alıyor,
+kütüphanenin duyuru ve bilgi sayfalarında arıyor, bulduğu belgelerle cevap
+yazıyor. Cevabın parçaları üç sayfaya dağılmış (temsilî):
+
+```text
+K11  Masal saati 19 Aralık 2026 Cumartesi 10.30–11.30 arasında Merkez
+     Kütüphane çocuk bölümünde yapılacaktır; ...
+K12  Merkez Kütüphane'ye kampüs ring hattı R1 ve 42 numaralı belediye
+     otobüsü gider; ...
+K13  Mühendislik Fakültesi Kütüphanesi'ne kampüs ring hattı R2 ve 115
+     numaralı belediye otobüsü gider; ...
+```
+
+Etkinlik duyurusu şubeyi söylüyor, otobüsü söylemiyor. Ulaşım sayfaları
+otobüsü söylüyor, masal saatini bilmiyor; yalnızca şube adını taşıyor.
+**İkinci aramayı yapabilmek için ilk aramada neyi öğrenmeniz gerekir?**
+
+Akla ilk gelen cevap şu: “Soruda hem masal saati hem otobüs geçiyor; iyi bir
+arama ikisini birden getirir.” Bu bölümdeki küçük arama koduyla deneyelim.
+Soru olduğu gibi arandığında ilk sırada etkinlik duyurusu K11 geliyor (3,52
+puan). İkinci sırada yanlış şubenin ulaşım sayfası K13 var (2,98), doğru sayfa
+K12 ancak üçüncü (2,60). İki ulaşım sayfası da soruyla yalnızca “otobüs” ve
+“gider” sözcüklerini paylaşıyor. Sorudaki “şube” sözcüğü hiçbir belgede
+geçmiyor. K12'yi K13'ten ayıran tek şey şubenin adı ve o ad yalnızca K11'de
+yazıyor. [İkinci aramanın anahtarı, ilk aramanın getirdiği belgenin
+içinde.]{.hl}
+
+Doğru yol iki aramadır. Önce “masal saati nerede?” diye arayıp K11'den
+*Merkez Kütüphane* adını öğrenirsiniz. Sonra bu adla ulaşım sayfasını
+ararsınız. İlk belgeden öğrenilip ikinci aramaya taşınan bu ada bu bölümde
+**ara anahtar** diyeceğiz. Hemen yanına bir kontrol sorusu koyalım: “Merkez
+Kütüphane'ye hangi otobüs gider?” Burada ara anahtar sorunun içinde yazılı.
+Tek arama K12'yi birinci getiriyor; ikinci bir arama yeni bir şey katmıyor.
+
+Bölümün bütün kararları bu iki soru arasındaki farktan çıkıyor. Hangi
+soruların ikinci aramaya ihtiyacı var? O ikinci arama önceden yazılabilir mi,
+yoksa ilk sonucun okunmasını mı bekler? **Ajan tabanlı RAG** (agentic RAG)
+bu kararı modele bırakır: model ilk sonucu okur, eksik olanı adlandırır ve
+gerekirse yeni bir sorgu gönderir. Bu esnekliğin ölçülebilir bir bedeli var:
+daha çok token (metin parçası), daha değişken gecikme ve “artık yeterli
+bilgim var” kararının bir model tahminine bağlanması.
+
+Senaryo, 23–30. bölümlerin kurgusal üniversitesinde geçiyor.
+@sec-cok-ajanli'deki aile günü programında masal saati Merkez Kütüphane'deydi;
+burada aynı etkinliğe nasıl gidileceğini arıyoruz. Belgeler, şubeler ve
+otobüs numaraları temsilîdir; gerçek bir kurum ya da hatla ilgisi yoktur.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">İkinci aramanın anahtarı ilk belgeden gelir</div>
+<svg viewBox="0 0 480 486" style="max-width:540px" role="img"
+     aria-label="Şematik akış. Üstte iki adımlı soru: Masal saatinin yapıldığı şubeye hangi otobüs gider? Birinci arama 'Masal saatinin' sorgusuyla etkinlik duyurusu K11'i getiriyor. K11'de şube adı Merkez Kütüphane yazıyor; bu ara anahtar. Ad K11'den kopyalanıp ikinci sorguya taşınıyor: Merkez Kütüphane otobüs. Ulaşım sayfası K12 derlemdeyse ilk sonuç K12, denetim şubenin tuttuğunu görüyor ve cevap 42; kaynak K11 ve K12. K12 derlemden çıkarılırsa ilk sonuç Mühendislik Fakültesi Kütüphanesi'nin sayfası K13, denetim şubenin tutmadığını görüyor ve cevap bilinmiyor. Alt panelde tek adımlı kontrol sorusu: Merkez Kütüphane'ye hangi otobüs gider? Şube soruda yazılı; tek arama K12'yi ve 42'yi buluyor, ikinci arama yeni bir şey getirmiyor.">
+  <defs>
+    <marker id="ch29-ok-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head"/>
+    </marker>
+    <marker id="ch29-ok-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head-accent"/>
+    </marker>
+    <marker id="ch29-ok-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="head-rose"/>
+    </marker>
+  </defs>
+
+  <rect x="12" y="8" width="456" height="46" rx="6" class="box"/>
+  <text x="26" y="26" class="t-xs t-b t-muted">SORU · İKİ ADIMLI</text>
+  <text x="26" y="44" class="t-sm t-b">“Masal saatinin yapıldığı şubeye hangi otobüs gider?”</text>
+
+  <line x1="240" y1="54" x2="240" y2="68" class="ln" marker-end="url(#ch29-ok-a)"/>
+
+  <rect x="12" y="72" width="456" height="28" rx="5" class="chip"/>
+  <text x="26" y="90" class="t-sm"><tspan class="t-b">1. arama</tspan> · sorgu: <tspan class="t-mono">“Masal saatinin”</tspan> → ilk sonuç K11</text>
+
+  <line x1="240" y1="100" x2="240" y2="114" class="ln" marker-end="url(#ch29-ok-a)"/>
+
+  <rect x="12" y="118" width="456" height="62" rx="6" class="box-navy"/>
+  <text x="26" y="136" class="t-xs t-b t-navy">K11 · ETKİNLİK DUYURUSU</text>
+  <text x="26" y="154" class="t-sm">Masal saati 19 Aralık Cumartesi 10.30–11.30,</text>
+  <text x="26" y="171" class="t-sm"><tspan class="t-b t-accent">Merkez Kütüphane</tspan> çocuk bölümünde.</text>
+  <text x="454" y="171" class="t-xs t-b t-accent t-end">← ara anahtar</text>
+
+  <line x1="80" y1="180" x2="80" y2="214" class="ln-accent" marker-end="url(#ch29-ok-b)"/>
+  <text x="94" y="195" class="t-xs t-b t-accent">K11'DEN KOPYALANIR</text>
+  <text x="94" y="208" class="t-xs t-accent">“Merkez Kütüphane” ikinci sorguya taşınır</text>
+
+  <rect x="12" y="218" width="456" height="28" rx="5" class="box-accent"/>
+  <text x="26" y="236" class="t-sm"><tspan class="t-b">2. arama</tspan> · sorgu: <tspan class="t-mono">“<tspan class="t-b">Merkez Kütüphane</tspan> otobüs”</tspan></text>
+
+  <line x1="123" y1="246" x2="123" y2="266" class="ln" marker-end="url(#ch29-ok-a)"/>
+  <line x1="357" y1="246" x2="357" y2="266" class="ln-rose ln-dash" marker-end="url(#ch29-ok-c)"/>
+
+  <rect x="12" y="270" width="222" height="92" rx="6" class="box-accent"/>
+  <text x="24" y="288" class="t-xs t-b">K12 DERLEMDE</text>
+  <text x="24" y="306" class="t-sm">İlk sonuç: K12 (ulaşım, MK)</text>
+  <text x="24" y="323" class="t-sm">Denetim: şube tutuyor</text>
+  <text x="24" y="348" class="t-sm t-b t-accent">Cevap: 42 · kaynak K11 + K12</text>
+
+  <rect x="246" y="270" width="222" height="92" rx="6" class="box-rose"/>
+  <text x="258" y="288" class="t-xs t-b">K12 DERLEMDEN ÇIKARILDI</text>
+  <text x="258" y="306" class="t-sm">İlk sonuç: K13 (ulaşım, MF)</text>
+  <text x="258" y="323" class="t-sm">Denetim: şube tutmuyor</text>
+  <text x="258" y="348" class="t-sm t-b t-rose">Cevap: “bilinmiyor”</text>
+
+  <line x1="12" y1="378" x2="468" y2="378" class="ln-thin"/>
+
+  <rect x="12" y="390" width="456" height="66" rx="6" class="chip"/>
+  <text x="26" y="408" class="t-xs t-b t-muted">TEK ADIMLI KONTROL · ŞUBE SORUDA YAZILI</text>
+  <text x="26" y="426" class="t-sm">“Merkez Kütüphane'ye hangi otobüs gider?”</text>
+  <text x="26" y="444" class="t-sm">1. arama → K12 → <tspan class="t-b">42</tspan>. İkinci arama yeni bir şey getirmez.</text>
+
+  <text x="12" y="478" class="t-xs t-muted">Şematik çizim; belgeler temsilî. Sonuçlar bölümdeki kodun çıktısıdır.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Şematik çizim; belgeler temsilî. İlk arama etkinlik duyurusunu (K11) buluyor
+ve şube adını, yani ara anahtarı veriyor. Bu ad ikinci sorguya kopyalanıyor.
+Ulaşım sayfası K12 derlemdeyse cevap 42 ve iki kaynağı var. K12 çıkarılırsa
+ikinci arama başka şubenin sayfasını (K13) getiriyor; denetim bunu yakalıyor
+ve cevap “bilinmiyor” oluyor. Alt paneldeki kontrol sorusunda şube zaten
+yazılı, tek arama yetiyor. Sağ kutu renkle birlikte kesikli okla ve yazıyla da
+ayrılıyor.
+:::
+::::
+
+**Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
+
+- bir sorunun cevabının ilk belgede görünen bir ara anahtara bağlı olup
+  olmadığını söylemek ve tek aramanın bu sorularda neden zorlandığını
+  açıklamak;
+- tek aramalı, sabit iki aramalı ve koşullu (ajan tabanlı) akış arasında soru
+  türüne ve maliyete göre seçim yapmak;
+- ara anahtarı ve ikinci belgeyi denetleyen, kanıt yoksa “bilinmiyor” diyen
+  küçük bir iki aramalı akış yazmak;
+- bir erişim döngüsünü tur, token, yenilik ve cevap eşiği sınırlarıyla
+  durdurmak;
+- ajan tabanlı RAG'i klasik akışa karşı soru türüne göre ayrılmış doğruluk,
+  ara adım doğruluğu ve doğru cevap başına maliyetle ölçmek.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Odak sorumuz: *ikinci aramayı ne zaman ve neye
+göre yapmalıyız?* Bu soruyu cevaplamak için şu yolu izleyin:
+
+1. Açılıştaki üç belge ve ilk şekil: ara anahtar.
+2. Tek aramanın sınırı (@sec-ajan-rag-tavan): iki adımlı soru, “Küçük bir
+   deneme” kodları ve etkileşimli iz.
+3. Aynı başlık altındaki ölçüm: 660 haberlik deney, tek adımlı kontrol grubu
+   ve “Kuracağınız sistem için anlamı”.
+4. Sabit iki arama mı, koşullu akış mı (@sec-ajan-rag-planlama)?
+5. Döngüyü durdurmak (@sec-ajan-rag-maliyet) ve üç akışı karşılaştırmak
+   (@sec-ajan-rag-degerlendirme).
+
+İlk okumada atlayabilecekleriniz: “Bu kısmın sınırları” ve “İleri ayrıntı”
+kutuları, GraphRAG paragrafı ve kaynak yönlendirme ayrıntıları
+(@sec-ajan-rag-yonlendirme). Bunlar ikinci okumada ve mülakat hazırlığında işe
+yarar.
+
+Kısa yolun sonunda şunları yapabilmelisiniz: bir soru için kaç arama
+gerektiğini gerekçesiyle söylemek, iki aramalı akışı ara anahtar denetimiyle
+yazmak ve ölçüm tablosunu tek adımlı ve iki adımlı satırlarıyla ayrı okumak.
 :::
 
-**Öğrenme hedefleri.** Bu bölümün sonunda:
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
 
-- erişimi sabit bir hat adımından modelin seçtiği bir araca dönüştürebilirsiniz;
-- tek sorgulu erişimin zorlandığı bağımlı soru biçimlerini tanıyabilir; sabit iki
-  aşamalı bir hat, değişkenli bir plan ve bir ajan döngüsü arasında seçim
-  yapabilirsiniz;
-- yinelemeli bir erişim döngüsünü sonlanacak ve maliyeti bütçe içinde kalacak
-  şekilde sınırlayabilirsiniz;
-- ajan tabanlı RAG'i daha iyi olduğunu varsaymak yerine klasik RAG'e karşı
-  ölçebilirsiniz.
+- **İki tür malzeme.** *Ölçülen deney*, 660 gerçek Türkçe haber belgesinin
+  arasına ekilmiş kurgusal olgular üzerinde yapıldı: 30 iki adımlı soru ve
+  sorunun anahtarı içerdiği 30 tek adımlı kontrol sorusu. Belgeler gerçek,
+  olgular ve sorular kurgusal. Sonuçlar bu yapay soru ve olgu düzenine aittir;
+  üretim trafiğini temsil ettikleri ayrıca gösterilmedi. *Kütüphane örneği*
+  (ortak derlemin K1–K7 belgeleri ve bu bölümün eklediği K11–K15) temsilîdir
+  ve bu revizyonda öğretim için eklendi; hiçbir dil modelinde ölçülmedi.
+  Ölçülen sayılar kütüphane örneğine aktarılmadı.
+- **Ölçüm düzeni.** İki sistemde de model `qwen3.5:9b`, `ollama` sunucusu
+  0.24.0 üzerinden. Retriever, Snowball ile gövdelenmiş metinler üzerinde
+  NumPy ile yazılmış bir BM25 indeksi; her erişim modele ilk üç belgeyi
+  verir. Ajan tabanlı sistemin bütçesi üç tur. Yazılım: `snowballstemmer`
+  3.1.1, NumPy 2.5.2, Python 3.14.5.
+- **Kaydedilmeyenler.** Koşu log'ları, her soruda ikinci altın belgenin
+  erişim sırası, tur sınırının fiilen nasıl uygulandığı ve token sütununun
+  neyi saydığı (girdi, çıktı ya da toplam). Sabit iki aramalı akış bu deneyde
+  ölçülmedi.
+- **Bu revizyonda eklenen kod.** Python 3.13.13 ve `snowballstemmer` 3.2.1
+  ile çalıştırıldı; dil modeli ya da ücretli bir API çağrılmadı. Etkileşimli
+  araçtaki arama izleri aynı kodun çıktısından üretildi.
+- **Sürümler ve bağlantılar.** Ekosistem sürümleri PyPI'de, bağlantılar
+  yalnız başlık isteğiyle 20 Aralık 2026'da kontrol edildi.
+:::
 
-## Hattan politikaya {#sec-ajan-rag-kayma}
+## Aramayı ne zaman yapacağına kim karar verir? {#sec-ajan-rag-kayma}
 
-@sec-rag'nin hattı bir kez erişir, sonra üretir. Bu bölümde "klasik hat"
-dediğimiz, bu belirli başlangıç sistemidir; sabit tasarlanmış bir RAG hattı da
-gerektiğinde ikinci bir erişim adımı içerebilir. Her tasarım kararını — neye, ne
-kadarına, nereden erişileceğini — kurma anında siz verirsiniz ve her istekte
-aynı şey olur. Bu öngörülebilirlik bir artıdır; hattın doğru varsayılan seçim
+@sec-rag'nin işlem hattı (pipeline) bir kez erişir, sonra üretir. Bu bölümde
+*klasik akış* dediğimiz şey bu başlangıç sistemidir: soru gelir, bir kez
+aranır, gelen belgelerle cevap yazılır. Neye, ne kadarına ve nereden
+erişileceğine kurma anında siz karar verirsiniz; her istekte aynı adımlar
+çalışır. Bu öngörülebilirlik bir artıdır. Klasik akışın doğru varsayılan
 olmasının nedeni de budur.
 
-Ajan tabanlı RAG (agentic RAG) tek bir kararı kurma anından çalışma anına taşır: **erişim,
-modelin gerekli gördüğü kadar çağırdığı bir araç hâline gelir.**
-Retriever (ilgili belgeleri bulup getiren arama bileşeni) @sec-rag'nin
-hattındaki beşinci aşama olmaktan çıkar ve @sec-ajan-anatomisi'ün
+Ajan tabanlı RAG tek bir kararı kurma anından çalışma anına taşır:
+**erişim, modelin gerekli gördüğü kadar çağırdığı bir araç hâline gelir.**
+Retriever (ilgili belgeleri bulup getiren arama bileşeni) @sec-rag'deki
+işlem hattının bir aşaması olmaktan çıkar. @sec-ajan-anatomisi'ün
 terimleriyle araç listesinde bir madde olur.
 
-Bunun kazandırdığı üç şey:
+Bunun kazandırdığı üç şey var:
 
-- **İlk sorgunun içeremeyeceği ikinci bir sorgu.** Bütün gerekçe budur ve
-  @sec-ajan-rag-tavan onu ölçüyor.
-- **Bir yeterlilik yargısı.** *Cevaplamak için yeterli bilgim var mı?* sorusu
-  bir varsayım olmaktan çıkar, açık bir adım hâline gelir.
-- **Bir kaynak seçimi.** Birden fazla indeks varsa hangisine sorulacağı,
-  sorgunun kendisine bakılarak verilebilecek bir karardır.
+- **İlk sorgunun içeremeyeceği ikinci bir sorgu.** Masal saati sorusunda
+  ikinci sorgu “Merkez Kütüphane otobüs”tür ve şube adı ilk sonuç okunmadan
+  bilinmez. Bütün gerekçe budur; @sec-ajan-rag-tavan onu ölçüyor.
+- **Bir yeterlilik yargısı.** *Cevaplamak için yeterli bilgim var mı?*
+  sorusu bir varsayım olmaktan çıkar, açık bir adım olur. Kontrol sorusunda
+  doğru karar “ilk belge yeter”dir.
+- **Bir kaynak seçimi.** Belge indeksi, oda aracı ve başka kaynaklar varsa
+  hangisine sorulacağı, soruya bakılarak verilen bir karar olur.
 
-Bedeli, çalışma anı kararlarının her zaman ödettiği bedeldir;
-@sec-ajan-anatomisi bunu hesaplamıştı: öngörülebilirlik ve hata ayıklama
-kolaylığı azalır, fatura değişken olur ve döngünün *ne zaman yeterli bilgiye
-ulaştığı* bir model yargısına bağlanır — yeterlilik kararındaki hata riski
-artar. Dışarıdan konan tur, süre ve token sınırları ise sonlanmayı yine
-güvenceye alır.
+Bu iki uç arasında üçüncü bir seçenek var ve bölüm onu gözden kaçırmamaya
+çalışıyor: ikinci aramayı önceden yazılmış bir kalıpla *her zaman* yapan
+sabit bir akış. Üçünü aynı iki soruda yan yana koyalım:
 
-**Neye bakacağız.** Önce köprü bir varlığa dayanan iki adımlı sorulara, tek
-sorgulu bir hattın neden zorlandığına ve bunu gösteren yerel ölçüme
-bakacağız; yanında, hattın zaten yeterli olduğu durumda döngünün neye mal
-olduğunu gösteren bir kontrol olacak. Sonra ikinci sorguyu elde etmenin iki
-yolunu, aralarında seçim yapma kuralını ve literatürde karşılaşacağınız
-adlandırılmış tasarımları (Self-RAG ve diğerleri) göreceğiz. Ardından birden
-fazla indeks olduğunda ne olduğuna geçeceğiz; burada akla ilk gelen çözüm olan
-sonuçları birleştirmenin, @sec-erisim'un kendi deneyinde yönlendirmeye
-kaybettiğini görmüştük. Sonra çıkış kararını modelin verdiği
-bir döngünün nasıl durdurulacağını ele alacağız. Son olarak da iki mimariyi,
-farkında olmadan yalnızca mimarinin kendisi için tasarlandığı durumu ölçme
-tuzağına düşmeden nasıl karşılaştıracağımızı göreceğiz.
+| akış | ikinci arama | masal saati sorusu | kontrol sorusu |
+|:--|:--|:--|:--|
+| **tek aramalı** (klasik) | hiç yapılmaz | 115, yanlış: ilk iki belgede bulduğu ilk otobüs numarasını (K13) alır | 42, 1 arama |
+| **sabit iki aramalı** | her soruda, önceden yazılmış kalıpla | 42: K11 → Merkez Kütüphane → K12, 2 arama | 42, 2 arama; ikincisi yeni bir şey getirmez |
+| **koşullu** (ajan tabanlı) | yalnızca ilk sonuç yetmediğinde | 42, 2 arama | 42, 1 arama |
 
-## Klasik RAG'in tırmanamadığı tavan {#sec-ajan-rag-tavan}
+: Aynı iki soruya üç akış. Temsilî kütüphane derlemi; satırlar
+@sec-ajan-rag-tavan'deki kodun çıktısıdır. Koşullu akışın kararı orada bir
+kuralla taklit ediliyor. {tbl-colwidths="[20,24,32,24]"}
 
-Bu bölümdeki her şeyi belirleyen soru biçimi şu:
+Ajan tabanlı RAG'in bedeli, çalışma anı kararlarının her zaman ödettiği
+bedeldir; @sec-ajan-anatomisi bunu hesaplamıştı. Öngörülebilirlik ve hata
+ayıklama kolaylığı azalır, fatura değişken olur. Döngünün *ne zaman yeterli
+bilgiye ulaştığı* da bir model yargısına bağlanır ve bu yargı yanılabilir.
+Dışarıdan konan tur, süre ve token sınırları ise sonlanmayı yine güvenceye
+alır.
+
+**Neye bakacağız.** Önce tek aramanın hangi sorularda zorlandığına, bunu
+gösteren küçük bir kütüphane denemesine ve gerçek haberler üzerindeki yerel
+ölçüme bakacağız. Ölçümün yanında, tek aramanın zaten yettiği sorularda
+döngünün neye mal olduğunu gösteren bir kontrol grubu var. Sonra ikinci
+sorguyu önceden yazmakla ilk sonuca bakarak yazmak arasındaki seçime
+geçeceğiz. Ardından birden fazla kaynak olduğunda ne olduğunu ele alacağız;
+sonuçları kaynaştırmanın @sec-erisim'un deneyinde neye mal olduğunu orada
+hatırlayacağız. Son olarak döngünün nasıl durdurulacağını ve üç akışın,
+yalnızca ajanın kazandığı durumu ölçme tuzağına düşmeden nasıl
+karşılaştırılacağını göreceğiz.
+
+## Bir arama hangi sorularda yetmez? {#sec-ajan-rag-tavan}
+
+Masal saati sorusunu iki parçaya ayıralım:
+
+```text
+1. adım   masal saati        → hangi şubede?   K11: Merkez Kütüphane
+2. adım   Merkez Kütüphane   → hangi otobüs?   K12: 42
+```
+
+Bir çıkarım ya da ilişki adımına *hop* (adım) denir. Bu soru **iki adımlı**
+(two-hop) bir sorudur: ilk adımın cevabı, ikinci adımın sorusunun
+parçasıdır. İki ya da daha fazla böyle adım gerektiren sorulara **çok
+adımlı** (multi-hop) denir. İki belgeyi birbirine bağlayan ad, yani bu
+bölümün ara anahtarı, literatürde **köprü varlık** (bridge entity) adını
+taşır: hem ilk adımın cevabı hem ikinci adımın arama anahtarıdır. Çok adımlı
+soru cevaplama veri kümesi HotpotQA bu türe *köprü soruları* der
+[@yang2018hotpotqa]. Adımların ayrı belgelere düşmesi şart değil, ama burada
+düşüyor.
+
+Tek aramalı akış bu soruyu neden kaçırdı? Sorunun sözcükleriyle K12'yi
+K13'ten ayırmanın yolu yok. İkisi de soruyla yalnızca “otobüs” ve “gider”
+sözcüklerini paylaşıyor; “şube” hiçbir belgede geçmiyor. [İkinci belgeyi
+getirmek için gereken terim yalnızca birincinin içinde vardır.]{.hl} Soran
+kişi şubenin adını bilmiyor; zaten sorduğu şey o.
+
+Ölçülen deneydeki sorular aynı biçimde, ama soyut adlarla kuruldu:
 
 ```text
   [belge 1]  ZRG-14'ün ardılı olan projeye KVT-22 adı verildi.
@@ -80,82 +283,499 @@ Bu bölümdeki her şeyi belirleyen soru biçimi şu:
   soru       ZRG-14'ün ardılı olan projenin bütçesi nedir?
 ```
 
-Soruda `ZRG-14` var. `KVT-22` ise **yok**, çünkü soran onu bilmiyor; zaten
-sorduğu şey bu.
+Soruda `ZRG-14` var, `KVT-22` **yok**; ara anahtar bu kez `KVT-22`.
+@sec-rag'nin kusur ayrımında bir kenara koyduğumuz vaka da aynı biçimdedir:
+bayram arifesine denk gelen bir cumartesinin kapanış saati için K4 ile
+bayramın tarihini veren bir belge birlikte gerekir.
 
-Devam etmeden önce birkaç terim. Bir çıkarım ya da ilişki adımına *hop* (adım)
-denir. Bu örnekte ilk çıkarım `ZRG-14 → KVT-22`, ikincisi `KVT-22 → bütçe`
-ilişkisidir; bu yüzden soru **iki adımlı** (two-hop) bir sorudur — burada iki
-adım iki ayrı belgeye düşüyor, ama bu her zaman böyle olmak zorunda değil. İki ya da
-daha fazla böyle adım gerektiren sorulara da **çok adımlı** (multi-hop) denir.
-İki belgeyi birbirine bağlayan ad olan `KVT-22` ise *köprü varlıktır* (bridge
-entity): hem ilk adımın cevabı hem de ikinci adımın arama anahtarıdır.
+Bu bir imkânsızlık kanıtı sayılmaz; güçlü bir dezavantajdır. İkinci belge
+başka bir ortak terim sayesinde, iki adı vektör uzayında birbirine yakın koyan
+yoğun (dense) bir retriever'la, daha büyük bir *k* ile ya da çifti önceden
+bağlamış bir indeksle yine de sonuçlara girebilir. Kütüphane örneğinde bile
+K12 tek aramada üçüncü sıraya giriyor. Sorgunun yapamadığı şey, ikinci
+ihtiyacı *ifade etmek*tir. Ara anahtar sorguda bulunmadığı için ikinci belgeyi
+üst sıralara taşımak zordur. Bu, tek sorgunun bilgi ihtiyacını ifade
+etmesindeki **yapısal** bir sınırdır.
 
-Yani bu sorguyu alan bir retriever 1. belgeyi kolayca buluyor, ama sorguda 2.
-belgeyi öteki bütçe belgelerinden ayıracak hiçbir şey yok: [ikinci belgeyi getirmek için gereken terim
-yalnızca birincinin içinde vardır]{.hl}. Bu bir imkânsızlık kanıtı değil, güçlü
-bir dezavantajdır: 2. belge başka bir ortak terim sayesinde, iki projeyi vektör
-uzayında birbirine yakın koyan yoğun (dense) bir retriever'la, daha büyük bir
-*k* ile ya da çifti önceden bağlamış veya birleştirmiş bir indeksle yine de
-sonuçlara girebilir. Sorgunun yapamadığı şey, ikinci ihtiyacı *ifade etmek*.
-
-Sorun yalnızca zayıf bir retriever değil: ilk sorguda köprü varlık
-bulunmadığı için ikinci belgeyi üst sıralara taşımak zordur. Bu, *tek
-sorgunun* bilgi ihtiyacını ifade etmesindeki **yapısal** bir dezavantajdır.
-
-Bu tavanın neyi elediğine dikkat edin, çünkü göründüğünden azını eliyor:
-sabit bir hattı değil, yalnızca tek bir erişimi. Bu örneği, içinde hiçbir
-model yargısı olmayan sabit bir hatla da çözebilirsiniz: eriş, gelen belgelerden
-adlandırılmış varlıkları çıkar, o varlıklarla yeniden eriş, üret. İki erişim,
-önceden sınırlanmış adımlar, öngörülebilir maliyet, garantili sonlanma; döngü
-yok. Buna köprü varlık üzerinden *sorgu ayrıştırma* (query decomposition) denir ve
-aşağıda ölçtüğümüz klasik RAG ile ajan döngüsü arasındaki seçimin dışında kalan
-gerçek bir üçüncü seçenektir. Dolayısıyla devamını "tek sorgu yetmez" diye
-okuyun, "döngü şart" diye değil.
+Bu sınırın neyi elediğine dikkat edin, çünkü göründüğünden azını eliyor:
+sabit bir akışı elemiyor, yalnızca tek bir aramayı eliyor. Masal saati
+sorusunu içinde hiçbir model yargısı olmayan sabit bir akışla da
+çözebilirsiniz: alt soruyla eriş, gelen belgeden şube adını çıkar, o adla
+yeniden eriş, üret. İki arama, önceden sınırlanmış adımlar, öngörülebilir
+maliyet, garantili sonlanma; döngü yok. Buna ara anahtar üzerinden *sorgu
+ayrıştırma* (query decomposition) denir. Klasik RAG ile ajan döngüsü
+arasındaki seçimin dışında kalan gerçek bir üçüncü seçenektir. Bu yüzden
+devamını “tek arama yetmez” diye okuyun; “döngü şart” sonucu buradan çıkmaz.
 
 Köprüyü indeks tarafında kurmak da mümkündür. GraphRAG gibi bilgi çizgesi
-(knowledge graph) yaklaşımları ([Edge vd., 2024](https://arxiv.org/abs/2404.16130))
-varlıkları ve aralarındaki ilişkileri indeksleme anında bir LLM ile çıkarıp bir
-çizgeye yazar, ardından topluluk özetleri üretir; özgün çalışma özellikle
-derlemin geneline yönelik soruları hedefler. Böyle bir indeks `ZRG-14 → KVT-22`
-bağını soru gelmeden temsil edebilir. Bu,
-ajan döngüsünün yerine geçen bir yöntem değil, köprüleme işini çalışma anından
-indeksleme anına taşıyan ayrı bir ödünleşimdir (trade-off): sorgu anındaki iş
-azalır, ama indeksleme pahalanır ve çizgenin derlemle birlikte güncel tutulması
-gerekir. Onu, yukarıda sayılan "çifti önceden bağlamış bir indeks"
+(knowledge graph) yaklaşımları [@edge2024local] varlıkları ve aralarındaki
+ilişkileri indeksleme anında bir LLM ile çıkarıp bir çizgeye yazar, ardından
+topluluk özetleri üretir. Özgün çalışma özellikle derlemin geneline yönelik
+soruları hedefler. Böyle bir indeks “masal saati → Merkez Kütüphane” ya da
+`ZRG-14 → KVT-22` bağını soru gelmeden temsil edebilir. Bu, ajan döngüsünün
+yerine geçen bir yöntem sayılmaz. Köprüleme işini çalışma anından indeksleme
+anına taşıyan ayrı bir ödünleşimdir (trade-off): sorgu anındaki iş azalır,
+ama indeksleme pahalanır ve çizgenin derlemle birlikte güncel tutulması
+gerekir. Onu, yukarıda sayılan “çifti önceden bağlamış bir indeks”
 seçeneğinin en bilinen örneği olarak aklınızda tutun.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
-- Köprü varlık sorguda olmasa da sıralama ve *k* sonucu yine etkileyebilir; bu
-  yüzden @sec-erisim'un ölçtüğü türden erişim sırası ve kanıt kullanımı burada
-  da ayrı ölçülmelidir.
-- Sabit sorgu ayrıştırma hattındaki model çağrısı sayısı, varlık çıkarmanın
-  kural tabanlı mı yoksa bir modelle mi yapıldığına bağlıdır.
-- GraphRAG bu bölümde ölçülmedi; buradaki yerel iki adımlı sorulardaki başarısı
+- Köprü varlık sorguda olmasa da sıralama ve *k* sonucu yine etkileyebilir;
+  bu yüzden @sec-erisim'un ölçtüğü türden erişim sırası ve kanıt kullanımı
+  burada da ayrı ölçülmelidir.
+- Sabit sorgu ayrıştırma akışındaki model çağrısı sayısı, ara anahtarı
+  çıkarmanın kural tabanlı mı yoksa bir modelle mi yapıldığına bağlıdır.
+- GraphRAG bu bölümde ölçülmedi; buradaki iki adımlı sorulardaki başarısı
   ayrıca sınanmalıdır.
 :::
 
-### Ölçüm
+### Küçük bir deneme: üç akış, üç soru (temsilî)
 
-Tam da bu biçimde 30 iki adımlı soru; kurgusal olgular 660 gerçek Türkçe haber
-belgesinin arasına ekilmiş. Yanlarında, sorunun anahtarı içerdiği 30 **tek
-adımlı** kontrol sorusu var; çünkü yalnızca konusunun kazandığı durumu ölçen bir
-bölüm gerçekte ölçüm yapmış olmaz.
+Üç akışı kodla görelim. Kod hiçbir dil modeli çağırmıyor. Modelin vereceği
+kararları iki küçük kural taklit ediyor: biri ilk belgeden şube adını
+çıkarıyor, öteki ikinci belgenin o şubeye ait olup olmadığını denetliyor.
+Önce bu iki adımı en sade hâliyle görelim.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**Kendin dene: iki sözlük, iki adım.** Aşağıdaki kodda iki sözlük iki
+belgenin yerini tutuyor: `yer` etkinliği şubeye (K11), `otobus` şubeyi
+otobüse (K12) bağlıyor. Çalıştırmadan önce tahmin edin: “Satranç turnuvası”
+için ne yazdırılır ve ikinci sözlüğe hiç bakılır mı?
+
+```python
+yer = {"Masal saati": "Merkez Kütüphane"}   # K11: etkinlik -> şube
+otobus = {"Merkez Kütüphane": "42"}          # K12: şube -> otobüs
+
+for etkinlik in ["Masal saati", "Satranç turnuvası"]:
+    sube = yer.get(etkinlik)                 # ara anahtar
+    if sube is None:
+        print(f"{etkinlik}: şube bulunamadı, ikinci arama yok -> bilinmiyor")
+    else:
+        print(f"{etkinlik}: {sube} -> {otobus.get(sube, 'bilinmiyor')}")
+```
+
+Çıktı:
+
+```text
+Masal saati: Merkez Kütüphane -> 42
+Satranç turnuvası: şube bulunamadı, ikinci arama yok -> bilinmiyor
+```
+
+Kodu anlamak için çalıştırmanız gerekmiyor. Asıl karar `if sube is None`
+satırında: ara anahtar bulunamazsa ikinci arama yapılmıyor ve cevap
+“bilinmiyor” oluyor. Ajan tabanlı bir sistemde bu kararı model verir: şube
+bulunmadıysa kullanıcıya sorar, başka bir sorgu dener ya da çekimser kalır.
+:::
+
+Gerçek bir sistemde sözlük yok; belgeler var ve onları bir arama bileşeni
+sıralıyor. Arama için @sec-erisim'daki
+[**BM25**](#gloss-bm25){#term-bm25 .term-ref} puanını kullanıyoruz (k1 = 1,2,
+b = 0,75); Türkçe sözcükler Snowball ile gövdeleniyor. Derlem, @sec-erisim
+ve @sec-rag'deki ortak kütüphane derleminin yedi belgesiyle (K1–K7) bu
+bölümün eklediği dört belgeden oluşuyor: masal saati duyurusu (K11), iki
+şubenin ulaşım sayfası (K12, K13) ve Mühendislik Fakültesi Kütüphanesi'ndeki
+bir atölyenin duyurusu (K14).
+
+::: {#gloss-bm25 .column-margin .term-gloss}
+**BM25**: sorgu sözcüklerinin belgede kaç kez geçtiğini, ne kadar nadir
+olduklarını ve belgenin uzunluğunu birlikte hesaba katan sözcüksel sıralama
+işlevi. Aynı eşleşmeyle kısa belge biraz daha yüksek puan alır; K13'ün
+K12'nin önüne geçmesinin nedeni budur. [↩](#term-bm25){.term-back}
+:::
+
+```python
+import math, re
+import snowballstemmer
+
+DERLEM = {  # temsilî: K1–K7 ortak derlem, K11–K14 bu bölümün eki
+    "K1": ("Merkez Kütüphane hafta içi 08.00–22.00, cumartesi 10.00–18.00 "
+           "açıktır. Pazar günü kapalıdır."),
+    "K2": ("2026–2027 güz döneminden itibaren Merkez Kütüphane hafta içi "
+           "08.00–23.00, cumartesi 10.00–20.00, pazar 12.00–18.00 açıktır."),
+    "K3": ("Final sınav haftasında (4–17 Ocak 2027) Merkez Kütüphane 7 gün "
+           "24 saat açıktır."),
+    "K4": ("Ramazan Bayramı'nın birinci ve ikinci günü Merkez Kütüphane "
+           "kapalıdır; arife günü 13.00'te kapanır."),
+    "K5": "Mühendislik Fakültesi Kütüphanesi cumartesi ve pazar kapalıdır.",
+    "K6": "Yemekhane cumartesi 11.30–14.00 saatleri arasında açıktır.",
+    "K7": ("Ödünç alınan kitaplar 15 gün içinde iade edilmelidir; süre bir "
+           "kez uzatılabilir."),
+    "K11": ("Masal saati 19 Aralık 2026 Cumartesi 10.30–11.30 arasında Merkez "
+            "Kütüphane çocuk bölümünde yapılacaktır; 5–8 yaş arası çocuklar "
+            "ebeveynleriyle katılabilir."),
+    "K12": ("Merkez Kütüphane'ye kampüs ring hattı R1 ve 42 numaralı belediye "
+            "otobüsü gider; en yakın durak Kütüphane Meydanı'dır. Hafta sonu "
+            "ring seferleri saat başı yapılır."),
+    "K13": ("Mühendislik Fakültesi Kütüphanesi'ne kampüs ring hattı R2 ve 115 "
+            "numaralı belediye otobüsü gider; en yakın durak Mühendislik "
+            "Kapısı'dır."),
+    "K14": ("Kaynak tarama atölyesi 18 Aralık 2026 Cuma 15.00'te Mühendislik "
+            "Fakültesi Kütüphanesi'nde yapılacaktır."),
+}
+kok = snowballstemmer.stemmer("turkish")
+
+def terimler(metin):
+    metin = re.sub(r"['’]\w+", "", metin)        # Kütüphane'ye -> Kütüphane
+    metin = metin.replace("I", "ı").replace("İ", "i").lower()
+    return kok.stemWords(re.findall(r"\w+", metin))
+
+def ara(sorgu, derlem, k1=1.2, b=0.75):          # BM25; en yüksek puan önde
+    T = {d: terimler(m) for d, m in derlem.items()}
+    N, ort = len(T), sum(map(len, T.values())) / len(T)
+    puan = {}
+    for d, t in T.items():
+        s = 0.0
+        for q in set(terimler(sorgu)):
+            f, n = t.count(q), sum(q in u for u in T.values())
+            if f:
+                idf = math.log(1 + (N - n + 0.5) / (n + 0.5))
+                s += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * len(t) / ort))
+        puan[d] = round(s, 2)
+    return sorted(puan.items(), key=lambda x: -x[1])
+
+soru = "Masal saatinin yapıldığı şubeye hangi otobüs gider?"
+print(ara(soru, DERLEM)[:3])
+print(ara("Merkez Kütüphane otobüs", DERLEM)[:3])
+```
+
+```text
+[('K11', 3.52), ('K13', 2.98), ('K12', 2.6)]
+[('K12', 2.54), ('K13', 1.49), ('K3', 1.29)]
+```
+
+İlk satır tek aramanın gördüğü sırayı veriyor: K11 birinci, yanlış şubenin
+ulaşım sayfası K13 ikinci, doğru sayfa K12 üçüncü. K12 ile K13 soruyla aynı
+iki sözcüğü paylaşıyor; K13 daha kısa olduğu için BM25'in uzunluk düzeltmesi
+onu öne alıyor. İkinci satır şube adı sorguya girince sıranın nasıl
+değiştiğini gösteriyor: K12 açık farkla birinci.
+
+Şimdi üç akış. `tek_arama` ilk iki belgeye bakıp otobüs numarası taşıyan
+ilkini kullanıyor. `iki_arama` önce alt soruyu (“Masal saatinin”) arıyor,
+şube adını sorudan ya da ilk belgeden alıyor, sonra “şube adı + otobüs” diye
+ikinci kez arıyor. İkinci belge o şubenin adını anmıyorsa cevap vermiyor.
+`kosullu=True` iken ilk belge hem otobüs numarasını hem sorudaki şubeyi
+taşıyorsa ikinci aramayı atlıyor. Kodun son kısmı K12'yi derlemden çıkarıp
+masal saati sorusunu yeniden soruyor.
+
+**Çıktıya bakmadan tahmin edin.** Masal saati sorusunda tek arama ne cevap
+verir? K12 çıkarılınca sabit iki aramalı akış ne der?
+
+```python
+# Önceki bloğun devamı: re, DERLEM ve ara() oradan geliyor.
+SUBELER = {"MK": "Merkez Kütüphane", "MF": "Mühendislik Fakültesi Kütüphanesi"}
+
+def sube_bul(metin):                       # ara anahtarı çıkaran kural
+    return next((kod for kod, ad in SUBELER.items() if ad in metin), None)
+
+def otobus_bul(metin):
+    m = re.search(r"(\d+) numaralı", metin)
+    return m.group(1) if m else None
+
+def tek_arama(soru, derlem):               # klasik: bir arama, ilk iki belge
+    ilk2 = [d for d, _ in ara(soru, derlem)[:2] if otobus_bul(derlem[d])]
+    return (otobus_bul(derlem[ilk2[0]]) if ilk2 else "bilinmiyor"), 1
+
+def iki_arama(soru, derlem, kosullu=False):
+    alt_soru = soru.split(" yapıldığı")[0]  # 1. sorgu: etkinlik nerede?
+    d1, p1 = ara(alt_soru, derlem)[0]
+    no1 = otobus_bul(derlem[d1])
+    if kosullu and no1 and sube_bul(derlem[d1]) == sube_bul(soru):
+        return no1, 1                       # şube soruda vardı: dur
+    sube = sube_bul(soru) or sube_bul(derlem[d1])  # ara anahtar
+    if p1 == 0 or sube is None:
+        return "bilinmiyor", 1
+    d2, _ = ara(SUBELER[sube] + " otobüs", derlem)[0]  # 2. sorgu
+    if sube_bul(derlem[d2]) != sube or not otobus_bul(derlem[d2]):
+        return "bilinmiyor", 2              # ikinci belge o şubeyi anmıyor
+    return otobus_bul(derlem[d2]), 2
+
+SORULAR = [
+    ("tek adımlı", "Merkez Kütüphane'ye hangi otobüs gider?", "42"),
+    ("iki adımlı", "Masal saatinin yapıldığı şubeye hangi otobüs gider?", "42"),
+    ("iki adımlı", "Kaynak tarama atölyesinin yapıldığı şubeye hangi otobüs gider?", "115"),
+]
+AKISLAR = {"tek arama": tek_arama,
+           "sabit iki arama": iki_arama,
+           "koşullu": lambda s, d: iki_arama(s, d, kosullu=True)}
+
+for tur, soru, dogru in SORULAR:
+    print(f"{tur}: {soru}")
+    for ad, akis in AKISLAR.items():
+        cevap, n = akis(soru, DERLEM)
+        durum = ("doğru" if cevap == dogru else
+                 "çekimser" if cevap == "bilinmiyor" else "yanlış")
+        print(f"  {ad:<16} cevap={cevap:<11} arama={n}  {durum}")
+
+K12_YOK = {d: m for d, m in DERLEM.items() if d != "K12"}
+print("K12 derlemden çıkarılınca, masal saati sorusu:")
+for ad, akis in AKISLAR.items():
+    print(f"  {ad:<16} cevap={akis(SORULAR[1][1], K12_YOK)[0]}")
+```
+
+```text
+tek adımlı: Merkez Kütüphane'ye hangi otobüs gider?
+  tek arama        cevap=42          arama=1  doğru
+  sabit iki arama  cevap=42          arama=2  doğru
+  koşullu          cevap=42          arama=1  doğru
+iki adımlı: Masal saatinin yapıldığı şubeye hangi otobüs gider?
+  tek arama        cevap=115         arama=1  yanlış
+  sabit iki arama  cevap=42          arama=2  doğru
+  koşullu          cevap=42          arama=2  doğru
+iki adımlı: Kaynak tarama atölyesinin yapıldığı şubeye hangi otobüs gider?
+  tek arama        cevap=115         arama=1  doğru
+  sabit iki arama  cevap=115         arama=2  doğru
+  koşullu          cevap=115         arama=2  doğru
+K12 derlemden çıkarılınca, masal saati sorusu:
+  tek arama        cevap=115
+  sabit iki arama  cevap=bilinmiyor
+  koşullu          cevap=bilinmiyor
+```
+
+Çıktıdan dört şey okunuyor:
+
+- **Tek arama masal saati sorusunda kendinden emin ve yanlış.** İlk iki
+  belgede otobüs numarası taşıyan tek belge K13, yani Mühendislik'in ulaşım
+  sayfası. Akış şubeyi hiç denetlemediği için 115 diyor.
+- **Atölye sorusundaki doğru cevap şans eseri.** Tek arama iki adımlı iki
+  soruda da aynı K13'ü okuyor; atölye Mühendislik'te olduğu için cevap
+  tutuyor. Cevap doğru, yol yanlış. Bu ayrımı @sec-ajan-degerlendirme ayrı
+  bir metrik olarak ölçüyor.
+- **Sabit akış üç soruyu da doğru cevaplıyor, ama kontrol sorusunda boşa bir
+  arama yapıyor.** Şube zaten soruda yazılıyken ikinci arama aynı K12'yi
+  getiriyor. Koşullu akış bu aramayı atlıyor; bu kural, ajanın “yeterli
+  bilgim var mı?” kararının elle yazılmış bir taklidi.
+- **K12 çıkarılınca iki aramalı akışlar çekimser kalıyor, tek arama yine 115
+  diyor.** İkinci arama bu kez K13'ü getiriyor ve denetim K13'ün başka şubeye
+  ait olduğunu görüyor. Denetim olmasaydı iki aramalı akış da 115 derdi.
+
+Bu kurallar kusursuz çalışıyor, çünkü onları bu derlem için biz yazdık.
+`soru.split(" yapıldığı")` yalnızca bu kalıptaki sorulardan alt soru
+çıkarıyor; `sube_bul` yalnızca iki şube adını tanıyor. Gerçek bir sistemde
+bu işleri model yapar ve yanılabilir. Aşağıdaki ölçümde ajan döngüsü iki
+adımlı soruların yalnızca 9/30'unu doğru cevapladı.
+
+Aynı izleri aşağıdaki araçta adım adım görebilirsiniz. Önce varsayılan
+ayarları (masal saati sorusu, tek arama) bırakın, arama sonuçlarına bakarak
+cevabı tahmin edin. Sonra akışı değiştirin ve K12'yi derlemden çıkarın.
+
+::: {.anlp-widget}
+```{=html}
+<div class="widget-title">Aynı soru, üç akış: ara anahtar ikinci aramaya taşınıyor mu?</div>
+```
+
+```{ojs}
+//| echo: false
+ragIzler = [
+  {s: "S1", akis: "tek", k12: true, n: 1, cevap: "42", durum: "doğru", anahtar: null,
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K12", 3.84], ["K13", 2.98], ["K3", 1.29]], used: ["K12", "K13"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K12) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S1", akis: "tek", k12: false, n: 1, cevap: "115", durum: "yanlış", anahtar: null,
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K13", 3.69], ["K3", 1.43], ["K4", 1.43]], used: ["K13", "K3"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K13) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S1", akis: "sabit", k12: true, n: 2, cevap: "42", durum: "doğru", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "soru"},
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K12", 3.84], ["K13", 2.98], ["K3", 1.29]], used: ["K12"]}, {q: "Merkez Kütüphane otobüs", top: [["K12", 2.54], ["K13", 1.49], ["K3", 1.29]], used: ["K12"]}],
+   denetim: "Denetim: K12, Merkez Kütüphane adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S1", akis: "sabit", k12: false, n: 2, cevap: "bilinmiyor", durum: "çekimser", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "soru"},
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K13", 3.69], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}, {q: "Merkez Kütüphane otobüs", top: [["K13", 1.85], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}],
+   denetim: "Denetim: K13, Merkez Kütüphane adını anmıyor (o sayfa MF şubesine ait). Cevap verilmiyor."},
+  {s: "S1", akis: "kosullu", k12: true, n: 1, cevap: "42", durum: "doğru", anahtar: null,
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K12", 3.84], ["K13", 2.98], ["K3", 1.29]], used: ["K12"]}],
+   denetim: "K12 hem otobüs numarasını hem sorudaki şubeyi (MK) içeriyor. Koşullu akış ikinci aramayı yapmadan duruyor."},
+  {s: "S1", akis: "kosullu", k12: false, n: 2, cevap: "bilinmiyor", durum: "çekimser", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "soru"},
+   aramalar: [{q: "Merkez Kütüphane'ye hangi otobüs gider?", top: [["K13", 3.69], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}, {q: "Merkez Kütüphane otobüs", top: [["K13", 1.85], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}],
+   denetim: "Denetim: K13, Merkez Kütüphane adını anmıyor (o sayfa MF şubesine ait). Cevap verilmiyor."},
+  {s: "S2", akis: "tek", k12: true, n: 1, cevap: "115", durum: "yanlış", anahtar: null,
+   aramalar: [{q: "Masal saatinin yapıldığı şubeye hangi otobüs gider?", top: [["K11", 3.52], ["K13", 2.98], ["K12", 2.6]], used: ["K11", "K13"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K13) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S2", akis: "tek", k12: false, n: 1, cevap: "115", durum: "yanlış", anahtar: null,
+   aramalar: [{q: "Masal saatinin yapıldığı şubeye hangi otobüs gider?", top: [["K13", 3.69], ["K11", 3.28], ["K1", 0.0]], used: ["K13", "K11"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K13) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S2", akis: "sabit", k12: true, n: 2, cevap: "42", durum: "doğru", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "K11"},
+   aramalar: [{q: "Masal saatinin", top: [["K11", 3.52], ["K1", 0.0], ["K2", 0.0]], used: ["K11"]}, {q: "Merkez Kütüphane otobüs", top: [["K12", 2.54], ["K13", 1.49], ["K3", 1.29]], used: ["K12"]}],
+   denetim: "Denetim: K12, Merkez Kütüphane adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S2", akis: "sabit", k12: false, n: 2, cevap: "bilinmiyor", durum: "çekimser", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "K11"},
+   aramalar: [{q: "Masal saatinin", top: [["K11", 3.28], ["K1", 0.0], ["K2", 0.0]], used: ["K11"]}, {q: "Merkez Kütüphane otobüs", top: [["K13", 1.85], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}],
+   denetim: "Denetim: K13, Merkez Kütüphane adını anmıyor (o sayfa MF şubesine ait). Cevap verilmiyor."},
+  {s: "S2", akis: "kosullu", k12: true, n: 2, cevap: "42", durum: "doğru", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "K11"},
+   aramalar: [{q: "Masal saatinin", top: [["K11", 3.52], ["K1", 0.0], ["K2", 0.0]], used: ["K11"]}, {q: "Merkez Kütüphane otobüs", top: [["K12", 2.54], ["K13", 1.49], ["K3", 1.29]], used: ["K12"]}],
+   denetim: "Denetim: K12, Merkez Kütüphane adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S2", akis: "kosullu", k12: false, n: 2, cevap: "bilinmiyor", durum: "çekimser", anahtar: {kod: "MK", ad: "Merkez Kütüphane", from: "K11"},
+   aramalar: [{q: "Masal saatinin", top: [["K11", 3.28], ["K1", 0.0], ["K2", 0.0]], used: ["K11"]}, {q: "Merkez Kütüphane otobüs", top: [["K13", 1.85], ["K3", 1.43], ["K4", 1.43]], used: ["K13"]}],
+   denetim: "Denetim: K13, Merkez Kütüphane adını anmıyor (o sayfa MF şubesine ait). Cevap verilmiyor."},
+  {s: "S3", akis: "tek", k12: true, n: 1, cevap: "115", durum: "doğru", anahtar: null,
+   aramalar: [{q: "Kaynak tarama atölyesinin yapıldığı şubeye hangi otobüs gider?", top: [["K14", 4.5], ["K13", 2.98], ["K12", 2.6]], used: ["K14", "K13"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K13) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S3", akis: "tek", k12: false, n: 1, cevap: "115", durum: "doğru", anahtar: null,
+   aramalar: [{q: "Kaynak tarama atölyesinin yapıldığı şubeye hangi otobüs gider?", top: [["K14", 4.23], ["K13", 3.69], ["K1", 0.0]], used: ["K14", "K13"]}],
+   denetim: "Tek arama ilk iki belgeyi okuyor ve otobüs bilgisi taşıyan ilkini (K13) kullanıyor; şubeyi denetlemiyor."},
+  {s: "S3", akis: "sabit", k12: true, n: 2, cevap: "115", durum: "doğru", anahtar: {kod: "MF", ad: "Mühendislik Fakültesi Kütüphanesi", from: "K14"},
+   aramalar: [{q: "Kaynak tarama atölyesinin", top: [["K14", 4.5], ["K1", 0.0], ["K2", 0.0]], used: ["K14"]}, {q: "Mühendislik Fakültesi Kütüphanesi otobüs", top: [["K13", 5.46], ["K5", 4.79], ["K14", 4.0]], used: ["K13"]}],
+   denetim: "Denetim: K13, Mühendislik Fakültesi Kütüphanesi adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S3", akis: "sabit", k12: false, n: 2, cevap: "115", durum: "doğru", anahtar: {kod: "MF", ad: "Mühendislik Fakültesi Kütüphanesi", from: "K14"},
+   aramalar: [{q: "Kaynak tarama atölyesinin", top: [["K14", 4.23], ["K1", 0.0], ["K2", 0.0]], used: ["K14"]}, {q: "Mühendislik Fakültesi Kütüphanesi otobüs", top: [["K13", 5.46], ["K5", 4.4], ["K14", 3.64]], used: ["K13"]}],
+   denetim: "Denetim: K13, Mühendislik Fakültesi Kütüphanesi adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S3", akis: "kosullu", k12: true, n: 2, cevap: "115", durum: "doğru", anahtar: {kod: "MF", ad: "Mühendislik Fakültesi Kütüphanesi", from: "K14"},
+   aramalar: [{q: "Kaynak tarama atölyesinin", top: [["K14", 4.5], ["K1", 0.0], ["K2", 0.0]], used: ["K14"]}, {q: "Mühendislik Fakültesi Kütüphanesi otobüs", top: [["K13", 5.46], ["K5", 4.79], ["K14", 4.0]], used: ["K13"]}],
+   denetim: "Denetim: K13, Mühendislik Fakültesi Kütüphanesi adını anıyor ve otobüs bilgisi taşıyor."},
+  {s: "S3", akis: "kosullu", k12: false, n: 2, cevap: "115", durum: "doğru", anahtar: {kod: "MF", ad: "Mühendislik Fakültesi Kütüphanesi", from: "K14"},
+   aramalar: [{q: "Kaynak tarama atölyesinin", top: [["K14", 4.23], ["K1", 0.0], ["K2", 0.0]], used: ["K14"]}, {q: "Mühendislik Fakültesi Kütüphanesi otobüs", top: [["K13", 5.46], ["K5", 4.4], ["K14", 3.64]], used: ["K13"]}],
+   denetim: "Denetim: K13, Mühendislik Fakültesi Kütüphanesi adını anıyor ve otobüs bilgisi taşıyor."}
+]
+```
+
+```{ojs}
+//| echo: false
+ragBelge = ({
+  K1: "eski çalışma saatleri (MK)", K2: "güncel çalışma saatleri (MK)",
+  K3: "sınav haftası (MK)", K4: "bayram günleri (MK)",
+  K5: "MF hafta sonu kapalı", K6: "yemekhane", K7: "ödünç süresi",
+  K11: "masal saati duyurusu (MK)", K12: "ulaşım: Merkez Kütüphane",
+  K13: "ulaşım: Mühendislik Fak. Küt.", K14: "atölye duyurusu (MF)"
+})
+```
+
+```{ojs}
+//| echo: false
+ragSorular = ({
+  S1: {metin: "Merkez Kütüphane'ye hangi otobüs gider?", tur: "tek adımlı", dogru: "42"},
+  S2: {metin: "Masal saatinin yapıldığı şubeye hangi otobüs gider?", tur: "iki adımlı", dogru: "42"},
+  S3: {metin: "Kaynak tarama atölyesinin yapıldığı şubeye hangi otobüs gider?", tur: "iki adımlı", dogru: "115"}
+})
+```
+
+```{ojs}
+//| echo: false
+viewof ragSoru = Inputs.radio(["S2", "S3", "S1"], {
+  label: "soru", value: "S2",
+  format: k => ({S1: "kontrol: Merkez Kütüphane'ye", S2: "masal saati", S3: "kaynak tarama atölyesi"})[k]
+})
+```
+
+```{ojs}
+//| echo: false
+viewof ragAkis = Inputs.radio(["tek", "sabit", "kosullu"], {
+  label: "akış", value: "tek",
+  format: k => ({tek: "tek arama", sabit: "sabit iki arama", kosullu: "koşullu"})[k]
+})
+```
+
+```{ojs}
+//| echo: false
+viewof ragK12Yok = Inputs.toggle({label: "K12'yi derlemden çıkar", value: false})
+```
+
+```{ojs}
+//| echo: false
+viewof ragTahmin = Inputs.radio(["42", "115", "bilinmiyor", "tahmin etmeden göster"], {label: "tahmininiz"})
+```
+
+```{ojs}
+//| echo: false
+{
+  const iz = ragIzler.find(z => z.s === ragSoru && z.akis === ragAkis && z.k12 === !ragK12Yok);
+  const soru = ragSorular[ragSoru];
+  const acik = ragTahmin !== null;
+  const sayi = x => x.toFixed(2).replace(".", ",");
+  const ek = {K11: "K11'den", K14: "K14'ten"};
+  const renk = {"doğru": "var(--fig-accent)", "yanlış": "var(--fig-rose)", "çekimser": "var(--fig-warm)"}[iz.durum];
+  const sorguHtml = (q, i) => {
+    if (i === 0 || !iz.anahtar || !q.includes(iz.anahtar.ad)) return html`<span>${q}</span>`;
+    const parca = q.split(iz.anahtar.ad);
+    return html`<span>${parca[0]}<span style="color:var(--fig-accent);font-weight:700;text-decoration:underline">${iz.anahtar.ad}</span>${parca[1]}</span>`;
+  };
+  const aramalar = iz.aramalar.map((a, i) => {
+    const eslesen = a.top.filter(([d, p]) => p > 0);
+    return html`<div style="border:1px solid var(--fig-border);border-radius:8px;padding:0.5rem 0.7rem;margin:0.45rem 0">
+      <div style="font-size:0.75rem;font-weight:700;letter-spacing:0.03em;color:var(--fig-muted)">${i + 1}. ARAMA</div>
+      <div style="font-size:0.88rem;overflow-wrap:anywhere">sorgu: “${sorguHtml(a.q, i)}”</div>
+      <ol style="margin:0.3rem 0 0 1.3rem;padding:0;font-size:0.85rem">${eslesen.map(([d, p]) => html`<li><b>${d}</b> · ${ragBelge[d]} · <span style="font-variant-numeric:tabular-nums">${sayi(p)}</span>${a.used.includes(d) ? html`<span>&nbsp;· <i>okundu</i></span>` : ""}</li>`)}</ol>
+      ${eslesen.length < a.top.length ? html`<div style="font-size:0.8rem;color:var(--fig-muted)">Sorguyla ortak terimi olan başka belge yok.</div>` : ""}
+    </div>`;
+  });
+  const anahtar = iz.akis === "tek"
+    ? "Bu akış ara anahtar çıkarmıyor: ilk iki belgede otobüs numarası arıyor ve bulduğu ilkini kullanıyor."
+    : iz.anahtar === null
+      ? "Şube soruda yazılı (MK) ve ilk belge onu doğruladı; ikinci arama yapılmadı."
+      : iz.anahtar.from === "soru"
+        ? `Ara anahtar: ${iz.anahtar.ad} (${iz.anahtar.kod}), sorunun içinden alındı.`
+        : `Ara anahtar: ${iz.anahtar.ad} (${iz.anahtar.kod}), ${ek[iz.anahtar.from]} kopyalandı.`;
+  let not;
+  if (iz.durum === "çekimser") {
+    not = "Sorulan şubenin ulaşım sayfası derlemde yok. Denetim, ikinci aramanın getirdiği K13'ün başka şubeye ait olduğunu gördü ve cevap vermedi. Tek arama aynı durumda 115 diyor.";
+  } else if (iz.akis === "tek" && iz.durum === "yanlış") {
+    not = "Tek arama otobüs numarası taşıyan ilk belgeyi kullandı: K13, Mühendislik'in ulaşım sayfası. Şubeyi denetlemediği için cevabı kendinden emin ama yanlış."
+      + (iz.s === "S2" && iz.k12 ? " K13 (2,98) K12'nin (2,60) önüne geçti, çünkü daha kısa; ikisi de soruyla yalnızca “otobüs” ve “gider” sözcüklerini paylaşıyor." : "");
+  } else if (iz.akis === "tek" && iz.s === "S3") {
+    not = "Cevap doğru, ama şans eseri: tek arama masal saati sorusunda da aynı K13'ü okuyor. Burada atölye Mühendislik'te olduğu için tutuyor. Doğru cevap, yanlış yol.";
+  } else if (iz.akis === "tek") {
+    not = "Şube soruda yazılı olduğu için tek arama doğru ulaşım sayfasını birinci getirdi.";
+  } else if (iz.n === 1) {
+    not = "Koşullu akış, sabit akışın bu soruda yaptığı gereksiz ikinci aramayı atladı.";
+  } else if (iz.s === "S1") {
+    not = "Doğru, ama ikinci arama yeni bir şey getirmedi: şube zaten sorudaydı. Koşullu akışı seçip farkı görün.";
+  } else {
+    not = "İlk arama ara anahtarı buldu. İkinci sorgu bu adı taşıdığı için doğru ulaşım sayfası birinci geldi.";
+  }
+  const tahminNotu = !acik || ragTahmin === "tahmin etmeden göster" ? ""
+    : ragTahmin === iz.cevap ? "Tahmininiz bu akışın cevabıyla aynı. "
+    : `Tahmininiz ${ragTahmin}; bu akış ${iz.cevap} dedi. `;
+  const sonuc = acik
+    ? html`<div style="margin-top:0.5rem;font-size:0.9rem">${iz.denetim}</div>
+      <div style="margin-top:0.35rem;font-size:1rem"><b>Cevap: ${iz.cevap}</b> · arama sayısı: ${iz.n} · <span style="color:${renk};font-weight:700">${iz.durum}</span> <span style="color:var(--fig-muted)">(doğru cevap: ${soru.dogru})</span></div>
+      <div style="font-size:0.88rem;margin-top:0.45rem;padding:0.45rem 0.6rem;border-left:3px solid var(--fig-accent);background:var(--fig-wash)">${tahminNotu}${not}</div>`
+    : html`<div style="margin-top:0.5rem;font-size:1rem"><b>Cevap: ?</b> <span style="color:var(--fig-muted);font-size:0.88rem">Önce bir tahmin seçin; denetim ve cevap ondan sonra açılıyor.</span></div>`;
+  return html`<div aria-live="polite">
+    <div style="font-size:0.92rem;margin:0.3rem 0 0.2rem 0"><b>${soru.tur}:</b> “${soru.metin}”${ragK12Yok ? html`<span style="color:var(--fig-rose);font-weight:600">&nbsp;· K12 derlemde yok</span>` : ""}</div>
+    ${aramalar}
+    <div style="font-size:0.9rem;margin-top:0.3rem">${anahtar}</div>
+    ${sonuc}
+  </div>`;
+}
+```
+
+Her kutu bir aramayı gösteriyor: sorgu, ilk üç belge ve BM25 puanları.
+“okundu” işareti akışın cevap için kullandığı belgeyi gösteriyor; ikinci
+sorgudaki altı çizili ad, ilk belgeden kopyalanan ara anahtar. Puanlar ve
+cevaplar yukarıdaki kodun çıktısıdır. Durum renkle birlikte yazıyla da
+veriliyor.
+:::
+
+### Ölçüm: gerçek haberler, kurgusal olgular
+
+Kütüphane örneği mekanizmayı gösterdi, ama oradaki kararları biz yazdık. Bir
+dil modeli ara anahtarı ne sıklıkla bulup kullanıyor? Bunu kitabın yerel
+deneyi ölçtü. Yukarıdaki `ZRG-14 → KVT-22` biçiminde 30 iki adımlı soru
+kuruldu; kurgusal olgular 660 gerçek Türkçe haber belgesinin arasına
+ekildi. Belgeler gerçek, olgular ve sorular kurgusal. Yanlarında, sorunun
+anahtarı içerdiği 30 **tek adımlı** kontrol sorusu var; çünkü yalnızca
+konusunun kazandığı durumu ölçen bir bölüm gerçekte ölçüm yapmış olmaz.
 
 Kurulum iki sistemde de aynı: retriever, Snowball ile gövdelenmiş Türkçe
-metinler üzerinde NumPy ile yazılmış bir BM25 indeksi (@sec-ajan-rag-araclar);
-her erişim modele ilk üç belgeyi (top-3) verir; model iki koşulda da
-`qwen3.5:9b`. Klasik hat bir kez erişip üretir; ajan tabanlı sistem aynı
-retriever'ı bir araç olarak çağırır ve bütçesi üç turdur.
+metinler üzerinde NumPy ile yazılmış bir BM25 indeksi
+(@sec-ajan-rag-araclar). Her erişim modele ilk üç belgeyi (top-3) verir;
+model iki koşulda da `qwen3.5:9b`. Klasik akış bir kez erişip üretir. Ajan
+tabanlı sistem aynı retriever'ı bir araç olarak çağırır ve bütçesi üç turdur.
+Sabit iki aramalı akış bu deneyde **ölçülmedi**; aşağıdaki tabloda ve şekilde
+o satır boş kalıyor.
 
-Aşağıdaki blok ölçüm çıktısıdır; başlıklar İngilizce bırakıldı. Her satır bir
-hücredir (soru türü × sistem); sütunlar sırasıyla soru türü (`1-hop` tek
-adımlı, `2-hop` iki adımlı), sistem (`classic` klasik, `agentic` ajan tabanlı),
-doğruluk, %95 güven aralığı ve istek başına ortalama token sayısıdır. Token
-oranlarını fatura olarak değil, sayılan token'ların göreli büyüklüğü olarak
-okuyun.
+| akış | tek adımlı kontrol (30 soru) | iki adımlı (30 soru) |
+|:--|:--|:--|
+| klasik (tek arama) | %100,0 · [88,6; 100,0] · 155 token | %0,0 · [0,0; 11,4] · 158 token |
+| sabit iki arama | ölçülmedi | ölçülmedi |
+| ajan tabanlı (en fazla 3 tur) | %100,0 · [88,6; 100,0] · 179 token | %30,0 · [16,7; 47,9] · 1.043 token |
+
+: Ölçülen dört hücre ve ölçülmeyen akış: doğruluk, %95 Wilson güven aralığı
+ve istek başına ortalama token. Değerler aşağıdaki ham çıktıdan alındı.
+{tbl-colwidths="[28,36,36]"}
+
+Aşağıdaki blok ölçümün ham çıktısıdır; başlıklar İngilizce bırakıldı. Her
+satır bir hücredir (soru türü × sistem). Sütunlar sırasıyla soru türü
+(`1-hop` tek adımlı, `2-hop` iki adımlı), sistem (`classic` klasik,
+`agentic` ajan tabanlı), doğruluk, %95 güven aralığı ve istek başına
+ortalama token sayısıdır. Token oranlarını fatura olarak değil, sayılan
+token'ların göreli büyüklüğü olarak okuyun.
 
 ```text
 qwen3.5:9b, 30 questions per cell, 660 documents, top-3 retrieval
@@ -169,138 +789,161 @@ qwen3.5:9b, 30 questions per cell, 660 documents, top-3 retrieval
 
 ::: {.callout-warning appearance="simple"}
 **Bu ölçüm neyi göstermez.** Tur sayısını: tablodan bir tur (rounds) sütunu
-çıkarıldı. Bir *tur*, bir kez erişip sonra yargılama döngüsüdür ve bütçe üç turdur; oysa ajan
-tabanlı iki adımlı hücrede kaydedilen ortalama 3,43'tü. Ya sınır erişim
-turlarına değil model çağrılarına uygulandı ya da sayaç hatalıydı; hangisi
-olduğunu gösterecek koşu log'ları saklanmadı. Kendi sınırını aşan bir sayı ölçüm
-değildir. Sınırın fiilen nasıl uygulandığı belirsiz olduğu için 1.043 token ve
-%30 doğruluğun hangi yürütme politikasına ait olduğu da kesin değil; bu ölçümü
-keşifsel sayın, mimari karşılaştırma tutarlı bir sayaçla yinelenmelidir. İki
-çekince daha var: ikinci belgenin sırası kaydedilmedi (aşağıda neden önemli
-olduğu anlatılıyor) ve hücre başına otuz soruyla aralıklar geniştir.
+çıkarıldı. Bir *tur*, bir kez erişip sonra yargılama döngüsüdür ve bütçe üç
+turdur; oysa ajan tabanlı iki adımlı hücrede kaydedilen ortalama 3,43'tü. Ya
+sınır erişim turlarına değil model çağrılarına uygulandı ya da sayaç
+hatalıydı; hangisi olduğunu gösterecek koşu log'ları saklanmadı. Kendi
+sınırını aşan bir sayı ölçüm sayılmaz. Sınırın fiilen nasıl uygulandığı
+belirsiz olduğu için 1.043 token ve %30 doğruluğun hangi yürütme politikasına
+ait olduğu da kesin değil. Bu ölçümü keşifsel sayın; mimari karşılaştırma
+tutarlı bir sayaçla yinelenmelidir. İki çekince daha var: ikinci belgenin
+sırası kaydedilmedi (aşağıda neden önemli olduğu anlatılıyor) ve hücre başına
+otuz soruyla aralıklar geniştir.
 :::
 
 :::: {.anlp-fig}
 
 ```{=html}
 <div class="fig-title">Bu deneyde yineleme yalnızca iki adımlı kümede işe yaradı</div>
-<svg viewBox="0 0 764 302" style="max-width:744px" role="img" aria-label="Dört koşul için doğruluk çubukları. Tek adımlı sorularda hem klasik hem ajan tabanlı RAG yüzde 100 alıyor; istek başına 155 ve 179 token. İki adımlı sorularda klasik RAG 158 token'da yüzde 0,0 ve ajan tabanlı RAG 1.043 token'da yüzde 30,0 alıyor. Bıyıklar yüzde 95 güven aralıklarını gösteriyor.">
-  <text x="26" y="26" class="t-xs t-b t-muted">SİSTEM</text>
-  <text x="420" y="26" class="t-xs t-b t-muted t-mid">DOĞRULUK (HÜCRE BAŞINA 30 SORU)</text>
-  <text x="738" y="26" class="t-xs t-b t-muted t-end">İSTEK BAŞINA TOKEN</text>
-  <line x1="26" y1="36" x2="738" y2="36" class="ln-thin"/>
+<svg viewBox="0 0 760 350" style="max-width:740px" role="img" aria-label="Ölçülmüş veri grafiği, hücre başına 30 soru. Tek adımlı kontrol sorularında klasik akış ve ajan tabanlı akış yüzde 100 doğruluk alıyor; istek başına 155 ve 179 token. İki adımlı sorularda klasik akış 158 token'da yüzde 0, ajan tabanlı akış 1.043 token'da yüzde 30 alıyor. Sabit iki aramalı akışın iki satırı kesikli çerçeveyle boş bırakıldı; bu akış ölçülmedi. Bıyıklar yüzde 95 Wilson güven aralıkları.">
+  <text x="22" y="26" class="t-xs t-b t-muted">AKIŞ</text>
+  <text x="380" y="26" class="t-xs t-b t-muted t-mid">DOĞRULUK (HÜCRE BAŞINA 30 SORU)</text>
+  <text x="734" y="26" class="t-xs t-b t-muted t-end">İSTEK BAŞINA TOKEN</text>
+  <line x1="22" y1="36" x2="734" y2="36" class="ln-thin"/>
 
-  <line x1="180" y1="62" x2="180" y2="192" class="ln-thin"/>
-  <line x1="380" y1="62" x2="380" y2="192" class="ln-thin"/>
-  <line x1="580" y1="62" x2="580" y2="192" class="ln-thin"/>
+  <line x1="180" y1="62" x2="180" y2="240" class="ln-thin"/>
+  <line x1="380" y1="62" x2="380" y2="240" class="ln-thin"/>
+  <line x1="580" y1="62" x2="580" y2="240" class="ln-thin"/>
 
-  <text x="26" y="56" class="t-xs t-b">TEK ADIM &#8212; gerçek trafiğe hâkim olan durum</text>
+  <text x="22" y="56" class="t-xs t-b">TEK ADIMLI SORULAR · kontrol grubu</text>
 
-  <rect x="180" y="66" width="400" height="20" rx="2" class="chip"/>
-  <text x="26" y="80" class="t-sm">klasik</text>
-  <line x1="534" y1="76" x2="580" y2="76" class="ln"/>
-  <line x1="534" y1="71" x2="534" y2="81" class="ln"/>
-  <line x1="580" y1="71" x2="580" y2="81" class="ln"/>
-  <text x="596" y="80" class="t-sm t-b">%100,0</text>
-  <text x="738" y="80" class="t-sm t-muted t-end">155</text>
+  <rect x="180" y="64" width="400" height="20" rx="2" class="chip"/>
+  <text x="22" y="78" class="t-sm">klasik (tek arama)</text>
+  <line x1="534.4" y1="74" x2="580" y2="74" class="ln"/>
+  <line x1="534.4" y1="69" x2="534.4" y2="79" class="ln"/>
+  <line x1="580" y1="69" x2="580" y2="79" class="ln"/>
+  <text x="596" y="78" class="t-sm t-b">%100,0</text>
+  <text x="734" y="78" class="t-sm t-muted t-end">155</text>
 
-  <rect x="180" y="92" width="400" height="20" rx="2" class="box-accent"/>
-  <text x="26" y="106" class="t-sm">ajan tabanlı</text>
-  <line x1="534" y1="102" x2="580" y2="102" class="ln"/>
-  <line x1="534" y1="97" x2="534" y2="107" class="ln"/>
-  <line x1="580" y1="97" x2="580" y2="107" class="ln"/>
-  <text x="596" y="106" class="t-sm t-b">%100,0</text>
-  <text x="738" y="106" class="t-sm t-muted t-end">179</text>
+  <rect x="180" y="90" width="400" height="20" rx="2" class="ln-thin ln-dash"/>
+  <text x="22" y="104" class="t-sm t-muted">sabit iki arama</text>
+  <text x="380" y="104" class="t-xs t-muted t-mid">ölçülmedi</text>
 
-  <text x="26" y="132" class="t-xs t-b">İKİ ADIM &#8212; mimarinin var olma nedeni</text>
+  <rect x="180" y="116" width="400" height="20" rx="2" class="box-accent"/>
+  <text x="22" y="130" class="t-sm">ajan tabanlı</text>
+  <line x1="534.4" y1="126" x2="580" y2="126" class="ln"/>
+  <line x1="534.4" y1="121" x2="534.4" y2="131" class="ln"/>
+  <line x1="580" y1="121" x2="580" y2="131" class="ln"/>
+  <text x="596" y="130" class="t-sm t-b">%100,0</text>
+  <text x="734" y="130" class="t-sm t-muted t-end">179</text>
 
-  <line x1="180" y1="142" x2="180" y2="162" class="ln-rose"/>
-  <text x="26" y="156" class="t-sm">klasik</text>
-  <line x1="180" y1="152" x2="226" y2="152" class="ln"/>
-  <line x1="226" y1="147" x2="226" y2="157" class="ln"/>
-  <text x="596" y="156" class="t-sm t-b t-rose">%0,0</text>
-  <text x="738" y="156" class="t-sm t-muted t-end">158</text>
+  <text x="22" y="158" class="t-xs t-b">İKİ ADIMLI SORULAR · ajanın hedeflediği tür</text>
 
-  <rect x="180" y="168" width="120" height="20" rx="2" class="box-accent"/>
-  <text x="26" y="182" class="t-sm">ajan tabanlı</text>
-  <line x1="247" y1="178" x2="372" y2="178" class="ln"/>
-  <line x1="247" y1="173" x2="247" y2="183" class="ln"/>
-  <line x1="372" y1="173" x2="372" y2="183" class="ln"/>
-  <text x="596" y="182" class="t-sm t-b t-accent">%30,0</text>
-  <text x="738" y="182" class="t-sm t-muted t-end">1.043</text>
+  <line x1="180" y1="166" x2="180" y2="186" class="ln-rose"/>
+  <text x="22" y="180" class="t-sm">klasik (tek arama)</text>
+  <line x1="180" y1="176" x2="225.6" y2="176" class="ln"/>
+  <line x1="225.6" y1="171" x2="225.6" y2="181" class="ln"/>
+  <text x="596" y="180" class="t-sm t-b t-rose">%0,0</text>
+  <text x="734" y="180" class="t-sm t-muted t-end">158</text>
 
-  <text x="180" y="204" class="t-xs t-muted t-mid">%0</text>
-  <text x="380" y="204" class="t-xs t-muted t-mid">%50</text>
-  <text x="580" y="204" class="t-xs t-muted t-mid">%100</text>
+  <rect x="180" y="192" width="400" height="20" rx="2" class="ln-thin ln-dash"/>
+  <text x="22" y="206" class="t-sm t-muted">sabit iki arama</text>
+  <text x="380" y="206" class="t-xs t-muted t-mid">ölçülmedi</text>
 
-  <line x1="26" y1="216" x2="738" y2="216" class="ln-thin"/>
-  <text x="738" y="230" class="t-xs t-muted t-end">bıyıklar %95 güven aralıklarıdır</text>
+  <rect x="180" y="218" width="120" height="20" rx="2" class="box-accent"/>
+  <text x="22" y="232" class="t-sm">ajan tabanlı</text>
+  <line x1="246.8" y1="228" x2="371.6" y2="228" class="ln"/>
+  <line x1="246.8" y1="223" x2="246.8" y2="233" class="ln"/>
+  <line x1="371.6" y1="223" x2="371.6" y2="233" class="ln"/>
+  <text x="596" y="232" class="t-sm t-b t-accent">%30,0</text>
+  <text x="734" y="232" class="t-sm t-muted t-end">1.043</text>
 
-  <rect x="26" y="244" width="712" height="44" rx="4" class="chip"/>
-  <text x="382" y="262" class="t-xs t-b t-mid">KALDIRILMIŞ BİR TAVAN, AŞILMIŞ BİR TAVAN DEĞİLDİR</text>
-  <text x="382" y="277" class="t-xs t-muted t-mid">kazandığı durumda 6,6&#215; token, trafiğin çoğunu oluşturan durumda 1,15&#215;</text>
+  <text x="180" y="254" class="t-xs t-muted t-mid">%0</text>
+  <text x="380" y="254" class="t-xs t-muted t-mid">%50</text>
+  <text x="580" y="254" class="t-xs t-muted t-mid">%100</text>
+
+  <line x1="22" y1="264" x2="734" y2="264" class="ln-thin"/>
+  <text x="734" y="278" class="t-xs t-muted t-end">bıyıklar %95 Wilson aralıklarıdır · kesikli satır: bu akış ölçülmedi</text>
+
+  <rect x="22" y="290" width="712" height="48" rx="4" class="chip"/>
+  <text x="378" y="309" class="t-xs t-b t-mid">İKİ ADIMLI HÜCREDE TAVAN KALKTI, AMA 10 SORUNUN 7'Sİ HÂLÂ YANLIŞ</text>
+  <text x="378" y="326" class="t-xs t-muted t-mid">iki adımlı hücrede 6,6&#215; token; tek adımlı kontrolde 1,15&#215; ve doğruluk aynı</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-İki adımlı klasik çubuğun hiç uzunluğu yok (30 soruda 0 doğru) ve Wilson %95
-aralığı %11,4'te bitiyor; bu örneklemle oran büyük olasılıkla küçük. Ajan
-tabanlı iki adımlı aralığın ne kadar geniş olduğuna dikkat edin: 30 soruda 9
-doğru için aralık %16,7–%47,9; başarı oranı hassas tahmin edilemiyor. Bu, tavanın
-yerinden oynadığını göstermeye yetiyor, ama sisteme kullanılabilir demeye
-yetmiyor; bunun için daha büyük ve temsilî bir değerlendirme gerekir.
+Ölçülmüş veri; hücre başına 30 soru, birim istek başına ortalama token.
+İki adımlı klasik çubuğun hiç uzunluğu yok (30 soruda 0 doğru) ve Wilson
+%95 aralığı %11,4'te bitiyor; bu örneklemle oran büyük olasılıkla küçük.
+Ajan tabanlı iki adımlı aralığın genişliğine dikkat edin: 30 soruda 9 doğru
+için aralık %16,7–%47,9, yani başarı oranı hassas tahmin edilemiyor. Bu,
+tavanın yerinden oynadığını göstermeye yetiyor; sisteme kullanılabilir demek
+için daha büyük ve temsilî bir değerlendirme gerekir. Kesikli satırlar boş:
+sabit iki aramalı akış bu deneyde ölçülmedi. Kütüphane örneğindeki davranışı
+modelsiz bir kural taklidiydi ve buraya aktarılmadı.
 :::
 
 ::::
 
 Sonuçlar üç biçimde okunabilir; asıl tartışılması gereken üçüncüsü.
 
-**Bu hat hiçbirini cevaplamadı.** Klasik RAG iki adımlı sorularda **30'da 0**
-aldı; hem de aynı olguların tek adımlı sürümlerinde %100 alan bir retriever'la.
-Bunu bu hattın ölçülmüş oranı olarak okuyun, klasik RAG için genel olarak
-kanıtlanmış bir sıfır olarak değil. İnsanlar bir RAG sisteminin "çok adımlı
-soruları kaldıramadığını" söylediğinde kastettikleri başarısızlık tam olarak
-budur.
+**Klasik akış hiçbirini cevaplamadı.** Klasik RAG iki adımlı sorularda
+**30'da 0** aldı; hem de aynı olguların tek adımlı sürümlerinde %100 alan bir
+retriever'la. Bunu bu akışın ölçülmüş oranı olarak okuyun; klasik RAG için
+genel olarak kanıtlanmış bir sıfır sayılmaz. İnsanlar bir RAG sisteminin “çok
+adımlı soruları kaldıramadığını” söylediğinde kastettikleri başarısızlık
+tam olarak budur.
 
-Sıfır sonucun iki olası nedeni var ve ikisinin sonuçları farklı; ikisini
+Sıfır sonucun iki olası nedeni var ve ikisinin sonuçları farklı. İkisini
 ayıran şey **ikinci altın belgenin sırasıdır** (altın belge, gold document:
 cevabın dayandığı, önceden bilinen doğru belge; bu deneyde kaydedilmedi).
-İkinci belge ilk üçe (top-3) hiç girmediyse kusur erişimdedir ve aynı ilk üç
-aday üzerinde çalışan hiçbir yeniden sıralayıcı bunu çözmez; yukarıdaki okuma
-budur. Bazen girdiyse ve model onu yine de 1. belgeyle birleştiremediyse kusur
-toplamadadır (aggregation: farklı belgelerdeki kanıtları birleştirme); yeniden
-sıralayıcı bu kez başka bir nedenle işe yaramaz ve o zaman sonucu anlatan cümle
-de değişir: sorun erişimde değil, toplamadadır. Yeniden sıralayıcının yararı
-ancak bu ayrımdan sonra sınanabilir.
+İkinci belge ilk üçe hiç girmediyse kusur erişimdedir ve aynı ilk üç aday
+üzerinde çalışan hiçbir
+[**yeniden sıralama**](#gloss-reranking){#term-reranking .term-ref} bunu
+çözmez; yukarıdaki okuma budur. Bazen girdiyse ve model onu yine de birinci
+belgeyle birleştiremediyse kusur toplamadadır (aggregation: farklı
+belgelerdeki kanıtları birleştirme). Yeniden sıralama bu kez başka bir
+nedenle işe yaramaz ve sonucu anlatan cümle de değişir: sorun erişimden çok
+toplamadadır. Kütüphane örneği iki durumu da gösteriyor. Tek arama K12'yi
+üçüncü sıraya getirdi; ilk üçü okuyan bir sistemde doğru kanıt bağlamda
+olurdu ve hata iki ulaşım sayfası arasındaki seçimde çıkardı.
+
+::: {#gloss-reranking .column-margin .term-gloss}
+**yeniden sıralama** (reranking): ilk aramanın getirdiği adayları daha
+pahalı bir modelle yeniden puanlayıp sıralamak. Listede olmayan bir belgeyi
+listeye ekleyemez; ayrıntısı @sec-erisim-yeniden-siralama kısmında.
+[↩](#term-reranking){.term-back}
+:::
 
 **Tek adımlı sorularda döngü hiçbir şey kazandırmıyor ve 1,15 kata mal
-oluyor.** Doğruluk birebir aynı; buna karşılık her seferinde "yeterli" cevabı
-dönen bir yeterlilik kontrolü için %15 daha fazla token harcanıyor (155'e karşı
-179). Birçok uygulamada soruların büyük kısmının tek adımlı olması beklenir;
-öyleyse gerçek bir iş yüküne hâkim olan durum budur ve bu deneyde mimarinin
-katıksız ek yük olduğu durum da budur.
+oluyor.** Doğruluk birebir aynı; buna karşılık her seferinde “yeterli”
+cevabı dönen bir yeterlilik kontrolü için %15 daha fazla token harcanıyor
+(155'e karşı 179). Birçok uygulamada soruların büyük kısmının tek adımlı
+olması beklenir. Öyleyse gerçek bir iş yüküne hâkim olan durum budur ve bu
+deneyde mimarinin katıksız ek yük olduğu durum da budur.
 
-**Tavanı kaldırmak, görevi güvenilir biçimde çözmek demek değildir.** Ajan
-tabanlı erişim %0'dan **%30**'a çıktı. Bu, gözlenen sıfır düzeyinden 30 yüzde
-puanlık bir kazançtır (sıfırdan başlandığı için göreli kazanç sonsuz değil,
-tanımsızdır); ama ortaya çıkan sistem hâlâ her on sorunun yedisinde yanılıyor.
-O hücrede **6,6 kat** sayılan token harcandı. *Doğru* cevap başına bu yaklaşık
-3.477 token eder (1.043 / 0,30); karşısındaki klasik hat ise hangi fiyata olursa olsun doğru cevap
-üretmiyor.
+**Tavanı kaldırmak, görevi güvenilir biçimde çözmek anlamına gelmez.** Ajan
+tabanlı erişim %0'dan **%30**'a çıktı. Bu, gözlenen sıfır düzeyinden 30
+yüzde puanlık bir kazançtır (sıfırdan başlandığı için göreli kazanç sonsuz
+olmaz, tanımsızdır). Ortaya çıkan sistem ise hâlâ her on sorunun yedisinde
+yanılıyor. O hücrede **6,6 kat** sayılan token harcandı. *Doğru* cevap başına
+bu yaklaşık 3.477 token eder (1.043 / 0,30). Karşısındaki klasik akış ise
+hangi fiyata olursa olsun doğru cevap üretmiyor.
 
 [Ajan tabanlı RAG tavanı kaldırdı. Çalışan bir sistem teslim etmedi.]{.hl}
 Döngü artık ikinci sorguyu ifade edebiliyor, ama soruların çoğunu yine yanlış
-cevaplıyor. Biçim olarak bu tablo, @sec-ajan-anatomisi'ün bulgusuna benziyor:
-orada çağrı sayısı ve biçimi bozulmamış, doğruluk ise düşmüştü.
+cevaplıyor. Kütüphane örneğinde ara anahtarı çıkaran kural hiç yanılmıyordu;
+modelin aynı işi otuz sorunun dokuzunda başarabildiğini burada görüyoruz.
+Biçim olarak bu tablo @sec-ajan-anatomisi'ün bulgusuna benziyor: orada çağrı
+sayısı ve biçimi bozulmamış, doğruluk ise düşmüştü.
 
 ::: {.column-margin}
 Küçük ölçüm, tek model, hücre başına otuz soru, aralıklar ±15 puan civarında.
-Ortaya koyduğu şey *sıralama* ve genel biçimdir: tek atışlık hat iki adımlı
+Ortaya koyduğu şey *sıralama* ve genel biçimdir: tek aramalı akış iki adımlı
 sorularda 0/30 aldı, yineleme bunu yükseltiyor, maliyet katlanıyor ve tek
-adımlı kontrolde döngü kaybediyor. Bu sonuçlar tek model ve 30'ar soruluk
-hücreler için geçerlidir; başka bir modelde doğruluk, tur sayısı ve token
-maliyeti yeniden ölçülmelidir. İkinci belgenin erişim sırası bilinmeden
-sıfırın nedeni kesinleştirilemez.
+adımlı kontrolde döngü kaybediyor. Başka bir modelde doğruluk, tur sayısı ve
+token maliyeti yeniden ölçülmelidir. İkinci belgenin erişim sırası
+bilinmeden 0/30 sonucunun nedeni kesinleştirilemez.
 :::
 
 ::: {.callout-note collapse="true"}
@@ -308,532 +951,948 @@ sıfırın nedeni kesinleştirilemez.
 
 - Token sütununun girdi mi, çıktı mı, yoksa toplam mı saydığı ve her model
   turunu ve araç sonucunu içerip içermediği bu bölümde kayıtlı değil.
-- Klasik hattın iki adımlı 0/30'unun %95 Wilson üst sınırı %11,4'tür; farklı
+- Klasik akışın iki adımlı 0/30'unun %95 Wilson üst sınırı %11,4'tür. Farklı
   bir retriever, daha büyük bir *k* ya da ilişkili belgeleri önceden bağlamış
   bir indeks başka bir deneydir.
-- İkinci altın belgenin sırası kaydedilmediği için sıfırın "yapısal"
-  açıklaması kanıtlanmış değil, olası açıklamadır. Bu kontrolü okurdan 2.
-  alıştırma istiyor; bölümün de her soru için iki altın belgenin ilk üçe girip
-  girmediğini ve modelin ikisini de kullanıp kullanmadığını kaydetmesi gerekir.
+- İkinci altın belgenin sırası kaydedilmediği için 0/30'un “yapısal”
+  açıklaması kanıtlanmış sayılmaz, olası bir açıklamadır. Bu kontrolü
+  okurdan 2. alıştırma istiyor; deneyin de her soru için iki altın belgenin
+  ilk üçe girip girmediğini ve modelin ikisini de kullanıp kullanmadığını
+  kaydetmesi gerekir.
 - Bu bölüm üretim trafiğinin soru türü dağılımını ölçmedi; kendi oranınızı
   labın ilk adımında ölçeceksiniz.
 - Ajan tabanlı iki adımlı hücredeki yanlışların sorguyu kuramamaktan mı,
-  erişimden mi, yoksa geleni birleştirememekten mi kaynaklandığı izler olmadan
-  ayrıştırılamaz.
+  erişimden mi, yoksa geleni birleştirememekten mi kaynaklandığı izler
+  olmadan ayrıştırılamaz.
 :::
 
 ### Kuracağınız sistem için anlamı
 
-Buradan çıkan öneri bir mimari değil, bir yönlendiricidir (router: her soruyu uygun
-yola, klasik hatta ya da döngüye gönderen bileşen):
+Buradan çıkan öneri bir mimari olmaktan çok bir yönlendiricidir (router: her
+soruyu uygun yola, klasik akışa ya da döngüye gönderen bileşen):
 
 - **Tek adımlı soruların baskın olduğu bir trafikte varsayılan olarak klasik
-  hattı kullanın.** Bu deneyde tek adımlı sorularda doğruluk aynıydı; maliyette,
-  gecikmede ve hata ayıklama kolaylığında o önde. Varsayılan yolu kendi soru
-  dağılımınıza göre seçin.
-- **Yineleme gerektiren soruları saptayın** — cevabı, sorunun içermediği bir
-  anahtara bağlı olanları — ve yalnızca onları döngüye yönlendirin.
-- **Kendi karışımınızı ölçün ve sayılara inanmadan önce harmanlayın**, yani her
-  soru türünün sonucunu trafikteki payıyla ağırlıklandırıp ortalayın. 6,6 kat, iki
-  adımlı *hücrenin* çarpanıdır; faturanızın değil. Bir senaryo olarak: trafiğin
-  %5'i iki adımlıysa tümüyle ajan tabanlı bir mimari istek başına
-  0,95 × 179 + 0,05 × 1.043 ≈ **222 token**'a mal olur; klasik hat ise
-  ≈ 155 token harcar. Harmanlanmış oran **1,43 kat**tır; karşılığında genel
-  doğruluk 1,5 puan artar. İki adımlı pay %20 ise ≈ 352 token, harmanlanmış
-  2,27 kat ve +6 puan. Hücre çarpanı mimariyi satan sayıdır; harmanlanmış
-  olan ise ödediğiniz sayıdır.
-- **Sonra yönlendiriciye ihtiyacınız olup olmadığını kontrol edin.** Bu ölçümde
-  döngü büyük ölçüde kendi kendini yönlendirdi: tek adımlı sorularda hattan
-  yalnızca 24 token fazla harcadı; bu, ikinci sorguyu nadiren ya da hiç
-  göndermeyen bir döngüyle uyumlu. *Kusursuz* bir yönlendiricinin
-  kazandırabileceği de bu 24 token'dır — %5'lik bir karışımda harmanlanmış
-  faturanın yaklaşık %10'u (222 token'ın 0,95 × 24 ≈ 23'ü), üstelik birebir aynı
-  doğruluk için.
+  akışı kullanın.** Bu deneyde tek adımlı sorularda doğruluk aynıydı;
+  maliyette, gecikmede ve hata ayıklama kolaylığında klasik akış önde.
+  Varsayılan yolu kendi soru dağılımınıza göre seçin.
+- **Yineleme gerektiren soruları saptayın**: cevabı, sorunun içermediği bir
+  ara anahtara bağlı olanları. Yalnızca onları sabit iki aramalı akışa ya da
+  döngüye yönlendirin.
+- **Kendi karışımınızı ölçün ve sayılara inanmadan önce harmanlayın**, yani
+  her soru türünün sonucunu trafikteki payıyla ağırlıklandırıp ortalayın. 6,6
+  kat, iki adımlı *hücrenin* çarpanıdır; faturanızın çarpanı başkadır. Bir
+  senaryo olarak: trafiğin %5'i iki adımlıysa tümüyle ajan tabanlı bir mimari
+  istek başına 0,95 × 179 + 0,05 × 1.043 ≈ **222 token**'a mal olur; klasik
+  akış ise ≈ 155 token harcar. Harmanlanmış oran **1,43 kat**tır; karşılığında
+  genel doğruluk 1,5 puan artar. İki adımlı pay %20 ise ≈ 352 token,
+  harmanlanmış 2,27 kat ve +6 puan. Hücre çarpanı mimariyi satan sayıdır;
+  harmanlanmış olan ise ödediğiniz sayıdır.
+- **Sonra yönlendiriciye ihtiyacınız olup olmadığını kontrol edin.** Bu
+  ölçümde döngü büyük ölçüde kendi kendini yönlendirdi: tek adımlı sorularda
+  klasik akıştan yalnızca 24 token fazla harcadı. Bu, ikinci sorguyu nadiren
+  ya da hiç göndermeyen bir döngüyle uyumlu. *Kusursuz* bir yönlendiricinin
+  kazandırabileceği de bu 24 token'dır: %5'lik bir karışımda harmanlanmış
+  faturanın yaklaşık %10'u (222 token'ın 0,95 × 24 ≈ 23'ü), üstelik birebir
+  aynı doğruluk için.
 
 Yani burada yönlendirmenin gerekçesi maliyetten çok gecikme, hata ayıklama
 kolaylığı ve kuyruk varyansıdır (en pahalı isteklerin ortalamadan ne kadar
 saptığı). Yönlendiricinin net yararını, kendi sınıflandırma maliyeti ve
-gecikmesiyle birlikte, iki tür hata üzerinden hesaplayın: bu deneyde tek adımlı
-bir soruyu döngüye göndermek ortalama 24 sayılan token'a mal oldu; iki adımlı
-bir soruyu yanlışlıkla klasik hatta göndermek ise bu deneyde gözlenen %30'luk
-(9/30) doğru cevap fırsatını kaybettirebilir. Bu yüzden sınıflandırıcının
-hataları, küçük token tasarrufunun değerinden pahalıya patlayabilir.
+gecikmesiyle birlikte, iki tür hata üzerinden hesaplayın. Bu deneyde tek
+adımlı bir soruyu döngüye göndermek ortalama 24 sayılan token'a mal oldu.
+İki adımlı bir soruyu yanlışlıkla klasik akışa göndermek ise bu deneyde
+gözlenen %30'luk (9/30) doğru cevap fırsatını kaybettirebilir. Bu yüzden
+sınıflandırıcının hataları, küçük token tasarrufunun değerinden pahalıya
+patlayabilir.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
 - Harmanlama hesabı ölçülen hücre ortalamalarıyla yapılmış bir senaryodur;
-  fiyat ya da gerçek trafik ölçüsü değildir.
+  fiyat ya da gerçek trafik ölçüsü sayılmaz.
 - Tablodan çıkarılan tur sayacı tek adımlı sorularda 1,00 tur kaydetmişti,
   ama o sayaca güvenilmiyor.
+- Sabit iki aramalı akış ölçülmediği için yönlendiricinin “sabit akışa mı,
+  döngüye mi?” kararı bu verilerle hesaplanamaz.
 :::
 
-## Planlama ve ne zaman atlanacağı {#sec-ajan-rag-planlama}
+## İkinci aramayı önceden yazabilir miyiz? {#sec-ajan-rag-planlama}
 
 İkinci sorguyu elde etmenin iki yolu var ve farklı davranıyorlar.
 
-**Önce planla.** Hiçbir şeye erişmeden önce soruyu alt sorulara ayırın:
-*ZRG-14'ün ardılı hangi proje* ve *o projenin bütçesi ne*. Alt sorgular önceden
-yazılabildiğinde bu temiz bir yoldur. İki adımlı örnek ise sorunlu durumdur: iki alt
-soru yazılabilir, ama ikincisinin *arama sorgusu* yazılamaz, çünkü `KVT-22`'ye
-ihtiyaç duyar ve onu yalnızca ilk cevap verir. İçinde değişken olan bir plan
-(`<1. cevabın> bütçesi`) bunu halleder, yeter ki değişkeni çalışma anında
-dolduran bir şey olsun; sabit metinlerden oluşan bir plan halledemez.
+**Önce planla.** Hiçbir şeye erişmeden soruyu alt sorulara ayırın: *masal
+saati hangi şubede?* ve *o şubeye hangi otobüs gider?* Alt sorgular önceden
+yazılabildiğinde bu temiz bir yoldur. İki adımlı örnek ise sorunlu durumdur:
+iki alt soru yazılabilir, ama ikincisinin *arama sorgusu* yazılamaz. O sorgu
+şubenin adına ihtiyaç duyar ve adı yalnızca ilk cevap verir. İçinde değişken
+olan bir plan (`<şube> otobüs`) bunu halleder, yeter ki değişkeni çalışma
+anında dolduran bir şey olsun. Sabit metinlerden oluşan bir plan halledemez.
+Yukarıdaki `iki_arama` tam olarak böyle bir değişkenli plandır: ilk aramanın
+sonucundan `sube` değişkenini doldurur ve ikinci sorguyu ondan kurar.
 
-**Eriş, sonra karar ver.** Erişin, bakın ve cevap orada değilse başka bir sorgu
-gönderin. Bu, mimariyi motive eden bağımlı durumu halleder. Sonlanmama riski
-taşıyan döngü de budur.
+**Eriş, sonra karar ver.** Erişin, bakın ve cevap orada değilse başka bir
+sorgu gönderin. Bu yol, ikinci aramanın *türü* de ilk sonuca bağlı olduğunda
+işe yarar. Duyuru etkinliğin iptal edildiğini söylüyorsa otobüs aramak
+gereksizdir; duyuru şube yerine “kampüs dışında” diyorsa ikinci sorgu
+bambaşka olur. Sonlanmama riski taşıyan döngü de budur.
 
 İki yol yan yana, aynı örnek üzerinde:
 
 ```text
-  önce planla (değişkenli):  a = ardili_bul("ZRG-14");  butceyi_getir(a)
-  eriş, sonra karar ver:     eriş("ZRG-14 ardılı")  → KVT-22 görüldü
-                             eriş("KVT-22 bütçe")   → 4.382 lira → cevapla
+  önce planla (değişkenli):  s = etkinlik_subesi("masal saati");  otobus(s)
+  eriş, sonra karar ver:     ara("masal saati")             → K11: Merkez Kütüphane
+                             ara("Merkez Kütüphane otobüs") → K12: 42 → cevapla
 ```
 
 Buradan çıkan kural: **bağımsız alt soruları önceden planlayıp paralel
-yürütebilirsiniz; bağımlı alt sorular için değişken bağlayan sabit bir plan ya
-da erişimden sonra karar veren bir döngü kullanın** ve seçimi görev çeşitliliği
-ile maliyete göre yapın. Bağımsız alt sorular aynı zamanda paralel çalıştırmaya
-değer olanlardır; bu da @sec-cok-ajanli'in okuma ağırlıklı durumu, yani işi paralel
-kollara dağıtmanın (fan-out) gerçekten kazandırdığı durumdur.
+yürütebilirsiniz; bağımlı alt sorular için değişken bağlayan sabit bir plan
+ya da erişimden sonra karar veren bir döngü kullanın.** Seçimi görev
+çeşitliliği ile maliyete göre yapın. Yol önceden belliyse (etkinlik → şube →
+ulaşım) ve soru kalıpları azsa sabit plan yeter. İkinci aramanın türü ilk
+sonuca göre değişiyorsa ya da kaç arama gerektiği önceden bilinmiyorsa döngü
+gerekir. Bağımsız alt sorular aynı zamanda paralel çalıştırmaya değer
+olanlardır. @sec-cok-ajanli'deki üç şube programı birbirinden bağımsızdı ve
+paralel okunabiliyordu; masal saati sorusundaki iki arama ise birbirine bağlı.
 
-### İlginç adım yeterliliktir
+### Ne zaman yeterli bilgi vardır?
 
-Döngünün *cevaplamak için yeterli bilgim var mı?* sorusunu cevaplaması gerekir
-ve ajan tabanlı RAG en çok burada kırılgandır. @sec-ajan-anatomisi problemin
-genel sürümünü ölçtü: döngünün çıkışı kontrol edilmiş bir koşul değil, bir
-model tahminidir; oradaki metin protokolüyle çalışan döngü (farklı bir model
-ve araç arayüzüyle) **tek aramalık görevlerin %60'ında** adım bütçesine çarptı.
+Döngünün *cevaplamak için yeterli bilgim var mı?* sorusunu cevaplaması
+gerekir ve ajan tabanlı RAG en çok burada kırılgandır. Kütüphane kodunda bu
+karar tek satırlık bir kuraldı: ilk belgede hem otobüs numarası hem sorudaki
+şube varsa dur. Bir modelin aynı kararı, açık bir kural olmadan, okuduğu
+metinden vermesi gerekir. @sec-ajan-anatomisi problemin genel sürümünü ölçtü:
+döngünün çıkışı kontrol edilmiş bir koşul olmaktan çok bir model tahminidir.
+Oradaki metin protokolüyle çalışan döngü (farklı bir model ve araç
+arayüzüyle) **tek aramalık görevlerin %60'ında** adım bütçesine çarptı.
 
-Yargıyı daha güvenilir kılması beklenen iki tasarım tercihi var ve hiçbiri aynı
-sorunun daha özenle ifade edilmiş bir sürümü değil.
+Yargıyı daha güvenilir kılması beklenen iki tasarım tercihi var. İkisi de
+aynı sorunun daha özenle ifade edilmiş bir sürümünden fazlasıdır.
 
-- **"Cevapla" ile "yine ara"yı yapısal olarak farklı eylemler hâline
+- **“Cevapla” ile “yine ara”yı yapısal olarak farklı eylemler hâline
   getirin.** @sec-cozumleme ve @sec-ajan-anatomisi'te gördüğümüz gibi: aynı
-  çıktıda yarışan iki metin satırı olarak değil, biri araç çağrısı, öteki düz içerik
-  olarak.
-- **Bir yargı değil, eksik anahtarı isteyin.** *Hâlâ neye ihtiyacın var?*
-  erişilebilir bir terim üretir. *Yeterli bilgin var mı?* kolayca bir "evet"e
-  kayabilir. İlki aynı zamanda bir tür *sorgu yeniden yazma*dır (query
-  rewriting): model, kullanıcının sözcüklerini yeniden göndermek yerine gördüğü
-  boşluğu bir sonraki arama sorgusuna çevirir.
+  çıktıda yarışan iki metin satırı olarak bırakmayın; biri araç çağrısı,
+  öteki düz içerik olsun.
+- **Bir yargı yerine eksik anahtarı isteyin.** *Hâlâ neye ihtiyacın var?*
+  erişilebilir bir terim üretir (“masal saatinin şubesi”). *Yeterli bilgin
+  var mı?* kolayca bir “evet”e kayabilir. İlki aynı zamanda bir tür *sorgu
+  yeniden yazma*dır (query rewriting): model, kullanıcının sözcüklerini
+  yeniden göndermek yerine gördüğü boşluğu bir sonraki arama sorgusuna
+  çevirir.
+
+Erişimin hiç gerekmediği durumu da bu karar kapsar. Self-RAG
+([Asai vd., 2024](https://arxiv.org/abs/2310.11511)) modeli, erişim yapılıp
+yapılmayacağını kendisi söyleyecek biçimde eğitir; ayrıntısı aşağıdaki
+kutuda.
 
 ::: {.callout-note collapse="true"}
 ## Bu kısmın sınırları
 
 - Adım bütçesine çarpma oranı olan %60, @sec-ajan-anatomisi'teki farklı bir
-  model ve araç arayüzüne aittir, buradaki RAG döngüsünün oranı değildir; tur
-  sayısını ve sınıra ulaşma sıklığını kendi döngünüzde ayrıca ölçün.
+  model ve araç arayüzüne aittir; buradaki RAG döngüsünün oranı olarak
+  okunmamalıdır. Tur sayısını ve sınıra ulaşma sıklığını kendi döngünüzde
+  ayrıca ölçün.
 - Yargıyı güçlendiren iki tasarım tercihi de bu bölümde ölçülmedi; ilki
   @sec-ajan-anatomisi'ün sonucuna dayanıyor. *Hâlâ neye ihtiyacın var?* ile
   *Yeterli bilgin var mı?* sorularını aynı görevlerde karşılaştırıp ölçün.
 :::
 
-### Literatürde karşılaşacağınız adlandırılmış tasarımlar
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: literatürde karşılaşacağınız tasarımlar
 
-Literatür bu hamlelerin çoğuna ad vermiştir; okumaya başlamadan önce onları bu
-bölümün kavramlarıyla eşleştirmek işinizi kolaylaştırır.
+Literatür bu hamlelerin çoğuna ad vermiştir; okumaya başlamadan önce onları
+bu bölümün kavramlarıyla eşleştirmek işinizi kolaylaştırır.
 
-- **Self-RAG** [@asai2024selfrag], modelin kendisini özel *yansıtma token'ları*
-  (reflection tokens) üretecek biçimde eğitir: biri o noktada erişim yapılıp
-  yapılmayacağını söyler, diğerleri erişilen pasajın ilgili olup olmadığını,
+- **Self-RAG** [@asai2024selfrag], modeli özel *yansıtma token'ları*
+  (reflection tokens) üretecek biçimde eğitir. Biri o noktada erişim yapılıp
+  yapılmayacağını söyler; diğerleri erişilen pasajın ilgili olup olmadığını,
   üretilen metnin o pasajca desteklenip desteklenmediğini ve işe yarayıp
   yaramadığını puanlar. Bu bölümün döngüsünün hiç vermediği bir kararı ekler:
-  *erişimi tamamen atlamak*. Özgün yöntem modeli bu token'lar için fine-tuning
-  (ince ayar) ile eğitir; prompt'la benzer bir döngü kurulabilir, ama bu,
-  özgün Self-RAG eğitimi ve sonuçlarıyla eşdeğer değildir.
-- **Düzeltici RAG (Corrective RAG, CRAG)**
-  ([Yan vd., 2024](https://arxiv.org/abs/2401.15884)) retriever'ın çıkışına
-  küçük, eğitilmiş bir değerlendirici koyar. Erişilen belgeler yanlış
-  görünüyorsa web aramasına başvurur; tuttuğu belgeleri de süzer. Bu, üreticinin
-  değil ayrı bir modelin yaptığı bir yeterlilik kontrolüdür.
-- **IRCoT** ([Trivedi vd., 2023](https://arxiv.org/abs/2212.10509)) adım adım
-  akıl yürütmenin bir cümlesini ve bir erişimi sırayla, dönüşümlü olarak
-  yürütür ve her yeni cümleyi bir sonraki sorgu olarak kullanır: çok adımlı
-  sorular için kurulmuş, en ince taneli hâliyle "eriş, sonra karar ver" döngüsü.
-- **Adaptive-RAG** ([Jeong vd., 2024](https://arxiv.org/abs/2403.14403)) soru
-  karmaşıklığını tahmin eden küçük bir sınıflandırıcı eğitir ve her soruyu
-  erişimsiz cevaba, tek adımlı erişime ya da yinelemeli bir döngüye yönlendirir:
-  yukarıda önerilen yönlendiricinin yayımlanmış bir tasarımı.
+  *erişimi tamamen atlamak*. Özgün yöntem modeli bu token'lar için
+  fine-tuning (ince ayar) ile eğitir. Prompt (istem) ile benzer bir döngü
+  kurulabilir, ama bu, özgün Self-RAG eğitimi ve sonuçlarıyla eşdeğer
+  sayılmaz.
+- **Düzeltici RAG (Corrective RAG, CRAG)** [@yan2024corrective]
+  retriever'ın çıkışına küçük, eğitilmiş bir değerlendirici koyar. Erişilen
+  belgeler yanlış görünüyorsa web aramasına başvurur; tuttuğu belgeleri de
+  süzer. Bu, üreticinin yerine ayrı bir modelin yaptığı bir yeterlilik
+  kontrolüdür.
+- **IRCoT** [@trivedi2023interleaving] adım adım akıl yürütmenin bir
+  cümlesini ve bir erişimi sırayla, dönüşümlü olarak yürütür ve her yeni
+  cümleyi bir sonraki sorgu olarak kullanır. Çok adımlı sorular için
+  kurulmuş, en ince taneli hâliyle “eriş, sonra karar ver” döngüsüdür.
+- **Self-Ask** [@press2023measuring], modelin cevaptan önce kendine açıkça
+  ara sorular sormasını ister; her ara soru bir arama motoruna da
+  gönderilebilir. Ara sorunun cevabı, bu bölümdeki ara anahtarın karşılığıdır.
+- **Adaptive-RAG** [@jeong2024adaptive] soru karmaşıklığını tahmin eden küçük
+  bir sınıflandırıcı eğitir ve her soruyu erişimsiz cevaba, tek aramalı
+  erişime ya da yinelemeli bir döngüye yönlendirir: yukarıda önerilen
+  yönlendiricinin yayımlanmış bir tasarımı.
+- **Search-R1** [@jin2025searchr1] modeli pekiştirmeli öğrenmeyle, akıl
+  yürütürken ne zaman ve hangi sorguyla arama yapacağını kendisi seçecek
+  biçimde eğitir. Burada kuralla taklit ettiğimiz kararı modelin ağırlıklarına
+  taşımaya çalışır.
 
-Bu bölümde hiçbiri denenmedi. Her biri, trafiğinizde yer kazanmadan önce aynı
-soru türleri ve bütçeyle, @sec-ajan-rag-degerlendirme'daki tür bazında doğruluk
-ve doğru cevap başına token karşılaştırmasından geçmelidir.
+Bu bölümde hiçbiri denenmedi. Her biri, trafiğinizde yer kazanmadan önce
+aynı soru türleri ve bütçeyle, @sec-ajan-rag-degerlendirme'daki tür bazında
+doğruluk ve doğru cevap başına token karşılaştırmasından geçmelidir.
+:::
 
-## Kaynaklar arası yönlendirme {#sec-ajan-rag-yonlendirme}
+## Soruyu hangi kaynağa sormalı? {#sec-ajan-rag-yonlendirme}
 
-Şimdiye kadarki her şey tek bir indeks varsaydı. Döngünün kazandırdığı üçüncü
-şey bir kaynak seçimiydi; ama seçim ancak birden fazla kaynak olduğunda anlam
-kazanır.
+Şimdiye kadarki her şey tek bir indeks varsaydı. Döngünün kazandırdığı
+üçüncü şey bir kaynak seçimiydi; ama seçim ancak birden fazla kaynak
+olduğunda anlam kazanır. Kütüphane asistanının en az iki kaynağı var
+(temsilî): duyuruları, kuralları ve ulaşım sayfalarını tutan belge indeksi
+ve canlı oda durumunu döndüren `oda_ara` aracı (@sec-arac-tasarimi). Bir
+belge deposu, bir destek talebi (ticket) sistemi, bir kod deposu ya da bir
+veritabanı da aynı rolü oynayabilir. Kaynak sayısı arttıkça *hangisine
+sorulacağı* bir karara dönüşür.
 
-Birden fazla kaynak olduğunda — bir belge deposu, bir destek talebi (ticket)
-sistemi, bir kod deposu, bir veritabanı — *hangisine sorulacağı* bir karara
-dönüşür ve bu kararı vermenin üç yolu vardır.
+İki istek farkı gösteriyor. “Masal saatinin yapıldığı şubeye hangi otobüs
+gider?” yalnızca belge indeksine gider ve iki arama ister. “Cuma 13.00–17.00
+için MK-204'ü ayır” ise önce bir kurala bakmayı gerektirir. Bu bölüm derleme
+onu da ekliyor: K15, “Grup çalışma odaları tek seferde en fazla 3 saat
+ayrılabilir.” Dört saatlik istek bu kurala uymuyor. Ajan K15'i bulup okumadan
+`oda_ara`'ya giderse kullanıcıya hiçbir zaman verilemeyecek bir aralık için
+boş oda listeler. Kuralı okursa 13.00–16.00 gibi üç saatlik bir aralık
+önerir, sonra boşluğa bakar ve yazmadan önce onay ister. Kural ayrıca kodda
+da zorlanır: @sec-arac-tasarimi'teki `oda_ayir` üç saati aşan bir aralığı
+`GECERSIZ_SAAT` ile reddediyordu. @sec-baglam-muhendisligi bu kısa kuralı,
+neredeyse her rezervasyonda gerektiği için bağlama önceden yüklemeyi
+önermişti. Yönetmeliğin nadiren gereken geri kalanı ise erişimle bulunur.
+
+Birkaç kaynağı ele almanın üç yolu var:
 
 | yaklaşım | nasıl işler | ne zaman uyar |
 |:--|:--|:--|
-| **Her şeyi ara, birleştir** | bütün kaynakları sorgula, sonuçları kaynaştır | az sayıda kaynak, benzer içerik. Ama @sec-erisim saf birleştirmenin neye mal olabileceğini ölçtü: kalitesi farklı iki retriever'ı ağırlıksız sıra tersine dayalı birleştirmeyle (RRF) kaynaştırmak, daha iyi olana karşı iki koşulda **32,8 ve 46,8 recall@1 puanı** kaybettirdi (recall@1: doğru belgenin ilk sırada gelme oranı); aynı birleştirme recall@10'da ise neredeyse hiç zarar vermedi (ölçüldüğü koşulda %99,9'a karşı %99,6), yani modele birkaç parça veren bir hatta zararın boyutu ilk sıranın ne kadar önemli olduğuna bağlıdır. O ölçüm birkaç kaynak değil, tek derlem üzerinde iki retriever'dı; farklı kaynaklar için aynı sonucu varsaymayın, ama girdilerden biri çok daha iyiyse eşit ağırlıklı birleştirmenin zarar verebileceğini akılda tutun ve seçeneği kendi kaynaklarınızda ölçün |
+| **Her şeyi ara, birleştir** | bütün kaynakları sorgula, sonuçları kaynaştır | az sayıda kaynak, benzer içerik. Ama @sec-erisim saf birleştirmenin neye mal olabileceğini ölçtü: kalitesi farklı iki retriever'ı ağırlıksız sıra tersine dayalı birleştirmeyle (RRF) kaynaştırmak, daha iyi olana karşı iki koşulda **32,8 ve 46,8 recall@1 puanı** kaybettirdi (recall@1: doğru belgenin ilk sırada gelme oranı; @sec-erisim'da hedef-isabeti@1 adıyla). Aynı birleştirme ilk on sonuçta ise neredeyse hiç zarar vermedi (ölçüldüğü koşulda %99,9'a karşı %99,6). Yani modele birkaç parça veren bir akışta zararın boyutu ilk sıranın ne kadar önemli olduğuna bağlıdır. O ölçüm birkaç kaynak üzerinde yapılmadı, tek derlem üzerinde iki retriever'dı; farklı kaynaklar için aynı sonucu varsaymayın. Girdilerden biri çok daha iyiyse eşit ağırlıklı birleştirmenin zarar verebileceğini aklınızda tutun ve seçeneği kendi kaynaklarınızda ölçün |
 | **Bir kez yönlendir** | bir sınıflandırıcı ya da model kaynağı seçer, sonra erişir | [öngörülebilir ve ucuz]{.pro}; kaynaklar açıkça farklıysa doğru varsayılan |
-| **Ajan seçsin** | her kaynak, kendi açıklamasıyla bir araçtır | gerçekten karışık ihtiyaçlar; işe yarayıp yaramayacağını @sec-arac-tasarimi'ün kuralları belirler, çünkü modele her kaynağın ne zaman uygun olduğunu söyleyen şey araç açıklamasıdır |
+| **Ajan seçsin** | her kaynak, kendi açıklamasıyla bir araçtır | gerçekten karışık ihtiyaçlar. İşe yarayıp yaramayacağını @sec-arac-tasarimi'ün kuralları belirler, çünkü modele her kaynağın ne zaman uygun olduğunu söyleyen şey araç açıklamasıdır |
 
 : Birkaç kaynağı ele almanın üç yolu {tbl-colwidths="[18,42,40]"}
 
 Kaynaklar birleştirilince kolayca gözden kaçan bir nokta var: **hepsi aynı
 derecede güvenilir değildir.** Bir iç politika belgesiyle web'den otomatik
 toplanmış (scrape edilmiş) bir sayfa birbirinin yerine geçebilecek kanıtlar
-değildir; içerikleri tek bir bağlamda art arda eklendiğinde bu ayrım kaybolur.
+sayılmaz. İçerikleri tek bir bağlamda art arda eklendiğinde bu ayrım
+kaybolur. Aynı derlemin içinde bile fark vardır: K1 eski çalışma saatlerini,
+K2 güz döneminden itibaren geçerli olanları veriyor.
 
-Bu yüzden erişilen her parçanın provenance'ını (nereden ve ne zaman geldiğini)
-saklayın, modele iletin ve cevapta belirtilmesini zorunlu kılın; örneğin her
-parçanın başına `[kaynak: iç politika · 2025-03-12 · güven: yüksek]` gibi kısa
-bir etiket koyabilirsiniz ve güven derecesinin gerekçesini de saklayın. Etiket
-tek başına güvenilirlik sağlamaz — modelin etiketi okuması yetki ya da kanıt
-doğrulaması değildir —; kritik cevaplarda atfı, yetkiyi ve kaynağın
-güncelliğini uygulama tarafında ayrıca doğrulayın. Bu,
-@sec-bellek'daki provenance argümanının başka bir sistemde karşımıza
-çıkmasıdır.
+Bu yüzden erişilen her parçanın
+[**provenance**](#gloss-provenance){#term-provenance .term-ref} bilgisini
+saklayın, modele iletin ve cevapta belirtilmesini zorunlu kılın. Örneğin her
+parçanın başına `[kaynak: K2 · duyuru · 2026–2027 güz · güncel]` gibi kısa
+bir etiket koyabilir, güven derecesinin gerekçesini de saklayabilirsiniz.
+Etiket tek başına güvenilirlik sağlamaz: modelin etiketi okuması bir yetki ya
+da kanıt doğrulaması sayılmaz. Kritik cevaplarda atfı, yetkiyi ve kaynağın
+güncelliğini uygulama tarafında ayrıca doğrulayın. Bu, @sec-bellek'daki
+provenance argümanının başka bir sistemde karşımıza çıkmasıdır.
 
-## Döngüyü sınırlamak {#sec-ajan-rag-maliyet}
+::: {#gloss-provenance .column-margin .term-gloss}
+**provenance**: bir kaydın nereden ve ne zaman geldiği; kaynak, tarih,
+lisans, onu üreten olay ve çıkarımın ne kadar güvenilir olduğu. Masal saati
+cevabında provenance “K11 + K12” demektir. [↩](#term-provenance){.term-back}
+:::
+
+## Döngü ne zaman durmalı? {#sec-ajan-rag-maliyet}
 
 Çıkış kararını modelin verdiği bir erişim döngüsünün dışarıdan sınırlanması
-gerekir ve bu bir ayar ayrıntısı değildir: @sec-ajan-anatomisi'teki adım
+gerekir. Bu bir ayar ayrıntısı sayılmaz: @sec-ajan-anatomisi'teki adım
 bütçesi, tam da onsuz döngü sınırsız kalacağı için mimarinin bir parçasıdır.
 
 Dört sınır var ve hepsi ucuz; en sık atlanan ise dördüncüsü:
 
-- **Bir tur sınırı.** Bu türden iki adımlı sorular için iki ya da üç makul bir
-  başlangıç; daha çok adım gerektiren görevlerde sınırı görev dağılımına göre
-  seçin. Her ek tur maliyeti artırır.
-- **Bütün istek için bir token bütçesi.** Turlar arasında kontrol edilir. Sizi
-  kötü bir ortalamadan değil, tek bir patolojik sorudan koruyan sınır budur.
-- **Bir tekrar kontrolü.** Bir sorgu, döngünün aynı indeks sürümünde zaten
-  gönderdiği bir sorguysa durun. @sec-ajan-anatomisi, cevabı 0. adımdan beri elinde olan bir döngünün
-  aynı çağrıyı bütçesi bitene kadar yeniden gönderdiğini gözlemledi.
-- **Bir cevap eşiği** (floor on the answer), yani bir çekimserlik (abstention)
-  kuralı. İki durumda sistem cevap vermez, açıkça "bu kaynaklarda yeterli kanıt
-  bulamadım" der: kanıt belli bir eşiğin altındaysa ya da sınıra cevapsız
+- **Bir tur sınırı**, yani bir
+  [**adım bütçesi**](#gloss-step-cap){#term-step-cap .term-ref}. Bu türden
+  iki adımlı sorular için iki ya da üç makul bir başlangıç; daha çok adım
+  gerektiren görevlerde sınırı görev dağılımına göre seçin. Her ek tur
+  maliyeti artırır.
+- **Bütün istek için bir token bütçesi.** Turlar arasında kontrol edilir.
+  Sizi kötü bir ortalamadan çok, tek bir patolojik sorudan koruyan sınır
+  budur.
+- **Bir tekrar ve yenilik kontrolü.** Bir sorgu, döngünün aynı indeks
+  sürümünde zaten gönderdiği bir sorguysa durun. Yeni arama ilk üçe daha önce
+  görülmemiş bir belge getirmediyse de durun: yeni kanıt yoksa yeni tur da
+  yararsızdır. @sec-ajan-anatomisi, cevabı 0. adımdan beri elinde olan bir
+  döngünün aynı çağrıyı bütçesi bitene kadar yeniden gönderdiğini gözlemledi.
+- **Bir cevap eşiği** (floor on the answer), yani bir
+  [**çekimserlik**](#gloss-abstention){#term-abstention .term-ref} kuralı.
+  İki durumda sistem cevap vermez ve açıkça “bu kaynaklarda yeterli kanıt
+  bulamadım” der: kanıt belli bir eşiğin altındaysa ya da sınıra cevapsız
   ulaşıldıysa. İkincisinde tur ya da bütçe sınırının aramanın kapsamını
   daralttığını da belirtin; sınırın dolması, olgunun var olmadığını
-  kanıtlamaz.
-  Bütçesini tüketip yine de cevaplayan bir döngü, saptanabilir bir kusuru
-  saptanamaz bir kusura çevirmiştir.
+  kanıtlamaz. Bütçesini tüketip yine de cevaplayan bir döngü, saptanabilir
+  bir kusuru saptanamaz bir kusura çevirmiştir.
 
-## Birini diğerine karşı değerlendirmek {#sec-ajan-rag-degerlendirme}
+::: {#gloss-step-cap .column-margin .term-gloss}
+**adım bütçesi** (step cap): döngünün en fazla kaç tur dönebileceği. Bir ayar
+parametresinden çok, döngüden çıkışın bir model kararı olduğunun ve hiç
+verilmeyebileceğinin kabulüdür. [↩](#term-step-cap){.term-back}
+:::
+
+::: {#gloss-abstention .column-margin .term-gloss}
+**çekimserlik** (abstention): kanıt ya da güven yetersizken cevap vermemek;
+böylece verilen cevaplar daha güvenilir olur. Kütüphane kodundaki
+“bilinmiyor” dalları küçük bir çekimserlik kuralıdır.
+[↩](#term-abstention){.term-back}
+:::
+
+Kütüphane kodunda dördüncü sınırın küçük bir örneği var. İlk arama hiçbir
+belgeyle eşleşmediğinde (`p1 == 0`) ya da ikinci belge sorulan şubeyi
+anmadığında akış “bilinmiyor” diyor. Bu kontrolleri kaldırdığınızda ne
+olduğunu 4. alıştırma soruyor. Çizge tabanlı çatılarda bu sınırlar görünür
+hâle gelir. Örneğin [LangGraph](https://github.com/langchain-ai/langgraph)
+döngüyü bir çizge olarak yazar: “yine ara” ile “cevapla” arasındaki seçim
+koşullu bir kenardır ve çalıştırma başına bir adım sınırı
+(`recursion_limit`) vardır. Çatı sınırı koyar; sınıra ulaşıldığında
+kullanıcıya ne söyleneceğini yine siz yazarsınız.
+
+## Üç akışı nasıl karşılaştırırız? {#sec-ajan-rag-degerlendirme}
 
 Yukarıdaki sınırlar döngünün maliyetini bütçe içinde tutar. Bu alt bölüm ise
-ondan önce gelen soruyla ilgili: döngünün trafiğinizde hiç yer alması gerekiyor
-mu? Buna bir demo değil, bir karşılaştırma karar verir.
+ondan önce gelen soruyla ilgili: döngünün trafiğinizde hiç yer alması
+gerekiyor mu? Buna bir demo karar vermez; bir karşılaştırma karar verir. Üç
+akışı (klasik, sabit iki aramalı, koşullu) aynı soru kümesinde, aynı
+retriever, aynı *k* ve aynı modelle çalıştırın. Bu bölümün ölçümü sabit akışı
+atladı; siz atlamayın.
 
-Bu karşılaştırmanın dört sütunu var. Daha azını raporlamak, ajan tabanlı
-RAG'in yalnızca en iyi durumuna bakılarak benimsenmesine yol açar.
+Karşılaştırmanın beş sütunu var. Daha azını raporlamak, ajan tabanlı RAG'in
+yalnızca en iyi durumuna bakılarak benimsenmesine yol açar.
 
-| ne raporlanacak | neden isteğe bağlı değil |
+| ne raporlanacak | neden isteğe bağlı sayılmaz |
 |:--|:--|
 | **Soru türüne göre ayrılmış doğruluk** | toplam her şeyi gizler. Burada toplam doğruluk, tek adımlıdaki %100'lük beraberlikle çok adımlıdaki %0'a karşı %30'luk farkı ortalar ve ikisini de anlatmayan bir sayı üretirdi |
-| ***Doğru* cevap başına token**, istek başına token ve gecikmeyle birlikte | 6,6 kata mal olan ve soruların %30'unu doğru cevaplayan bir sistem, doğru cevap başına yaklaşık 3.477 token'a mal olur; istek başına rakam tek başına onu olduğundan ucuz gösterir. Hiç doğru cevap yoksa (klasik hattın iki adımlı hücresi gibi) bu oran tanımsızdır; öyle gösterin |
-| **Tur sayısı ve sınıra ne sıklıkla ulaşıldığı** | ikisini de raporlayın ve turu tanımlayın. Ortalama tipik harcamayı söyler; sınıra ulaşma oranı ise döngünün tatmin olduğunda mı durduğunu yoksa bütçesini mi tükettiğini söyler ve bunlar farklı sistemlerdir. Ortalama tek başına ikisini ayıramaz; bu bölümün tablodan çıkarılan tur sayısı gibi kendi sınırını aşan bir sayaç ise hiç yorumlanamaz |
-| **Varyans** | sabit bir hattın maliyeti girdi uzunluğuyla değişse de sınırlıdır. Döngününki öyle değildir; ortancanın on katı olan bir p99 (isteklerin en pahalı %1'inin eşiği), bütçenizin kaldırması gereken operasyonel bir gerçektir |
+| **Ara adım doğruluğu ve kaynak kapsamı** | ara anahtar doğru çıkarıldı mı (masal saati → Merkez Kütüphane)? İkinci belge sorulan şubeye mi ait? Cevap yanlış yoldan doğru çıkabilir: kütüphane örneğinde tek arama atölye sorusunu yanlış gerekçeyle doğru cevapladı. Ara adımı nihai cevaptan ayrı puanlayın |
+| ***Doğru* cevap başına token**, istek başına token ve gecikmeyle birlikte | 6,6 kata mal olan ve soruların %30'unu doğru cevaplayan bir sistem, doğru cevap başına yaklaşık 3.477 token'a mal olur; istek başına rakam tek başına onu olduğundan ucuz gösterir. Hiç doğru cevap yoksa (klasik akışın iki adımlı hücresi gibi) bu oran tanımsızdır; öyle gösterin |
+| **Arama ve tur sayısı, sınıra ne sıklıkla ulaşıldığı** | ikisini de raporlayın ve turu tanımlayın. Ortalama tipik harcamayı söyler; sınıra ulaşma oranı ise döngünün tatmin olduğunda mı durduğunu, yoksa bütçesini mi tükettiğini söyler. Sabit akışın kontrol sorusunda yaptığı gibi gereksiz aramaları görev sonucundan ayrı sayın. Kendi sınırını aşan bir sayaç ise hiç yorumlanamaz |
+| **Varyans** | sabit bir akışın maliyeti girdi uzunluğuyla değişse de sınırlıdır. Döngününki öyle değildir; ortancanın on katı olan bir p99 (isteklerin en pahalı %1'inin eşiği), bütçenizin kaldırması gereken operasyonel bir gerçektir |
 
-: Dört sütun ve her birinin nedeni {tbl-colwidths="[34,66]"}
+: Beş sütun ve her birinin nedeni {tbl-colwidths="[30,70]"}
 
-@sec-llm-degerlendirme-kurma'teki örnekleme disiplini burada özellikle
-önemlidir. Değerlendirme kümenizin **iki** soru türünü de, her birini ayrı ayrı
-ölçmeye yetecek sayıda içermesi gerekir: gerçek karışımda çok adımlı soruların
-payı %5 ise, temsilî 100 soruluk bir kümede yalnızca beş kadar çok adımlı soru
-olur; bir aralık vermek için çok az. O yüzden bu bölümün yaptığı gibi tabakalı
-örnekleyin (her soru türünden ayrı ve yeterli sayıda örnek çekin; burada her
-türden 30 — bu, yalnızca keşifsel bir karşılaştırmaya yeter), tür bazında güven
-aralıklarıyla raporlayın, sonra manşet sayı için gerçek
-oranlarınıza göre yeniden ağırlıklandırın; @sec-ajan-rag-tavan'deki
-harmanlama budur. Ağırlıklandırırken tür bazındaki belirsizliği de taşıyın. Yalnızca projeyi motive eden çok adımlı sorulardan kurulmuş ve
-yeniden ağırlıklandırılmadan raporlanmış bir değerlendirme, ajan tabanlı RAG'i
-hiçbir kullanıcının üretmediği bir dağılımda büyük farkla kazanırken gösterir.
+Örnekleme disiplini (@sec-llm-degerlendirme-kurma) burada özellikle
+önemlidir. Değerlendirme kümenizin **iki** soru türünü de, her birini ayrı
+ayrı ölçmeye yetecek sayıda içermesi gerekir. Gerçek karışımda çok adımlı
+soruların payı %5 ise, temsilî 100 soruluk bir kümede yalnızca beş kadar çok
+adımlı soru olur; bir aralık vermek için çok az. O yüzden bu bölümün yaptığı
+gibi tabakalı örnekleyin: her soru türünden ayrı ve yeterli sayıda örnek
+çekin. Burada her türden 30 soru vardı ve bu yalnızca keşifsel bir
+karşılaştırmaya yeter. Tür bazında güven aralıklarıyla raporlayın, sonra
+manşet sayı için gerçek oranlarınıza göre yeniden ağırlıklandırın;
+@sec-ajan-rag-tavan'deki harmanlama budur. Ağırlıklandırırken tür bazındaki
+belirsizliği de taşıyın. Yalnızca projeyi motive eden çok adımlı sorulardan
+kurulmuş ve yeniden ağırlıklandırılmadan raporlanmış bir değerlendirme, ajan
+tabanlı RAG'i hiçbir kullanıcının üretmediği bir dağılımda büyük farkla
+kazanırken gösterir.
+
+## Bu uygulama için araç seçimi {#sec-ajan-rag-araclar}
+
+Ölçüm iki koşulda da aşağıdaki sürümlerle tek bir dizüstü bilgisayarda
+çalıştı. Tek bir yerel modelle altmış soru, bir dizüstünde çalışacak kadar
+küçük bir iştir; @sec-ajan-rag-tavan'deki aralıkların bu kadar geniş
+olmasının nedeni de budur. Bu revizyonda eklenen kütüphane kodu ayrı bir
+ortamda, modelsiz çalıştırıldı.
+
+| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
+|:--|:--|:--|
+| `ollama` (sunucu) | 0.24.0 | iki koşul için de `qwen3.5:9b` sunmak (ölçüm) |
+| `snowballstemmer` | 3.1.1 | BM25 indeksi için Türkçe gövdeleme (ölçüm) |
+| `numpy` | 2.5.2 | retriever ve puanlama (ölçüm) |
+| `snowballstemmer` | 3.2.1 | kütüphane örneğindeki BM25 (bu revizyondaki kod, Python 3.13.13) |
+
+: Bu bölümdeki sayıların ve kodların yazılım yığını {tbl-colwidths="[26,16,58]"}
+
+Yukarıda kullanılmayan ama bilmeye değer üç kütüphane:
+
+| kütüphane | sürüm (PyPI, 20 Aralık 2026) | ne zaman kullanılır |
+|:--|:--|:--|
+| `langgraph` | 1.3.5 | döngüyü bir çizge olarak kurmak; sınırlar ve “yine ara / cevapla” seçimi çizgenin görünür kenarları olur |
+| `llama-index` | 0.14.26 | alt soru motorları, sorgu ayrıştırma ve yönlendiriciler hazır bileşen olarak |
+| `ragas` | 0.4.4 | erişimi ve üretimi ayrı puanlamak; tur, token ve gecikme için ayrıca uygulama telemetrisi gerekir |
+
+: Daha geniş ekosistem; bu bölümde kullanılmadı {tbl-colwidths="[22,22,56]"}
+
+Seçim için kısa bir yol: iki aramalı sabit bir akış için çatıya gerek yok;
+yukarıdaki kod kadar düz Python yeter. Döngünün durumunu, sınırlarını ve
+izlerini açıkça görmek istiyorsanız `langgraph` işinizi kısaltır. Hazır alt
+soru ve yönlendirici bileşenleriyle hızlı bir başlangıç için `llama-index`
+var. Hangisini seçerseniz seçin, üç akışı aynı soru kümesinde ölçmeyi çatı
+yapmaz; onu siz yaparsınız.
+
+## Lab: klasik akışı değiştirmeden önce ölçün {#sec-ajan-rag-lab}
+
+Labın amacı, kendi soru dağılımınızda tek aramanın, sabit iki aramalı akışın,
+koşullu döngünün ve gerekirse yönlendirmenin ne zaman yararlı olduğunu
+ölçmektir. İlk iki adım, gerisinin trafiğinizde yapmaya değer olup olmadığını
+söylemek için var. Kendi derleminiz yoksa bu bölümdeki kütüphane derlemini
+birkaç etkinlik ve ulaşım sayfasıyla genişleterek başlayın.
+
+### Adım 1: elli gerçek soruyu sınıflayın
+
+Tek adımlı mı, iki adımlı mı? İki adımlıysa ara anahtar soruda yazılı mı,
+yoksa yalnızca bir belgede mi? Oran bu labdaki en önemli sayıdır ve
+ölçülmeden genellikle bilinmez. Elli rastgele soru oranı ancak kabaca tahmin
+eder: çok adımlı sorular %5 ise ellide iki üç tane çıkar. O tür azsa onun
+için ayrıca hedefli örnek toplayın; tür bazındaki karşılaştırmayı birkaç
+örneğe dayandırmayın.
+
+### Adım 2: klasik akışı ellisinde de çalıştırın
+
+Türe göre doğruluk, token ve gecikme. Her soruda ilk erişimdeki altın
+belgelerin sırasını ve modelin kullandığı kanıtı kaydedin. Yanlışları erişim,
+sıralama ve kanıt birleştirme olarak bu izlere dayanarak ayırın. Cevabın
+anahtarının soruda olmaması tek başına bir erişim kusurunu kanıtlamaz.
+
+### Adım 3: sabit iki aramalı akışı kurun
+
+Ara anahtarı bir kuralla ya da tek bir model çağrısıyla çıkarın, ikinci
+sorguyu ondan kurun ve ikinci belgenin ara anahtarı anıp anmadığını
+denetleyin. Ara anahtar bulunamazsa akış “bilinmiyor” desin. Bu akışın
+doğruluğu, döngünün yenmesi gereken taban düzeydir (baseline).
+
+### Adım 4: koşullu döngüyü ekleyin, üç turla sınırlı
+
+Araç olarak erişim, açık bir “hâlâ neye ihtiyacın var?” adımı ve
+@sec-ajan-rag-maliyet'teki dört sınır. Turu, bir model kararı ve ona bağlı
+bir erişim olarak tanımlayın ve her turu kayda geçirin. Üç tur sınırının
+hiçbir izde aşılmadığını otomatik olarak kontrol edin; bu bölümün kendi
+sayacı bunu yapmadı. Token ve süre sınırlarını ayrıca uygulayın.
+
+### Adım 5: üçünü soru türüne göre ölçün
+
+Her soru türünde doğruluk, ara adım doğruluğu, istek başına token ya da
+ücret, doğru cevap başına maliyet (hiç doğru cevap yoksa “tanımsız” yazın),
+arama ve tur sayısı, sınıra ulaşma oranı, gecikme ve varyans. Tek adımlı ek
+yükü de atlamadan raporlayın; trafiğinizde baskınsa hâkim olan durum odur.
+Döngü çoğu zaman ilk kez burada zekice değil, pahalı görünür.
+
+### Adım 6: yönlendiriciyi kurun
+
+Yalnızca ihtiyaç duyan soruları sabit akışa ya da döngüye gönderin ve
+yönlendiriciyi aynı soru kümesinde saf sistemlerle karşılaştırın. Yanlış
+yönlendirmeyi, sınıflandırmanın ek maliyetini, gecikmeyi ve toplam doğruluğu
+ayrı raporlayın. Yönlendirme karışımınızda hiçbir ölçütte saf mimarilerden
+iyi değilse bunu söyleyin.
+
+### Neyi teslim edeceksiniz
+
+- İlk adımdaki soru türü dağılımı ve ara anahtarın nerede durduğu.
+- Üç akışın türe göre karşılaştırma tablosu; doğruluk, ara adım doğruluğu ve
+  doğru cevap başına maliyetle.
+- Doğrulanmış tur izleri ve altın belgelerin erişim sırası.
+- Sabit akışın, döngünün ya da yönlendirmenin trafiğinizde yerini hak edip
+  etmediğine dair bir cümle.
 
 ## Sezgi kontrolleri {#sec-ajan-rag-sezgi}
 
-Her birini açmadan önce cevaplayın. Üçü bu bölümdeki ölçümle çözülüyor:
-ölçülen sıfır, yinelemenin geri kazandırdığı ve zaten sorunsuz olan sorularda
-döngünün neye mal olduğu. Diğer üçü tasarım kararlarıdır; bunlardan ikisi
-burada savunulan bir şeye değil, önceki bölümlerin ölçümlerine dayanıyor.
+Her kutuyu açmadan önce kararınızı bir iki cümleyle yazın. Üçü bu bölümdeki
+ölçümle çözülüyor: ölçülen sıfır, yinelemenin geri kazandırdığı ve zaten
+sorunsuz olan sorularda döngünün neye mal olduğu. Biri kütüphane kodunun
+çıktısına dayanıyor; kalan üçü tasarım kararlarıdır.
 
 ::: {.callout-note collapse="true"}
-## 1. Klasik RAG çok adımlı soruları neden cevaplayamıyor?
+## 1. Masal saati sorusunda tek arama neden yanlış şubenin otobüsünü söylüyor?
 
-Çünkü ikinci belgeyi getirmek için gereken terim yalnızca birincinin içinde
-var. *ZRG-14'ün ardılının bütçesi nedir?* sorusunda `ZRG-14` var, `KVT-22` yok;
-soran onu bilmiyor, zaten sorduğu şey o. Bu bölümdeki ölçümde tek adımlı
-sorularda **%100** alan bir retriever, aynı olguların iki adımlı sürümlerinde
-**%0** aldı. Bu tek atışlık top-3 hat için olası neden sıralama değil, yapısal
-bir sınırdır: ikinci belgeyi bulan terim yalnızca birincinin içinde. Yine de
-ikinci belgenin sırası kaydedilmedi; dolayısıyla modelin iki belgeyi
+Çünkü iki ulaşım sayfasını birbirinden ayıracak sözcük soruda yok. K12 ve K13
+soruyla yalnızca “otobüs” ve “gider” sözcüklerini paylaşıyor; “şube” hiçbir
+belgede geçmiyor. BM25 kısa olan K13'ü öne alıyor (2,98'e karşı 2,60) ve
+akış, otobüs numarası taşıyan ilk belgeyi kullanıyor. Şubenin adı yalnızca
+K11'de: ikinci aramanın anahtarı ilk aramanın sonucunda. Bu sonuç temsilî
+derlemin ve kodun çıktısıdır; bir modelde ölçülmedi.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Klasik RAG ölçümde iki adımlı soruları neden cevaplayamadı?
+
+Olası neden yapısal: ikinci belgeyi getirmek için gereken terim yalnızca
+birincinin içinde. *ZRG-14'ün ardılının bütçesi nedir?* sorusunda `ZRG-14`
+var, `KVT-22` yok. Bu bölümdeki ölçümde tek adımlı sorularda **%100** alan bir
+retriever, aynı olguların iki adımlı sürümlerinde **%0** aldı. Yine de ikinci
+belgenin sırası kaydedilmedi; dolayısıyla modelin iki belgeyi
 birleştirememiş olması dışlanamaz. İkinci belge ilk üçe hiç girmediyse aynı
-adaylar üzerinde çalışan bir yeniden sıralayıcı onu ekleyemez; adaylar
+adaylar üzerinde çalışan bir yeniden sıralama onu ekleyemez; adaylar
 arasındaysa sıralama ya da kanıt sunumu etkili olabilir. Nedeni erişim
-izleriyle ayırın. Farklı bir retriever, daha büyük
-bir *k* ya da farklı bir indeks ikinci belgeyi ilk sorguda bulabilirdi; bu
-deney onları sınamadı.
+izleriyle ayırın. Farklı bir retriever, daha büyük bir *k* ya da farklı bir
+indeks ikinci belgeyi ilk sorguda bulabilirdi; bu deney onları sınamadı.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Ajan tabanlı RAG bunu düzeltiyor mu?
+## 3. Ajan tabanlı RAG bunu düzeltiyor mu?
 
-Tavanı aşmadan kaldırıyor. Doğruluk **%0'dan %30'a** çıkıyor: gözlenen sıfırdan
-30 puanlık bir kazanç, ama sistem hâlâ on sorunun yedisinde yanılıyor. Bedeli o
-hücrede **6,6 kat** sayılan token; iki adımlı sorular trafiğinizin %5'iyse
-harmanlanmış oran 1,43 kat olur. Tur sayacı üç turluk sınırla çeliştiği için bu
-sonuçlar keşifsel; akış izleriyle yeniden doğrulayın. Döngü artık ikinci
-sorguyu ifade edebiliyor; yanlışların nedeni ise izler olmadan ayrıştırılamıyor.
+Tavanı kaldırıyor, ama sorunu çözmüyor. Doğruluk **%0'dan %30'a** çıkıyor:
+gözlenen sıfırdan 30 puanlık bir kazanç, ama sistem hâlâ on sorunun
+yedisinde yanılıyor. Bedeli o hücrede **6,6 kat** sayılan token; iki adımlı
+sorular trafiğinizin %5'iyse harmanlanmış oran 1,43 kat olur. Tur sayacı üç
+turluk sınırla çeliştiği için bu sonuçlar keşifsel; akış izleriyle yeniden
+doğrulayın. Sabit iki aramalı akış ölçülmediği için döngünün ona üstün olup
+olmadığını bilmiyoruz.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Döngü sıradan sorularda neye mal oluyor?
+## 4. Döngü sıradan sorularda neye mal oluyor?
 
 **Hiçbir kazanç olmadan 1,15 kat.** Tek adımlı sorularda iki sistem de %100
-aldı ve ajan tabanlı sürüm, her seferinde "yeterli" cevabı dönen bir yeterlilik
-kontrolü için ortalama 24 (%15) daha fazla sayılan token harcadı. Bu deney
-üretimdeki soru türü dağılımını ölçmedi; tek adımlı sorular trafiğinizde
-baskınsa gerçek iş yüküne hâkim olan durum budur ve klasik hattı değiştirmek
-yerine yönlendirme yapmanın gerekçesi de budur. Kendi dağılımınızı ölçün.
+aldı ve ajan tabanlı sürüm, her seferinde “yeterli” cevabı dönen bir
+yeterlilik kontrolü için ortalama 24 (%15) daha fazla sayılan token harcadı.
+Bu deney üretimdeki soru türü dağılımını ölçmedi. Tek adımlı sorular
+trafiğinizde baskınsa gerçek iş yüküne hâkim olan durum budur; klasik akışı
+değiştirmek yerine yönlendirme yapmanın gerekçesi de budur.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. Alt soruları planlamalı mı, erişip karar mı vermeli?
+## 5. Şube soruda zaten yazılıysa kaç arama gerekir?
+
+Çoğu zaman bir. “Merkez Kütüphane'ye hangi otobüs gider?” sorusunda ara
+anahtar soruda; tek arama K12'yi birinci getiriyor ve ikinci arama yeni bir
+şey katmıyor. Kütüphane kodunda sabit akış burada boşa bir arama yaptı,
+koşullu akış yapmadı. Yine de iki şeyi kontrol edin: bulunan sayfa güncel mi
+(K1 ile K2 gibi eski ve yeni sürümler olabilir) ve sorulan şubeyi gerçekten
+kapsıyor mu? Kontrol başarısızsa ikinci arama gerekçeli hâle gelir.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Alt soruları önceden mi planlamalı, erişip mi karar vermeli?
 
 Bağımsız alt soruları önceden planlayın. Bağımlı alt soruları değişkenli bir
 planla ardışık yürütebilir ya da erişim sonucuna göre yeniden karar veren bir
-döngü kullanabilirsiniz. Bağımlı alt sorular için "planlanamaz" demek aceleci
-olur: iki adımlı örnek, içinde bir değişken olan
-bir plan olarak yazılabilir —
-`a = ardili_bul("ZRG-14"); butceyi_getir(a)` — ve planlarında değişken
-bağlamayı (binding: bir adımın sonucunu sonraki adımın değişkenine atama)
-destekleyen bir sistem bunu rahatça ifade eder. Önceden yazılamayan şey,
-*birebir* ikinci sorgudur; yani sabit sorgu metinleri üreten bir planlayıcının döngüye
-dönüşmesi gerekir, değişkenli bir planlayıcı ise değişkenleri dolduran bir
-çalışma zamanı ortamı ister. Bağımsız alt sorular aynı zamanda paralel
-çalıştırmaya değer olanlardır; bu da @sec-cok-ajanli'in okuma ağırlıklı
-durumudur.
+döngü kullanabilirsiniz. Bağımlı alt sorular için “planlanamaz” demek aceleci
+olur: masal saati sorusu `s = etkinlik_subesi("masal saati"); otobus(s)`
+biçiminde değişkenli bir plan olarak yazılabilir. Önceden yazılamayan şey
+*birebir* ikinci sorgudur. Sabit sorgu metinleri üreten bir planlayıcının
+döngüye dönüşmesi gerekir; değişkenli bir planlayıcı ise değişkenleri
+dolduran bir çalışma ortamı ister. İkinci aramanın türü ilk sonuca göre
+değişiyorsa (etkinlik iptal edilmiş olabilir) döngü daha uygundur.
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Döngünün sonsuza kadar çalışmasını nasıl durdurursunuz?
+## 7. Döngünün sonsuza kadar çalışmasını nasıl durdurursunuz?
 
 Tur, token, süre ve tekrar sınırlarını birlikte uygulayarak; bunlara en sık
-atlanan bir cevap eşiğini de ekleyerek. Görev dağılımına göre seçilmiş bir tur sınırı (bu
-türden iki adımlı sorularda iki ya da üç); turlar arasında kontrol edilen bir token bütçesi; bir tekrar kontrolü,
-çünkü @sec-ajan-anatomisi bir döngünün cevabı zaten elindeyken aynı sorguyu
-bütçesi bitene kadar yeniden gönderdiğini gözlemledi; ve **bir cevap
-eşiği**: kanıt yetersizse ya da sınır dolduysa cevabı tahmin etmeyin, hangi
-aramanın tamamlanamadığını açıkça söyleyin; sınırın dolması olgunun
-olmadığını kanıtlamaz. Bütçesini tüketip yine
-de cevaplayan bir döngü, saptanabilir bir kusuru saptanamaz bir kusura
-çevirmiştir.
-:::
-
-::: {.callout-note collapse="true"}
-## 6. Dört indeksiniz var. Ajan nasıl seçiyor?
-
-Kaynaklar açıkça farklıysa bir kez yönlendirin; bu ucuz ve öngörülebilirdir.
-İhtiyaçlar gerçekten karışıksa ajana kaynak başına bir araç verin; o durumda
-işe yarayıp yaramayacağına @sec-arac-tasarimi'ün kuralları karar verir, çünkü
-her kaynağın ne zaman uygun olduğunu söyleyen şey araç açıklamasıdır. Her şeyi
-arayıp birleştirmek cazip seçenektir; @sec-erisim tek bir derlemde iki
-retriever'la — dört farklı indeksle değil — eşit ağırlıklı birleştirmenin bazı
-koşullarda zarar verebileceğini gösterdi: kalitesi farklı iki retriever'ı birleştirmek, daha iyi olana
-karşı 32,8 ve 46,8 recall@1 puanı kaybettirdi, ama recall@10'da kayıp
-neredeyse sıfırdı; bedel, ilk sıranın ne kadar önemli olduğuna bağlıdır. Kendi
-kaynaklarınızda tek yönlendirmeyi, her şeyi aramayı ve ajan seçimini aynı soru
-kümesinde karşılaştırın.
-Provenance'ı da saklayın:
-kaynaklar aynı derecede güvenilir değildir ve içerikleri art arda eklemek bu
-ayrımı yok eder.
+atlanan bir cevap eşiğini de ekleyerek. Görev dağılımına göre seçilmiş bir
+tur sınırı (bu türden iki adımlı sorularda iki ya da üç), turlar arasında
+kontrol edilen bir token bütçesi ve bir tekrar ve yenilik kontrolü
+kullanın: yeni arama yeni bir belge getirmiyorsa durun. Son olarak **bir
+cevap eşiği** koyun: kanıt yetersizse ya da sınır dolduysa cevabı tahmin
+etmeyin, hangi aramanın tamamlanamadığını açıkça söyleyin. Sınırın dolması
+olgunun olmadığını kanıtlamaz.
 :::
 
 ## Mülakat soruları {#sec-ajan-rag-mulakat}
 
-::: {.callout-warning appearance="simple"}
-**Kaynak konusunda — @sec-metin-veri'deki çekincenin aynısı.** Soruların bir
-kısmı orada tanıtılan iki açık mülakat kaynağındaki (Chip Huyen'in *Introduction
-to Machine Learning Interviews* kitabı ve *Machine Learning Interviews* deposu)
-konulardan uyarlandı, bir kısmı bu bölümün yerel karşılaştırması ve alıntılanan
-RAG çalışmaları üzerine yazıldı; hiçbiri belirli bir şirkete atfedilmiyor.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Bazılarının konuları @sec-metin-veri'de
+tanıtılan iki açık kaynakla (Chip Huyen'in *Introduction to Machine Learning
+Interviews* kitabı [@huyen2021interviews] ve
+[AIMLInterviews](https://github.com/alirezadir/AIMLInterviews) deposu)
+karşılaştırılarak seçildi; tek tek sorular bu kaynaklara atfedilmiyor ve
+hiçbiri belirli bir şirkete bağlanmıyor. Cevaplardaki sayılar bu bölümün
+kendi ölçümleri; kütüphane örneği temsilîdir.
+
+::: {.callout-note collapse="true"}
+## 1. Tek aramanın yetmediği bir soruyu gündelik bir örnekle anlatın. Ajan tabanlı RAG burada ne ekler? · *Başlangıç · kavramsal*
+
+**Ölçülen yetkinlik.** Ara anahtar kavramını sade dille kurmak ve ikinci
+aramanın neden ilk sonuca bağlı olduğunu açıklamak.
+
+**İdeal cevap.** “Masal saatinin yapıldığı şubeye hangi otobüs gider?”
+sorusunu düşünün. Etkinlik duyurusu şubeyi söyler, ulaşım sayfası yalnızca
+şube adıyla otobüsü. Soru şubenin adını içermediği için tek arama iki ulaşım
+sayfasını birbirinden ayıramaz; bu bölümdeki küçük örnekte yanlış şubenin
+sayfası öne geçti. Çözüm, önce duyuruyu bulup şube adını öğrenmek, sonra bu
+adla ikinci kez aramaktır. Ajan tabanlı RAG bu kararı modele bırakır: model
+ilk sonucu okur, eksik olanı adlandırır ve yeni sorguyu kurar. Ama aynı iki
+arama sabit bir akışla da yapılabilir; ajan, ikinci aramanın gerekip
+gerekmediğine ve türüne çalışma anında karar vermesi gerektiğinde değer
+kazanır.
+
+**Sık yapılan hata.** “Daha iyi bir embedding modeli iki belgeyi birlikte
+getirir” demek. Daha büyük *k* ya da yoğun bir retriever yardımcı olabilir,
+ama sorgunun ifade etmediği şubeyi seçemez.
+
+**Takip sorusu.** Soru “Merkez Kütüphane'ye hangi otobüs gider?” olsaydı?
+*Ara anahtar soruda yazılı; bir arama yeter. İkinci arama yalnızca maliyet
+ekler.*
+
+**Gerçek hayatta.** Destek sistemlerinde “faturamdaki pakete hangi kampanya
+uygulanır?” gibi sorular aynı biçimdedir: önce müşterinin paketi, sonra o
+pakete ait kampanya sayfası bulunur.
 :::
 
-### Problemi anlayıp anlamadığınızı sınayanlar
+::: {.callout-note collapse="true"}
+## 2. Tek sorgulu bir RAG işlem hattı ne zaman yapısal olarak zorlanır? · *Orta · kavramsal*
 
-**S: Tek sorgulu bir RAG hattı ne zaman yapısal olarak zorlanır?**
+**Ölçülen yetkinlik.** Sıralama kusurunu bilgi ihtiyacının ifade
+edilememesinden ayırmak.
 
-Sorgu, cevabı getirmek için gereken terimi içeremediğinde; yani anahtarın henüz
-erişmediğiniz bir belgede bulunduğu çok adımlı durumda. Bunun neden yalnızca bir
-sıralama problemi olmadığını söyleyin: köprü varlık sorguda yoksa ikinci
-belgeyi üst sıralara taşımak zordur. Bu bölümdeki ölçümde tek adımlı
-sorularda %100 alan bir retriever, aynı olguların iki adımlı sürümlerinde %0
-aldı. Bu, yapısal açıklamayla uyumlu ama kanıt değil: bir birleştirme hatasını
-dışarıda bırakacak sıra kontrolü kaydedilmedi. Sonra çareleri adlandırın ve
-ayrı ayrı karşılaştırın: köprü varlıkla ikinci kez erişen sabit iki aşamalı bir
-hat, değişkenli bir plan ya da ilk sorgunun içeremeyeceği ikinci sorguyu
+**İdeal cevap.** Sorgu, cevabı getirmek için gereken terimi
+içeremediğinde; yani anahtarın henüz erişilmemiş bir belgede bulunduğu çok
+adımlı durumda. Bunun neden yalnızca bir sıralama problemi olmadığını söyleyin:
+köprü varlık sorguda yoksa ikinci belgeyi üst sıralara taşımak zordur. Bu
+bölümdeki ölçümde tek adımlı sorularda %100 alan bir retriever, aynı
+olguların iki adımlı sürümlerinde %0 aldı. Bu yapısal açıklamayla uyumlu,
+ama kanıt sayılmaz: birleştirme hatasını dışarıda bırakacak sıra kontrolü
+kaydedilmedi. Sonra çareleri adlandırın: ara anahtarla ikinci kez erişen
+sabit iki aramalı bir akış, değişkenli bir plan ya da ikinci sorguyu
 gönderebilen bir döngü.
 
-**S: Ajan tabanlı RAG neye mal olur?**
+**Sık yapılan hata.** Sıfır sonucu nedenini kontrol etmeden “retriever
+kötü” diye okumak.
 
-Öngörülebilirliğe ve token'lara. Çok adımlı durumda doğruluğu 6,6 kat token
-harcayarak %0'dan %30'a taşıdı; tek adımlı sorularda hiçbir şey kazandırmadı ve
-1,15 kata mal oldu. Sağduyulu bir cevap sonucu da koşullarıyla söyler: bu yerel
-örnekte döngü iki adımlı sorularda daha iyi, tek adımlıda aynı doğrulukla daha
-pahalıydı; kendi trafik karışımınız ve gecikme gereksinimlerinizle iki saf
-mimariyi ve yönlendirmeyi karşılaştırın.
+**Takip sorusu.** Nedeni nasıl ayırırsınız? *İkinci altın belgenin ilk üçe
+girip girmediğini kaydederim. Girmediyse kusur erişimde, girdiyse
+toplamadadır.*
 
-### Bir tane yayına alıp almadığınızı sınayanlar
+**Gerçek hayatta.** Bir ekip yeniden sıralama modelini değiştirmeden önce
+altın belgelerin aday listesinde olup olmadığını sayar; listede olmayan
+belgeyi yeniden sıralama ekleyemez.
+:::
 
-**S: Ajan tabanlı RAG'i klasik RAG'e karşı nasıl değerlendirirsiniz?**
+::: {.callout-note collapse="true"}
+## 3. Her iki adımlı iş bir ajan gerektirir mi? · *Orta · ödünleşim*
 
-Soru türüne göre ayrılmış sütunlar: doğruluk, istek başına ve *doğru* cevap
-başına maliyet, gecikme, sınıra ulaşma oranıyla birlikte tur sayısı ve varyans.
-Değerlendirme kümesinin iki soru türünden de her birini ölçmeye yetecek kadar
-içermesi, manşet sayının ise üretim oranlarına göre yeniden ağırlıklandırılması
-gerekir. Yalnızca projeyi motive eden çok adımlı sorulardan kurulmuş bir
-değerlendirme, hiçbir kullanıcının üretmediği bir dağılımda büyük bir kazanç
-gösterir.
+**Ölçülen yetkinlik.** Sabit sorgu zincirini dinamik döngüden ayırmak ve
+seçimi ölçüme bağlamak.
 
-**S: Erişim döngünüz ara sıra ortancasının elli katına mal oluyor. Ne
-yaparsınız?**
+**İdeal cevap.** Hayır. Yol önceden belliyse (etkinlik → şube → ulaşım)
+sabit bir sorgu zinciri yeterli olabilir: alt soruyla ara, ara anahtarı
+çıkar, onunla ikinci kez ara, ikinci belgeyi denetle. Öngörülebilir maliyeti
+ve garantili sonlanması vardır. Ajan, bilgi açığı soruya göre değiştiğinde
+gerekir: ikinci aramanın türü ilk sonuca bağlıysa, arama sayısı önceden
+bilinmiyorsa ya da birden fazla kaynak arasında seçim gerekiyorsa. Bu
+değişken bilgi açığının trafikte ne sıklıkla görüldüğünü ayrıca ölçerim ve
+üç akışı aynı soru kümesinde karşılaştırırım.
 
-Bir şey değiştirmeden önce o isteklerin izini açarım: tur ve tekrar sayısı,
-getirilen belgelerin uzunluğu, modelin çıktısı, yeniden denemeler ve önbellek
-durumu. İki sık neden şudur: döngü zaten çalıştırdığı sorguları yeniden
-gönderiyordur ve bunu bir tekrar kontrolü düzeltir; ya da soru derlemden
-cevaplanamaz ve döngü bütçesi bitene kadar arıyordur. İkinci durum bir cevap eşiği gerektirir; böylece sınırın
-tükenmesi kendinden emin bir tahmin değil, açık bir "yeterli kanıt bulunamadı"
-üretir. Uzun belgeler, araç gecikmesi ya da önbellek ıskaları da benzer uçlar
+**Sık yapılan hata.** “İki adım varsa döngü gerekir” demek. Bu bölümün
+ölçümü bile sabit akışı ölçmeden döngüyü klasik akışla karşılaştırdı.
+
+**Takip sorusu.** Sabit akışın en zayıf yanı ne? *Ara anahtar soruda
+yazılıyken de ikinci aramayı yapar; kütüphane örneğinde kontrol sorusunda
+boşa bir arama yaptı.*
+
+**Gerçek hayatta.** Çoğu ekip önce sabit iki aramalı akışı kurar; döngüye
+ancak sabit akışın kaçırdığı soru türleri ölçülüp önemli bulunduğunda geçer.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. İlk arama yanlış şubeyi getirdi. Bunu nasıl yakalarsınız? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Ara adımı nihai cevaptan ayrı ölçmek ve denetim
+noktası tasarlamak.
+
+**İdeal cevap.** Ara varlık doğruluğunu ve kaynak kapsamını nihai cevaptan
+ayrı ölçerim. Her soru için beklenen ara anahtarı (masal saati → Merkez
+Kütüphane) etiketler, akışın çıkardığıyla karşılaştırırım. Çalışma anında iki
+denetim koyarım: ara anahtar birden fazla adayla geldiyse ya da hiç
+gelmediyse akış durur ve sorar. İkinci belgenin ara anahtarı anıp anmadığına
+bakarım; anmıyorsa cevap vermem. Kütüphane örneğinde K12 çıkarıldığında
+ikinci arama K13'ü getirdi; bu denetim sayesinde akış 115 yerine
+“bilinmiyor” dedi.
+
+**Sık yapılan hata.** Yalnızca nihai cevabı puanlamak. Atölye sorusunda tek
+arama yanlış belgeden giderek doğru cevabı verdi; nihai doğruluk bunu
+görmez.
+
+**Takip sorusu.** Ara anahtarı kim etiketler? *Değerlendirme kümesini
+hazırlayan kişi, cevabı yazarken. Model çıktısına bakmadan yazılmalı.*
+
+**Gerçek hayatta.** Çok adımlı erişimde hata raporları genellikle “hangi
+adımda saptı?” sorusuyla başlar; ara adımı kaydetmeyen bir sistemde bu soru
+cevapsız kalır.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Ajan tabanlı RAG neye mal olur? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Maliyeti hücre çarpanıyla değil soru karışımıyla
+okumak.
+
+**İdeal cevap.** Öngörülebilirliğe ve token'lara. Bu bölümün yerel
+ölçümünde çok adımlı durumda doğruluğu 6,6 kat token harcayarak %0'dan
+%30'a taşıdı; tek adımlı sorularda hiçbir şey kazandırmadı ve 1,15 kata mal
+oldu. İki adımlı soruların payı %5 ise harmanlanmış oran 1,43 kattır. Sonucu
+koşullarıyla söylerim: tek model, hücre başına otuz soru, güvenilmeyen bir
+tur sayacı. Kendi trafik karışımım ve gecikme gereksinimlerimle saf
+mimarileri ve yönlendirmeyi karşılaştırırım.
+
+**Sık yapılan hata.** 6,6 katı faturanın çarpanı sanmak.
+
+**Takip sorusu.** Doğru cevap başına maliyet ne söyler? *İki adımlı hücrede
+yaklaşık 3.477 token; istek başına rakam sistemi olduğundan ucuz gösterir.*
+
+**Gerçek hayatta.** Maliyet tahmini, trafik örneğindeki soru türü oranıyla
+ağırlıklandırılmış olarak sunulur; hücre çarpanı yalnızca ek bilgi olarak
+verilir.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Döngünün “yeterli bilgim var” kararını nasıl tasarlarsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Yeterlilik kararını yapısal bir eylem ve ölçülebilir
+bir kriter olarak kurmak.
+
+**İdeal cevap.** “Cevapla” ile “yine ara”yı ayrı eylemler yaparım: biri araç
+çağrısı, öteki düz içerik. Modelden evet/hayır yargısı yerine eksik anahtarı
+isterim: *hâlâ neye ihtiyacın var?* Bu, erişilebilir bir terim üretir. Kural
+tabanlı bir ön kontrol eklerim: bulunan belge sorudaki varlığı (şube)
+anıyor ve cevap alanını (otobüs numarası) içeriyor mu? Dışarıdan sınır
+koyarım: tur, token, yenilik ve cevap eşiği. Sonra kararı ölçerim: sınıra
+ulaşma oranı, gereksiz ikinci aramalar ve erken durup yanlış cevap verme.
+
+**Sık yapılan hata.** Prompt'a “emin değilsen yeniden ara” yazıp bunu
+yeterlilik tasarımı saymak.
+
+**Takip sorusu.** Self-RAG burada ne ekler? *Erişim yapılıp
+yapılmayacağına karar veren özel token'lar; ama özgün sonuçlar modelin bu
+token'lar için eğitilmesine dayanır.*
+
+**Gerçek hayatta.** Ekipler bu kararı genellikle önce kurallarla başlatır,
+sonra kuralların kaçırdığı durumlar için model kararı ekler ve ikisinin
+ayrıştığı istekleri inceler.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Belge indeksi, oda aracı ve web araması var. Ajan hangisine soracağını nasıl seçer? · *Orta · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Yönlendirme seçeneklerini maliyet ve güvenilirlikle
+karşılaştırmak.
+
+**İdeal cevap.** Kaynaklar açıkça farklıysa bir kez yönlendiririm; bu ucuz
+ve öngörülebilirdir. Kural ve duyuru soruları belge indeksine, boşluk
+soruları `oda_ara`'ya gider. İhtiyaçlar gerçekten karışıksa ajana kaynak
+başına bir araç veririm; o durumda başarıyı araç açıklamaları belirler.
+Her şeyi arayıp birleştirmek cazip seçenektir, ama @sec-erisim tek bir
+derlemde iki retriever'ı eşit ağırlıkla birleştirmenin recall@1'de 32,8 ve
+46,8 puan kaybettirdiğini ölçtü. Provenance'ı saklarım: iç kural belgesiyle
+web sayfası aynı güvende değildir.
+
+**Sık yapılan hata.** Kaynak güvenilirliğini bağlamda kaybetmek; K1 gibi eski
+bir belgeyi güncel K2 ile aynı ağırlıkta okumak.
+
+**Takip sorusu.** “Cuma 13.00–17.00 için MK-204'ü ayır” isteğinde sıra ne
+olur? *Önce 3 saat kuralı (K15) okunur, üç saatlik bir aralık önerilir, sonra
+`oda_ara`; yazma onayla ve kodda `GECERSIZ_SAAT` denetimiyle.*
+
+**Gerçek hayatta.** Yönlendirme kararları kaydedilir; yanlış kaynağa giden
+istekler ayrı bir hata sınıfı olarak izlenir.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Ajan tabanlı RAG'i klasik RAG'e karşı nasıl değerlendirirsiniz? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Adil bir karşılaştırma tasarlamak.
+
+**İdeal cevap.** Üç akışı (klasik, sabit iki aramalı, koşullu) aynı soru
+kümesinde, aynı retriever, *k* ve modelle çalıştırırım. Soru türüne göre
+ayrılmış sütunlar raporlarım: doğruluk, ara adım doğruluğu, istek başına ve
+*doğru* cevap başına maliyet, gecikme, sınıra ulaşma oranıyla birlikte tur
+sayısı ve varyans. Değerlendirme kümesi iki soru türünden de her birini
+ölçmeye yetecek kadar soru içerir; manşet sayıyı üretim oranlarına göre
+yeniden ağırlıklandırırım.
+
+**Sık yapılan hata.** Yalnızca projeyi motive eden çok adımlı sorularla
+değerlendirmek; böyle bir küme, hiçbir kullanıcının üretmediği bir
+dağılımda büyük bir kazanç gösterir.
+
+**Takip sorusu.** Hücre başına kaç soru? *Saptamak istediğiniz farka göre;
+otuz soru burada yalnızca keşifsel bir karşılaştırmaya yetti.*
+
+**Gerçek hayatta.** Karşılaştırma bir kez yapılıp bırakılmaz; soru karışımı
+değiştikçe yönlendirme kararı yeniden ölçülür.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Erişim döngünüz ara sıra ortancasının elli katına mal oluyor. Ne yaparsınız? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Kuyruk maliyetini izlerle teşhis etmek.
+
+**İdeal cevap.** Bir şey değiştirmeden önce o isteklerin izini açarım: tur
+ve tekrar sayısı, getirilen belgelerin uzunluğu, modelin çıktısı, yeniden
+denemeler ve önbellek durumu. İki sık neden şudur: döngü zaten çalıştırdığı
+sorguları yeniden gönderiyordur ve bunu bir tekrar ve yenilik kontrolü
+düzeltir; ya da soru derlemden cevaplanamaz ve döngü bütçesi bitene kadar
+arıyordur. İkinci durum bir cevap eşiği gerektirir; böylece sınırın tükenmesi
+kendinden emin bir tahmin yerine açık bir “yeterli kanıt bulunamadı” üretir.
+Uzun belgeler, araç gecikmesi ya da önbellek ıskaları da benzer uçlar
 yaratabilir. Sonra yalnızca tur sayısını değil, isteğin toplam token ve süre
 bütçesini de sınırlarım.
 
-## 2026 alet çantası {#sec-ajan-rag-araclar}
+**Sık yapılan hata.** Tur sınırını düşürüp ortalamaya bakmak; uç isteklerin
+nedeni bilinmeden kalır.
 
-İki koşul da aşağıdaki sürümlerle tek bir dizüstü bilgisayarda çalıştı. Tek bir
-yerel modelle altmış soru, bir dizüstünde çalışacak kadar küçük bir iştir;
-@sec-ajan-rag-tavan'deki aralıkların bu kadar geniş olmasının nedeni de budur.
+**Takip sorusu.** Hangi metrik bunu erkenden gösterirdi? *Ortalama yerine
+p99 maliyet ve sınıra ulaşma oranı.*
 
-| kütüphane | kullanılan sürüm | burada ne işe yarıyor |
-|:--|:--|:--|
-| `ollama` | 0.24.0 | iki koşul için de `qwen3.5:9b` sunmak |
-| `snowballstemmer` | 3.1.1 | BM25 indeksi için Türkçe gövdeleme |
-| `numpy` | 2.5.2 | retriever ve puanlama |
+**Gerçek hayatta.** Bu tür uçlar genellikle bir alarmla değil bir faturayla
+fark edilir; istek başına maliyet dağılımını izlemek bunu öne çeker.
+:::
 
-: Bu sayıların çıktığı yığın {tbl-colwidths="[26,14,60]"}
+::: {.callout-note collapse="true"}
+## 10. Bir paydaş “iki adımlıda %0'dan %30'a çıktık, her şeyi ajana geçirelim” diyor. Ne cevap verirsiniz? · *Orta · senaryo*
 
-Bilmeye değer, yukarıda kullanılmadı:
+**Ölçülen yetkinlik.** Bir ölçümü koşullarıyla ve ürün kararına çevirerek
+anlatmak.
 
-| kütüphane | güncel sürüm | ne zaman kullanılır |
-|:--|:--|:--|
-| `llama-index` | 0.14.25 | alt soru motorları ve yönlendiriciler zaten uygulanmış hâlde |
-| `langgraph` | 1.2.19 | döngüyü bir çizge olarak kurar; sınırlar çizgenin görünür kenarları olur |
-| `ragas` | 0.4.3 | erişimi ve üretimi ayrı puanlamak |
-| `openai-agents` | 0.24.0 | küçük ve okunabilir bir döngüde araç olarak erişim |
+**İdeal cevap.** Önce kazancın gerçek olduğunu kabul ederim: tavan kalktı.
+Sonra üç şey eklerim. Sistem iki adımlı soruların hâlâ yedisinde yanılıyor
+ve aralık geniş (%16,7–%47,9). Tek adımlı sorularda döngü hiçbir şey
+kazandırmadan 1,15 kata mal oluyor; trafiğin %95'i tek adımlıysa her şeyi
+ajana geçirmek faturayı yaklaşık 1,43 katına çıkarıp genel doğruluğu 1,5 puan
+artırır. Üstelik sabit iki aramalı akış ölçülmedi; aynı kazancı daha ucuza
+verebilir. Önerim yalnızca iki adımlı soruları yönlendirmek ve sabit akışı da
+ölçmektir.
 
-: Daha geniş ekosistem; bu deneyde kullanılmadı, sürümler 31 Ekim 2026'da PyPI'de kontrol edildi {tbl-colwidths="[24,16,60]"}
+**Sık yapılan hata.** Ya kazancı küçümsemek ya da hücre çarpanını bütün
+trafiğe uygulamak.
 
-## Lab: yönlendirin, değiştirmeyin {#sec-ajan-rag-lab}
+**Takip sorusu.** Paydaş “%30 yeterli mi?” diye sorarsa? *Ürünün yanlış
+cevaba toleransına bağlı. Çekimserlikle birlikte değerlendirin: yanlış
+cevaptansa “bilinmiyor” demek çoğu zaman daha iyidir.*
 
-Labın amacı, kendi soru dağılımınızda klasik hattın, ajan döngüsünün ve
-gerekirse yönlendirmenin ne zaman yararlı olduğunu ölçmektir. 1. ve 2. adımlar,
-gerisinin trafiğinizde yapmaya değer olup olmadığını size söylemek için var.
+**Gerçek hayatta.** Bu konuşma genellikle tek bir slaytla olur; slaytta
+hücre çarpanı yerine harmanlanmış maliyetin durması kararı değiştirir.
+:::
 
-### Adım 1 — elli gerçek soruyu sınıflayın
+::: {.callout-note collapse="true"}
+## 11. Bu bölüm bir yönlendirici öneriyor. Kendi sisteminizde de kurar mısınız? Kararınızı değiştirecek bir karşı örnek verin. · *İleri · ödünleşim*
 
-Tek adımlı mı çok adımlı mı? Oran bu labdaki en önemli sayıdır ve ölçülmeden
-genellikle bilinmez. Elli rastgele soru oranı ancak kabaca tahmin eder: çok
-adımlı sorular %5 ise ellide iki üç tane çıkar. O tür azsa onun için ayrıca
-hedefli örnek toplayın; tür bazındaki başarı karşılaştırmasını birkaç örneğe
-dayandırmayın.
+**Ölçülen yetkinlik.** Bir öneriyi koşullarına bağlamak ve tersine çeviren
+durumu bulmak.
 
-### Adım 2 — klasik hattı ellisinde de çalıştırın
+**İdeal cevap.** Tek adımlı soruların baskın olduğu bir trafikte evet:
+klasik akış varsayılan, iki adımlı sorular sabit akışa ya da döngüye. Ama bu
+ölçümde döngü tek adımlı sorularda yalnızca 24 token fazla harcadı; kusursuz
+bir yönlendirici bile %5'lik karışımda faturanın yaklaşık %10'unu kurtarır.
+Karşı örnek: yönlendiricinin kendisi pahalıysa (her istekte bir model
+çağrısı) ya da iki adımlı soruları sık kaçırıyorsa, kaçan her soru %30'luk
+bir doğru cevap fırsatını kaybettirir. Bu durumda tek bir döngüyle kalmak
+daha iyi olabilir. Tersine, gecikme sınırı sıkıysa yönlendirme tasarruftan
+bağımsız olarak değerlidir.
 
-Türe göre doğruluk, token, gecikme. Her soruda ilk erişimdeki altın belgelerin
-sırasını ve modelin kullandığı kanıtı kaydedin; yanlışları erişim, sıralama ve
-kanıt birleştirme olarak bu izlere dayanarak ayırın — cevabın anahtarının
-soruda olmaması tek başına bir erişim kusurunu kanıtlamaz.
+**Sık yapılan hata.** Yönlendiriciyi bedava saymak; kendi sınıflandırma
+maliyetini ve hata oranını hesaba katmamak.
 
-### Adım 3 — döngüyü ekleyin, üç turla sınırlı
+**Takip sorusu.** Hangi sayıyı ölçmeden karar vermezsiniz? *Yönlendiricinin
+iki adımlı soruları kaçırma oranını ve kendi gecikmesini.*
 
-Araç olarak erişim, açık bir "hâlâ neye ihtiyacın var" adımı ve
-@sec-ajan-rag-maliyet'teki dört sınır. Turu, bir model kararı ve ona bağlı bir
-erişim olarak tanımlayın ve her turu kayda geçirin; üç tur sınırının hiçbir izde
-aşılmadığını otomatik olarak kontrol edin — bu bölümün kendi sayacı bunu
-yapmadı. Token ve süre sınırlarını ayrıca uygulayın.
-
-### Adım 4 — ikisini de soru türüne göre ölçün
-
-Her soru türünde doğruluk, istek başına token ya da ücret, doğru cevap başına
-maliyet, sınır oranıyla tur sayısı, gecikme ve varyans. Tek adımlı ek yükü de
-atlamadan raporlayın; trafiğinizde baskınsa hâkim olan durum odur.
-
-### Adım 5 — doğru cevap başına token hesaplayın
-
-Tür başına; hiç doğru cevap yoksa "tanımsız" yazın. Bunu istek başına maliyet
-ve başarı oranıyla birlikte yorumlayın; döngü çoğu zaman ilk kez burada zekice
-değil, pahalı görünür.
-
-### Adım 6 — yönlendiriciyi kurun
-
-Yalnızca ihtiyaç duyan soruları döngüye gönderin ve yönlendiriciyi aynı soru
-kümesinde iki saf sistemle karşılaştırın. Yanlış yönlendirmeyi, sınıflandırmanın
-ek maliyetini, gecikmeyi ve toplam doğruluğu ayrı raporlayın. Yönlendirme
-karışımınızda hiçbir ölçütte iki saf mimariden iyi değilse bunu söyleyin.
-
-### Neyi teslim edeceksiniz
-
-1\. adımdaki soru türü dağılımını, türe göre karşılaştırma tablosunu, doğrulanmış
-tur izlerini, altın belgelerin erişim sırasını, doğru cevap başına maliyet
-rakamlarını ve döngünün — ya da yönlendirmenin — trafiğinizde yerini hak edip
-etmediğine dair bir cümleyi.
+**Gerçek hayatta.** Yönlendiriciler zamanla bozulur: yeni soru türleri
+geldikçe yanlış yönlendirme artar. Bu yüzden yanlış yönlendirilen istekler
+düzenli örneklenir.
+:::
 
 ## Alıştırmalar {#sec-ajan-rag-alistirmalar}
 
-1. **Oranınızı bulun.** Elli gerçek soruyu tek ya da çok adımlı diye sınıflayın.
-   Önce bölünmeyi öngörün, sonra ölçün.
-2. **Sıfırı sınayın.** Cevap anahtarı soruda bulunmayan yirmi soru kurun. Klasik
-   hattınızın bu sorulardaki doğruluğunu ölçün ve aralığıyla birlikte raporlayın.
-   İki taraflı %95 Wilson aralığıyla, üç soruda 0/3'ün üst ucu ancak %56'ya
-   iner; yirmi soruda 0/20'ninki %16'ya.
-   Sıfır alırsa, erişim kusurunu toplama kusurundan ayırmak için ikinci altın
-   belgenin sırasını kontrol edin.
-3. **Doğru cevap başına maliyet.** İki mimari için de iki soru türünde
-   hesaplayın. Hangi karşılaştırma fikrinizi değiştiriyor?
-4. **Dirseği bulun.** Tur sınırını birden beşe kadar değiştirip doğruluğu bu
-   sınıra karşı çizin. Ek turlar nerede kazandırmayı bırakıyor?
-5. **Döngüyü bilerek bozun.** Derleminizin cevaplayamayacağı bir soru sorun.
-   Döngü durup bunu söylüyor mu, yoksa bütçesini tüketip yine de cevaplıyor mu?
-6. **Yönlendirin.** 1. alıştırmadaki etiketleri kullanarak bir sınıflandırıcı
-   kurun, yalnızca çok adımlı soruları döngüye gönderin ve karışımı iki saf
-   sisteme karşı ölçün.
-7. **Güven düzeyleri.** Güvenilirliği farklı iki kaynak alın ve cevaplarınızın
-   provenance bilgisi taşıyıp taşımadığını kontrol edin. Taşımıyorsa bunun önem
-   taşıdığı bir durum kurun ve sistemin orada başarısız olduğunu gösterin.
-8. **Döngüsüz üçüncü seçenek.** @sec-ajan-rag-tavan'deki sabit iki aşamalı hattı
-   kurun: eriş → gelen belgelerden varlıkları çıkar → o varlıklarla yeniden eriş
-   → üret. İki adımlı kümede ajan döngüsüyle karşılaştırın: doğruluk, doğru
-   cevap başına token ve istekler arası maliyet varyansı. Karşılaştırmayı adil
-   kılmak için aynı derlemi, aynı modeli, aynı belge sayısını ve açık bir
-   çağrı bütçesini kullanın; döngünün üç turuna karşı hattın iki erişimini de
-   raporlayın. Döngü bu hattı yenmiyorsa bunu söyleyin.
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor. Kendi derleminiz yoksa bu bölümdeki kütüphane koduyla
+başlayın.
+
+1. **Oranınızı bulun.** Elli gerçek soruyu tek ya da çok adımlı diye
+   sınıflayın; çok adımlılarda ara anahtarın soruda mı belgede mi durduğunu
+   işaretleyin. Önce bölünmeyi öngörün, sonra ölçün. **Teslim:** etiketli
+   liste ve öngörü ile ölçüm arasındaki fark. **Başarı ölçütü:** etiketler
+   modele bakılmadan, soru ve belgeler okunarak verildi.
+2. **Sıfırı sınayın.** Cevap anahtarı soruda bulunmayan yirmi soru kurun.
+   Klasik akışınızın bu sorulardaki doğruluğunu ölçün ve aralığıyla
+   birlikte raporlayın. İki taraflı %95 Wilson aralığıyla, üç soruda 0/3'ün
+   üst ucu ancak %56'ya iner; yirmi soruda 0/20'ninki %16'ya. **Teslim:**
+   doğruluk, aralık ve her soru için ikinci altın belgenin sırası. **Başarı
+   ölçütü:** sıfır çıktıysa erişim kusuru toplama kusurundan sıra kaydına
+   dayanarak ayrıldı.
+3. **Şube soruda yazılıysa kaç arama yeter?** Kütüphane kodunda kontrol
+   sorusunu sabit ve koşullu akışla çalıştırın, sonra kendi derleminizde ara
+   anahtarı soruda yazılı on soru seçin. **Teslim:** her soru için arama
+   sayısı, kullanılan belge ve cevap. **Başarı ölçütü:** otobüs (ya da cevap)
+   bilgisini içeren güvenilir kaynağa bir arama yetti; bulunan belgenin
+   güncelliği ve sorulan birimi kapsadığı kontrol edildi. Fazladan aramalar
+   görev sonucundan ayrı sayıldı (@sec-ajan-degerlendirme bu ayrımı
+   ölçüyor).
+4. **Bilinmeyen etkinlik.** Kütüphane koduna “Satranç turnuvasının yapıldığı
+   şubeye hangi otobüs gider?” sorusunu ekleyin; derlemde böyle bir etkinlik
+   yok. Önce üç akışın cevabını tahmin edin, sonra çalıştırın. Ardından
+   `iki_arama` içindeki `p1 == 0` kontrolünü kaldırıp yeniden çalıştırın.
+   **Teslim:** iki çalıştırmanın çıktısı ve kontrol kaldırılınca çıkan
+   cevabın nereden geldiğinin açıklaması. **Başarı ölçütü:** açıklama, puanı
+   sıfır olan belgelerin sıralamada nasıl öne geçtiğini gösteriyor.
+5. **Doğru cevap başına maliyet.** Üç akış için iki soru türünde hesaplayın.
+   **Teslim:** tablo. **Başarı ölçütü:** hiç doğru cevap olmayan hücreler
+   “tanımsız” yazıldı; hangi karşılaştırmanın fikrinizi değiştirdiği bir
+   cümleyle söylendi.
+6. **Dirseği bulun.** Tur sınırını birden beşe kadar değiştirip doğruluğu bu
+   sınıra karşı çizin. **Teslim:** grafik ve her sınır için token. **Başarı
+   ölçütü:** ek turların kazandırmayı bıraktığı nokta aralıklarla birlikte
+   gösterildi.
+7. **Döngüyü bilerek bozun.** Derleminizin cevaplayamayacağı bir soru sorun.
+   **Teslim:** döngünün izi. **Başarı ölçütü:** döngü durup bunu söylüyor;
+   söylemiyorsa bütçesini tüketip yine de cevapladığı yer izde gösterildi
+   ve bir cevap eşiği eklendi.
+8. **Yönlendirin.** Birinci alıştırmadaki etiketleri kullanarak bir
+   sınıflandırıcı kurun, yalnızca çok adımlı soruları sabit akışa ya da
+   döngüye gönderin ve karışımı saf sistemlere karşı ölçün. **Teslim:**
+   karışık ve saf sistemlerin doğruluğu ve maliyeti. **Başarı ölçütü:**
+   yanlış yönlendirme oranı ve sınıflandırıcının kendi maliyeti ayrı
+   raporlandı.
+9. **Güven düzeyleri.** Güvenilirliği ya da güncelliği farklı iki kaynak
+   alın (K1 ve K2 gibi) ve cevaplarınızın provenance bilgisi taşıyıp
+   taşımadığını kontrol edin. **Teslim:** üç örnek cevap ve etiketleri.
+   **Başarı ölçütü:** eski kaynağı seçtiğinde sistemin bunu gösterdiği ya da
+   başarısız olduğu bir durum kuruldu.
+10. **Döngüsüz üçüncü seçenek.** @sec-ajan-rag-tavan'deki sabit iki aramalı
+    akışı kendi derleminizde kurun ve iki adımlı kümede ajan döngüsüyle
+    karşılaştırın. **Teslim:** doğruluk, doğru cevap başına token ve
+    istekler arası maliyet varyansı. **Başarı ölçütü:** aynı derlem, aynı
+    model, aynı belge sayısı ve açık bir çağrı bütçesi kullanıldı; döngünün
+    üç turuna karşı akışın iki erişimi de raporlandı. Döngü bu akışı
+    yenmiyorsa bunu söyleyin.
 
 ## Daha derine {#sec-ajan-rag-derinlesme}
 
-Okumadan önce: kendi sorularınızdan ellisini tek ya da çok adımlı diye
+Okumadan önce kendi sorularınızdan ellisini tek ya da çok adımlı diye
 sınıflayın. Oran, bu literatürün hangi yarısının sizi ilgilendirdiğine karar
 verir.
 
-| kaynak | ne olduğu |
-|:--|:--|
-| [`ragas`](https://github.com/explodinggradients/ragas) | erişimi ve üretimi ayrı ayrı puanlar; tur sayısı, token, ücret ve gecikme için ise ayrıca uygulama telemetrisi gerekir |
-| [`llama-index` belgeleri](https://docs.llamaindex.ai/) | sorgu ayrıştırma, yönlendiriciler ve alt soru motorları; soyutlamalar adıyla tanımlanmış |
-| [`langgraph`](https://github.com/langchain-ai/langgraph) | açık bir çizge olarak erişim döngüsü; sınırları görünür kılar |
-| [Chip Huyen'in blogu](https://huyenchip.com/blog/) | bir erişim mimarisinin ne zaman doğru ürün kararı olduğu üzerine |
-| [Eugene Yan — LLM örüntüleri](https://eugeneyan.com/writing/llm-patterns/) | RAG varyantlarını öteki örüntülerin arasına yerleştirir, artılarını ve eksilerini açıkça belirtir |
+**İlk önce bunlar**
 
-: Makalelerin ötesi {tbl-colwidths="[42,58]"}
+- **[Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection](https://arxiv.org/abs/2310.11511)**
+  · Asai ve arkadaşları · makale (2024) · orta. Erişim ihtiyacının nasıl
+  belirlendiğine odaklanın: modelin “şimdi ara” kararını hangi token'la
+  verdiğini ve bu kararın nasıl eğitildiğini okuyun [@asai2024selfrag].
+- **[langchain-ai/langgraph](https://github.com/langchain-ai/langgraph)** ·
+  kod deposu · orta. Koşullu geçişleri ve bitiş düğümünü izleyin; “yine ara /
+  cevapla” seçiminin bir kenar olarak nasıl yazıldığını ve adım sınırının
+  nereye konduğunu görün.
+- **[Building effective agents](https://www.anthropic.com/research/building-effective-agents)**
+  · Anthropic · blog (Aralık 2024) · başlangıç. İş akışı (workflow) ile
+  ajan arasındaki ayrım; bu bölümdeki sabit iki aramalı akış bir iş akışıdır
+  [@anthropic2024effectiveagents].
+
+**Uygulama yapmak isteyenler için**
+
+- **[LlamaIndex framework belgeleri](https://developers.llamaindex.ai/python/framework/)**
+  · LlamaIndex · dokümantasyon · orta. Sorgu ayrıştırma, yönlendiriciler ve
+  alt soru motorları; soyutlamalar adıyla tanımlanmış.
+- **[Ragas belgeleri](https://docs.ragas.io/en/stable/)** · dokümantasyon ·
+  orta. Erişimi ve üretimi ayrı puanlar; tur, token, ücret ve gecikme için
+  ayrıca uygulama telemetrisi gerekir.
+- **[Patterns for Building LLM-based Systems & Products](https://eugeneyan.com/writing/llm-patterns/)**
+  · Eugene Yan · blog · başlangıç. RAG'i öteki örüntülerin arasına
+  yerleştirir; artılarını ve eksilerini açıkça belirtir.
+- **[Agents](https://huyenchip.com/2025/01/07/agents.html)** · Chip Huyen ·
+  blog (Ocak 2025) · başlangıç-orta. Planlama, araç seçimi ve ajanların
+  başarısızlık biçimleri; bir erişim mimarisinin ne zaman doğru ürün kararı
+  olduğu üzerine.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[HotpotQA](https://arxiv.org/abs/1809.09600)** · Yang ve arkadaşları ·
+  makale ve veri kümesi (2018) · orta. Köprü sorularının ve karşılaştırma
+  sorularının nasıl kurulduğu; ara anahtar kavramının kaynağı
+  [@yang2018hotpotqa].
+- **[Interleaving Retrieval with Chain-of-Thought Reasoning (IRCoT)](https://arxiv.org/abs/2212.10509)**
+  · Trivedi ve arkadaşları · makale (2023) · orta-ileri. Her akıl yürütme
+  adımından yeni bir sorgu kuran döngü [@trivedi2023interleaving].
+- **[Adaptive-RAG](https://arxiv.org/abs/2403.14403)** · Jeong ve
+  arkadaşları · makale (2024) · orta. Soru karmaşıklığına göre erişimsiz,
+  tek aramalı ya da yinelemeli yola yönlendirme [@jeong2024adaptive].
+
+Bölümün dayandığı diğer kaynaklar:
 
 | konu | kaynak |
 |:--|:--|
@@ -843,41 +1902,61 @@ verir.
 | eylemle iç içe geçmiş akıl yürütme | @yao2023react |
 | erişilen ilgisiz bağlamın bedeli | @shi2023large |
 | yeni kanıt olmadan yeniden kontrol etmenin yanlış bir cevabı neden nadiren düzelttiği | @huang2024large |
+| köprü soruları ve çok adımlı soru cevaplama | @yang2018hotpotqa |
+| köprüyü indekste kurmak (GraphRAG) | @edge2024local |
+| ayrı bir değerlendiriciyle düzeltici erişim | @yan2024corrective |
+| ara soruları açıkça sormak (Self-Ask) | @press2023measuring |
+| arama kararını pekiştirmeli öğrenmeyle eğitmek | @jin2025searchr1 |
+| iş akışı ile ajan ayrımı | @anthropic2024effectiveagents |
 
-: Birincil kaynaklar {tbl-colwidths="[46,54]"}
+: Araştırma makaleleri ve yazılar {tbl-colwidths="[56,44]"}
 
 ## Akılda kalması gerekenler {#sec-ajan-rag-ozet}
 
-- **Bu küçük yerel testte tek atışlık top-3 hattımız 30 iki adımlı sorunun
-  hiçbirini cevaplayamadı.** Tek adımlı sorularda **%100** alan bir retriever,
-  aynı kurgusal olguların iki adımlı sürümlerinde **%0** aldı. Olası neden,
-  ikinci belge için gereken terimin yalnızca birincinin içinde olması; ama
-  ikinci belgenin sırası kaydedilmedi, bu yüzden nedeni yeniden test edin. Bu,
-  sınanan kurulumun bir sonucu, evrensel bir sıfır başarı sınırı değil.
-- **Ajan tabanlı erişim tavanı aşmadan kaldırdı.** 30 sorunun 9'u (%30), *o
-  hücrede* **6,6 kat** sayılan token'la; doğru cevap başına yaklaşık 3.477
-  token. Tur sayacı üç turluk sınırla çeliştiği için bu sayılar keşifsel; tur
-  sınırının fiilen nasıl uygulandığı bilinmeden maliyet yorumunu yeniden test
-  edin. Alıntılamadan önce harmanlayın: iki adımlı soruların payı %5 ise
-  senaryo hesabıyla oran 6,6 değil 1,43 kattır.
-- **Tek adımlı sorularda döngü 1,15 kata mal oldu ve doğruluk kazandırmadı.**
-  Tek adımlı sorular trafiğinizde baskınsa hâkim olan durum budur; ürün
-  kararını gerçek soru karışımınız ve istek başına maliyetle verin — çoğu zaman
-  sonuç, klasik hattı değiştirmek değil soruları yönlendirmektir.
-- **Bağımsız alt soruları planlayın; bağımlı olanlarda yineleyin ya da değişken
-  bağlayın.** İki adımlı durumda önceden yazılamayan şey birebir ikinci
-  sorgudur — değişkenli bir plan onu ifade edebilir, sabit sorgu metinleri
-  üreten bir planlayıcı edemez. Sabit iki aşamalı hat, değişkenli plan ve döngü
-  aynı veri üzerinde karşılaştırılmalı; bu bölüm bunu yapmadı (8. alıştırma).
-- **Bir yargı değil, eksik anahtarı istemeyi deneyin.** *Hâlâ neye ihtiyacın
-  var?* erişilebilir bir terim üretir; *yeterli bilgin var mı?* bir "evet"e
-  kayabilir. İkisini aynı görevlerde ölçün.
-- **Döngüyü birkaç şekilde sınırlayın**: görev dağılımına göre seçilmiş bir tur
-  sınırı, token ve süre bütçesi, tekrar kontrolü ve bir cevap eşiği. Sonuncusu
-  olmadan, bütçesini tüketen bir döngü yine de cevaplar ve saptanabilir bir
-  kusuru saptanamaz bir kusura çevirir.
-- **Soru türüne göre ayrılmış sütunlar raporlayın.** Doğruluk, istek başına ve
-  *doğru* cevap başına maliyet, gecikme, sınıra ulaşma oranıyla tur sayısı ve
-  varyans — her türü yeterli sayıda soruyla ölçün, sonra manşet sayıyı projeyi
-  motive eden çok adımlı durumlara göre değil gerçek soru karışımınıza göre
-  ağırlıklandırın.
+- **Bazı soruların ikinci aramasının anahtarı ilk aramanın sonucunda
+  saklıdır.** “Masal saatinin yapıldığı şubeye hangi otobüs gider?”
+  sorusunda şube adı yalnızca etkinlik duyurusunda yazıyor. Bu ara anahtar
+  (köprü varlık) sorguda olmadığı için tek arama iki ulaşım sayfasını
+  ayıramıyor.
+- **Bu küçük yerel testte tek aramalı top-3 akışımız 30 iki adımlı sorunun
+  hiçbirini cevaplayamadı.** Tek adımlı sorularda **%100** alan bir
+  retriever, aynı kurgusal olguların iki adımlı sürümlerinde **%0** aldı.
+  Olası neden yapısal, ama ikinci belgenin sırası kaydedilmedi; nedeni
+  yeniden test edin. Bu, sınanan kurulumun bir sonucudur, evrensel bir sınır
+  sayılmaz.
+- **Ajan tabanlı erişim tavanı kaldırdı, sorunu çözmedi.** 30 sorunun 9'u
+  (%30), *o hücrede* **6,6 kat** sayılan token'la; doğru cevap başına
+  yaklaşık 3.477 token. Tur sayacı üç turluk sınırla çeliştiği için bu
+  sayılar keşifsel. Alıntılamadan önce harmanlayın: iki adımlı soruların payı
+  %5 ise senaryo hesabıyla oran 6,6 değil 1,43 kattır.
+- **Tek adımlı sorularda döngü 1,15 kata mal oldu ve doğruluk
+  kazandırmadı.** Ürün kararını gerçek soru karışımınız ve istek başına
+  maliyetle verin. Çoğu zaman sonuç klasik akışı değiştirmek yerine
+  soruları yönlendirmektir.
+- **İki adım her zaman bir ajan gerektirmez.** Yol önceden belliyse sabit
+  iki aramalı bir akış ara anahtarı ilk belgeden alıp ikinci aramayı yapar;
+  öngörülebilir ve sonlanması garantilidir. Kütüphane örneğinde bu akış üç
+  soruyu da doğru cevapladı, ama kontrol sorusunda boşa bir arama yaptı.
+  Ölçülen deney bu akışı içermiyordu (10. alıştırma).
+- **Ara adımı ve ikinci belgeyi denetleyin.** İkinci belge ara anahtarı
+  anmıyorsa cevap vermeyin. Kütüphane örneğinde bu denetim, doğru belge
+  silindiğinde iki aramalı akışı 115 yerine “bilinmiyor” demeye götürdü.
+- **Bir yargı yerine eksik anahtarı isteyin ve döngüyü dışarıdan
+  sınırlayın.** *Hâlâ neye ihtiyacın var?* erişilebilir bir terim üretir. Tur
+  sınırı, token ve süre bütçesi, tekrar ve yenilik kontrolü ve bir cevap
+  eşiği birlikte uygulanır; sonuncusu olmadan bütçesini tüketen döngü yine de
+  cevaplar.
+- **Soru türüne göre ayrılmış sütunlar raporlayın.** Doğruluk, ara adım
+  doğruluğu, istek başına ve *doğru* cevap başına maliyet, gecikme, sınıra
+  ulaşma oranıyla tur sayısı ve varyans. Her türü yeterli sayıda soruyla
+  ölçün, sonra manşet sayıyı gerçek soru karışımınıza göre ağırlıklandırın.
+
+Bu bölümde doğruluğu çoğunlukla son cevaptan ölçtük. Ama kütüphane
+örneğindeki tek arama, atölye sorusuna doğru cevabı yanlış belgeden giderek
+verdi; ölçümdeki döngünün tur sayacı ise kendi sınırını aştı. İkisi de aynı
+eksiği gösteriyor: cevabın arkasındaki yolu, yani hangi aramaların
+yapıldığını, hangi belgenin okunduğunu ve döngünün neden durduğunu ayrıca
+puanlamadık. @sec-ajan-degerlendirme bu yolu sonuçtan ayrı ölçüyor; fazladan
+araç çağrıları ve kendi sınırını aşan sayaçlar orada ayrı metrikler olacak.
+
+*Bu bölümün İngilizce sürümü: [Chapter 29 — Agentic RAG](../../en/chapters/29-agentic-rag.html).*

@@ -45,7 +45,8 @@ Beklenen davranış:
 Eklenen kimlikler (çakışmasın diye koordinatör dağıttı):
 - `K8`: Bölüm 20, iki paragraflı hafta sonu duyurusu ("Çocuk bölümü pazar günleri kapalıdır").
 - `K9`, `K10`: Bölüm 19, oda bilgisi (MK-204 4 kişilik, MK-201 2 kişilik). Başta K8/K9 diye yazılmıştı, 20 Aralık'ta yeniden adlandırıldı.
-- `K11` ve sonrası: Bölüm 29.
+- `K11`–`K15`: Bölüm 29 (kanonik metinler `revision/progress/29.md`'de). K11 masal saati (19 Aralık Cumartesi 10.30–11.30, MK çocuk bölümü, 5–8 yaş; Bölüm 28 ile aynı), K12 MK ulaşım (R1, 42 numaralı otobüs), K13 MF ulaşım (R2, 115 numaralı otobüs), K14 kaynak tarama atölyesi (18 Aralık Cuma 15.00, MF), K15 grup odası en fazla 3 saat (yalnız metinde). Sonraki boş kimlik `K16`.
+- K5 ile Bölüm 28 uyumu: MF kütüphanesi hafta sonu kapalı kalır; Bölüm 28'in cumartesi etkinlikleri fakülte fuayesinde yapılır (28'in vaka kutusunda yazılı, 20 Aralık).
 
 ### Bölüm 23–30 ortak oda ayırma vakası (koordinatör tanımı, temsilî)
 
@@ -573,6 +574,23 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **10:** `@sec-gecit-yonlendirme'teki` eki için yönlendirme 32.3'te kalmalı.
 - **12, 3, 14, 2:** 32'nin kullandığı sayılar (AUROC 0,667/0,843; 0,881/0,880; rouge-score; Türkçe küçük harf) bu bölümlerde hâlâ mevcut.
 - Embedding kullanan bölümler (3, 19–21): `nomic-embed-text` 0.40.21'de Türkçe işaretli harfleri birleştiriyor (göl=gol, kâr=kar); bu bölümlerde aynı model ve sunucuyla yeni ölçüm yapılacaksa bu not dikkate alınmalı.
+
+### 33 · Dağıtım Topolojileri ve Güvenilirlik
+
+- **24:** Q6'nın (`oda_ayir` zaman aşımı) dağıtım tarafı artık burada; 33.2 ve
+  mülakat #2. Anahtarın tanımı tekrarlanmadı, @sec-arac-tasarimi'ye bağlandı.
+- **32:** yalnızca `@sec-gecit`, `(@sec-gecit-devretme)` ve `@sec-gecit-surum`
+  kullanıldı. 32 bu alt çapaları değiştirirse 33'teki üç yer güncellenmeli.
+- **37:** `(@sec-korkuluklar-geri-alinabilirlik)` ileri bağlantısı telafi
+  kısmında. Telafi tablosunda `iade_talebi_ac` "çoğunlukla" geri alınabilir;
+  para iadesi en katı sınıf.
+- **28:** satır 1355'teki `(@sec-dagitim-yeniden-deneme)` artık 33.1'i
+  gösteriyor (eskiden 33.5); parantezli olduğu için sonek riski yok.
+- **35:** `@sec-dagitim-surum` hâlâ 33.9.
+- **34:** geçiş paragrafı `istek_kimligi`'yi span özniteliği olarak öneriyor.
+  Alıştırma 11 aynı köprüyü kuruyor.
+- **39:** "wall-clock" 33'te "süre (başlangıçtan sonuca kadar geçen;
+  wall-clock)" olarak açıklandı. 39'daki kullanım tutarlı kalabilir.
 
 ### 34 · Ajanlar için Gözlemlenebilirlik
 

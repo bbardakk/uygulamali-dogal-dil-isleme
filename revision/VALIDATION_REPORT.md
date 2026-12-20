@@ -798,6 +798,32 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Kapsam kapısının (kişiye özel soru tanıma) hata oranı ölçülmedi; sınırlar kutusunda belirtildi.
 - Tam kitap render'ı yapılmadı (yalnız bölüm render'ı); bölümler arası numaralı başvurular check-links ve check-suffixes ile doğrulandı.
 
+### 33 · Dağıtım Topolojileri ve Güvenilirlik
+
+- make check: kendi dosyama ait satır yok. Kalan hatalar başka bölümlerde:
+  - check-markdown: 35:779, 35:997;
+  - check-suffixes: 36'da 8 bulgu.
+  - Kendi dosyamda iki sonek düzeltildi: 37 → `'nin`, 33.5 → `'teki`. Satır
+    başındaki `(@` iç listeler de giderildi.
+- qa_chapter 33:
+  - status_box False, method_note True, short_path True;
+  - mulakat_q 12, deeper_groups 3, en_link True, svg 1, todo 0.
+- Sandbox render (scratchpad/sandboxes/sb-33-*, iş bitince silindi):
+  - "Output created";
+  - 33.1–33.9 numaraları beklenen sırada, `sec-dagitim-surum` = 33.9;
+  - tek dosya render'ında yalnızca başka bölümlere giden 16 çapa için
+    "Unable to resolve crossref" uyarısı var; bölüm içi çapada uyarı yok;
+  - bütün atıflar çözüldü.
+- SVG ElementTree ile ayrıştırıldı (OK). Tarayıcıda metin taşması yok.
+
+**Bekleyen / doğrulanamayan.**
+
+- Deney kaydı A yeniden üretilemez: ham kayıtlar ve prompt şablonları yok.
+- B tek koşudur. Alan sırası farkının modelden mi sunucunun yeniden
+  serileştirmesinden mi geldiği belirlenmedi.
+- Google Agent Runtime için ayrı bir oturum süresi verilmedi; yalnızca ad ve
+  yönlendirme doğrulandı.
+
 ### 34 · Ajanlar için Gözlemlenebilirlik
 
 - **make check:**
