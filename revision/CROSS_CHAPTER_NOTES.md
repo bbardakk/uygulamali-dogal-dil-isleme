@@ -338,6 +338,34 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - Bölüm 20'ye ileri bağlar: @sec-rag (çatışma, kaynak gösterme), @sec-rag-parcalama. Bölüm 16'ya: @sec-turkce-nlp-erisim, @sec-turkce-nlp-normalizasyon.
 - 16 ile sorgu sayısı farkı (800 / 1.481) hem yöntem notunda hem deney kutusunda ve 19.4'te açıkça yazılı.
 
+### 20 · Erişimle Zenginleştirilmiş Üretim (RAG)
+
+- **K8'in tam metni** (Bölüm 20'ye ait, koordinatör tarafından ayrıldı; tür: hafta sonu duyurusu, iki paragraf). ¶ paragraf sınırıdır, metnin parçası değildir:
+
+  > Merkez Kütüphane hafta sonu da hizmet verir. Cumartesi 10.00–20.00, pazar 12.00–18.00 saatleri arasında okuma salonları ve bölümler açıktır. Hafta sonu ödünç verme ve iade işlemleri giriş katındaki makinelerden yapılır. ¶ Çocuk bölümü pazar günleri kapalıdır. Cumartesi günleri 10.00–16.00 arasında yalnız ebeveyn eşliğinde kullanılabilir.
+
+  - K8, K2 ile tutarlı: cumartesi 20.00, pazar 12.00–18.00. Ana soru için K2 ile birlikte ikinci bir kanıttır; ikisinden biri yeter.
+  - İstisna cümlesi “Çocuk bölümü pazar günleri kapalıdır.” K8'in 30.–34. kelimeleri (0 tabanlı 29–33).
+  - K1–K7 koordinatör metniyle birebir aynı. K9/K10 (19) ve K11 ve sonrası (29) bu bölümde kullanılmadı.
+- **Bölüm 19:**
+  - `@sec-rag-parcalama` artık **20.2**; göndermede ek yok, değişiklik gerekmiyor.
+  - 20.3'teki teşhis merdiveni, 19'un RRF sıralamasına (K1, K6, K2) “aynı sırada başlıyor” diye atıf yapıyor. 19 bu sırayı değiştirirse 20.3'teki tek cümle güncellenmeli.
+- **Bölüm 21:** geçiş paragrafı “aynı K1–K8 derlemi orada görsel ve tablo biçiminde” diyor. 21 yalnız K1/K2/K4/K5 kullanıyorsa cümle “aynı derlem” diye yumuşatılabilir. Bölüm numarası değişikliği yok.
+- **Bölüm 22:** `@sec-rag-kusurlar'ün` geçerli (kusurlar 20.4 → 20.3, “üçün” de “ün” alır).
+  - 22'nin soru tarihi 21 Aralık 2026, bu bölümünkü 19 Aralık 2026 (cumartesi). Çelişmez, çünkü 22'nin tarihi rubrik kararı.
+  - Destek / yanlış / eksik ayrımı 20.1'de K4 örneğiyle 22'ye devrediliyor.
+- **Bölüm 29 (@sec-ajan-rag):**
+  - 20.3 ve alıştırma 3 iki belgeli bir vaka bırakıyor: bayram arifesi bir cumartesiye denk gelirse kapanış saati için K4 ile bayramın tarihini veren bir belge gerekir. Derlemde bu tarih belgesi yok; 29 K11+ aralığında ekleyebilir.
+  - Kenar notu 29'u Self-RAG ve “erişime karar veren” sistemlerin yeri olarak anıyor.
+- **Bölüm 30:** `@sec-rag-kusurlar'teki` geçerli. **Ek E:** `@sec-rag-lab` (20.8) değişmedi.
+- **Bağlantı taşınmaları (diğer bölümler için):**
+
+  | Eski | Yeni |
+  |---|---|
+  | `explodinggradients/ragas` | `github.com/vibrantlabsai/ragas` |
+  | `anthropic.com/news/contextual-retrieval` | `anthropic.com/research/contextual-retrieval` |
+  | `docs.llamaindex.ai` (yanlış hedef: llamaparse) | `developers.llamaindex.ai/python/framework/` |
+
 ### 21 · Çok Modlu Modeller
 
 - **Bölüm 22** (`tr/chapters/22-llm-degerlendirme.qmd` L524): “kolay okunur tablolarda olmayan bir şey sorulduğunda 90 denemenin 90'ında reddeden bir model” cümlesi aynen geçerli. Revizyon dosyası (§5 “Bağlantı”) “alan yok / okunamıyor ayrımını 22'de hakem kılavuzuna taşı” diyor; 22'nin rubriğine (desteklenen / yanlış / eksik) bir “okunamıyor” çekimserlik satırı eklenmesi önerilir. 21 artık kapsama ile yanıtlananlarda doğruluğu ayrı raporlamayı ve 3/90 kuralını 22'ye devrediyor (geçiş paragrafı).

@@ -393,6 +393,31 @@ Not: Hiçbir dosya, PDF, veri kümesi veya model indirilmedi; hiçbir model ya d
 **Sözlük önerileri.** - Yeni terim yok. Üç yeni sözlük kutusu (BM25, stemming, vector database) `en/appendices/glossary.csv`'deki mevcut girdileri kullanıyor.
 - İsteğe bağlı öneri: "hedef-isabeti@k (success@k)" metinde sık geçiyor; ileride sözlüğe eklenebilir (`success@k` → `hedef-isabeti@k`).
 
+### 20 · Erişimle Zenginleştirilmiş Üretim (RAG)
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-rag` | Yanlış cevapta kanıtın ilk kaybolduğu aşamayı bulmak | “Kütüphane cumartesi kaçta kapanıyor?”, K1–K8 | Aynı yanlış cevap (eski belgeye dayalı, kaynaklı) üç nedenden doğar | Yok (temsilî) | Derlem tablosu |
+| `#sec-rag-pipeline` (TR `#sec-rag-hat`) | Kapsamı aday listesinde ve bağlamda ayrı ölçmek; destek ve güncelliği ayrı denetlemek | Destek denetimi kodu (4 cevap) | “Sadakat 1,0 ama yanlış” ilişkisi; sayı eşleşmesi ilişkiyi doğrulamaz | EN derlemiyle kod çıktısı yeniden üretilmeli | SVG 1 (merdivenli), Python 1 |
+| `#sec-rag-chunking` (TR `#sec-rag-parcalama`) | Sınırın istisnayı kuraldan koparmasını görmek; $L \le o+1$ | K8 ve OJS aracı | Hata boyutla tek yönlü değişmez; küçük örtüşme kısa istisnayı onarır | İngilizce K8 ve gövdeleyiciyle BM25 sıraları yeniden hesaplanmalı; ilk 5 harf kuralı İngilizcede değişir | OJS, Python 3 |
+| `#sec-rag-chunking` (ölçüm) | On bir parçalamadan tek kazanan çıkmadığını okumak | XL-Sum Türkçe tablosu (aynen) | Aralık okuması: A'da 6, B'de 8 yapılandırma en iyinin aralığında | Yok | SVG 2 |
+| `#sec-rag-failures` (TR `#sec-rag-kusurlar`) | Kanıtı elle verip aday listesi ile bağlamı karşılaştırmak; çelişen belgeler | `ilk_bozulan`, dört iz | Tek tekrar neden kanıtlamaz; çoklu kanıt ayrı izlenir | Yok (temsilî) | Python 2 |
+| `#sec-rag-longcontext` (TR `#sec-rag-uzun-baglam`) | Değişiklik yok, yalnız etiket ve sıra | İğne testi | Ölçüm etiketi; yorum kapalı kutuda | Yok | — |
+| Mülakat, alıştırmalar | 11 soru / 8 alıştırma (Teslim + ölçüt) | Kütüphane ve karşı örnek soruları | İlk soru gündelik, son soru karşı örnek | Yok | — |
+
+**Sözlük önerileri.** - Bu bölümde 9 terim kutusu var: chunk, cross-encoder, recall-k, grounding, abstention, prompt-injection, lost-in-the-middle, prompt-caching, faithfulness. Hepsi mevcut sözlük terimleri.
+  - `scripts/tr-terms.sh` `faithfulness` slug'ını “NOT IN GLOSSARY” diye işaretliyor, çünkü sözlükteki ad “faithfulness (to source)”. Bölüm 14 ve 22 de aynı `gloss-faithfulness` slug'ını kullanıyor. Kitap genelinde bir slug eşlemesi ya da sözlüğe takma ad eklenmesi önerilir.
+- **Önerilen yeni terimler:**
+
+  | İngilizce | Türkçe |
+  |---|---|
+  | evidence coverage | kanıt kapsamı |
+  | knowledge conflict | bilgi çatışması |
+  | negative rejection | olumsuz ret |
+  | citation recall / citation precision | atıf duyarlılığı / atıf kesinliği |
+  | small-to-big (parent-document) retrieval | küçükten büyüğe erişim |
+  | contextual retrieval | bağlamlı erişim |
+
 ### 21 · Çok Modlu Modeller
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

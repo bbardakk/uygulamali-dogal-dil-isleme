@@ -490,6 +490,43 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - IIR kitabının bağlantısı (nlp.stanford.edu) doğrulanamadı; erişilebilir olduğunda "İlk önce" maddesine bağlantı geri eklenebilir.
 - Oyuncak anlam uzayı bilerek basit; gerçek bir modelle aynı dört sorgunun sıralaması ölçülürse araç verisi güncellenebilir.
 
+### 20 · Erişimle Zenginleştirilmiş Üretim (RAG)
+
+- **make check:** kendi dosyama ait satır yok.
+  - check-markdown bir kez yakaladı: madde içinde satır başı “4. bölüm”. Düzeltildi.
+  - check-links “1 uncited bib entry” notu veriyor; benim girdim değil.
+  - check-suffixes yalnız Bölüm 35'in elle bakılacak satırını gösteriyor. Bu bölümün bütün ekleri yeni numaralarla doğru.
+  - Diğer bölümlerin alt çapa ekleri de geçerli kaldı: 22'deki `@sec-rag-kusurlar'ün` ve 30'daki `@sec-rag-kusurlar'teki` (20.4 → 20.3; dört/üç aynı eki alıyor). 19 ve Ek E'nin göndermelerinde ek yok.
+- **Kum havuzu render** (`rsync`, revision ve .git hariç; `quarto render chapters/20-erisimle-uretim.qmd`, Quarto 1.11.9): çıkış 0.
+  - Kalan uyarıların tamamı tek bölüm render edildiği için çözülemeyen bölümler arası `@sec-` uyarıları; check-links hepsini çözüyor.
+  - İlk render'da “Citeproc: citation 1/5 not found” vardı: boşluktan sonra gelen `@1` / `@5`. “isabet@5” biçimine çevrildi; uyarı kalmadı.
+  - Kum havuzu silindi.
+- **SVG XML ayrıştırma** (`xml.etree.ElementTree`): 2/2 iyi biçimli. Metin taşması tarayıcıda gerçek fontla ölçüldü.
+- **qa_chapter 20:**
+
+  | Ölçüt | Önce | Sonra |
+  |---|---|---|
+  | status_box | True | False |
+  | method_note | False | True |
+  | short_path | False | True |
+  | mulakat_q | 0 | 11 |
+  | deeper_groups | 0 | 3 |
+  | deeper_links | 5 | 10 |
+  | en_link | False | True |
+  | svg | 2 | 2 |
+  | todo | | 0 |
+  | dash_per_1k | 8,9 | 0,0 |
+  | not_but_per_1k | 1,1 | 0,0 |
+
+- Kaldırılan çapa yok: bütün `{#sec-…}` ve iki özel başlık çapası (`yapı-aritmetiği-yener`, `adım-3-…`) yerinde. Bölümde `{#fig-…}` ya da `{#tbl-…}` çapası yoktu.
+
+**Bekleyen / doğrulanamayan.**
+
+- SVG'ler kitabın genel desenine göre 375 px'te yaklaşık 281 px'e ölçekleniyor. 9,5 px metin telefonda küçük kalıyor. Kitap genelinde bir karar gerektiriyor (dar ekranda yatay kaydırma ya da yakınlaştırma).
+- Tam kitap render'ı yapılmadı (talimat). Bölümler arası çapraz başvurular yalnız check-links ile doğrulandı.
+- Parçalama deneyi ve iğne testi için yöntem notunda listelenen kayıtlar (digest, prompt şablonu, madde düzeyindeki sonuçlar) hâlâ yayımlanmamış. Eşleştirilmiş testler bu yüzden yapılamıyor.
+- `fixed 86w` eş uzunluk kontrolü, small-to-big ve contextual retrieval ölçülmedi. Metinde “ölçülmedi” diye yazılı.
+
 ### 21 · Çok Modlu Modeller
 
 - **make check:** ilk koşuda zincir `check-links`'te başka bölümün (26, eş zamanlı düzenleme) atıfları yüzünden durdu; hedefler `make -k` ile tek tek çalıştırıldı. Son koşu: check-links “all cross-references, citations and chapter links resolve”; glossary-check, check-numbering, check-glossary-use (354 gloss), check-ojs (675 hücre, yineleme yok), check-themes, check-tables, check-markdown temiz; check-suffixes 0 sorun (elle bakılacak 1 satır `35-uretim-degerlendirme.qmd`). “1 uncited bib entry” notu bu bölümün değil.
