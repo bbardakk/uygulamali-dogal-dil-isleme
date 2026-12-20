@@ -125,6 +125,16 @@ Beklenen davranış:
 - Bölüm numaraları değişti: karar ağacı 9.9 → 9.2, damıtma 9.7 → 9.8, unutma 9.10 → 9.7, lab 9.11 → 9.10; rlaif artık 9.6.7. Başka bölümlerde bu çapalara **ek** yazılırsa yeni etiketlere göre okunmalı (9.2 “iki”, 9.7 “yedi”, 9.8 “sekiz”, 9.9 “dokuz”, 9.10 “on”). Şu anki dış atıflar `check-suffixes`'ten geçiyor.
 - 10. bölüm için: 9. bölümün kapanışı, “model ne kadar uzun düşünürse kullanım anı bedeli o kadar büyür” cümlesiyle 10. bölüme devrediyor; 11. alıştırma 10. bölümde istek başına hesap maliyetine bağlanıyor.
 
+### 10 · Akıl Yürüten Modeller ve Test Anında Hesaplama
+
+- **Bölüm numaraları kaydı.** Bölüm içi sıra değişti: butceler 10.2, paralel-hesap 10.3, cot-sinirlari 10.4, cot-iki-yol 10.5. Etkisi:
+  - Diğer bölümlerde bu çapalara ekli atıf yalnızca 28. bölümdeki `@sec-paralel-hesap'teki`. 10.4'ten 10.3'e geçişte de 'teki doğru kalıyor.
+  - Diğerleri yalnızca `@sec-akil-yuruten`'e atıf yapıyor. check-suffixes repo genelinde temiz.
+- **9. bölüm:** Kapanış köprüsü (doğrulanabilir ödül → akıl yürüten modeller) ve `@sec-damitma'deki` (9.8) uyumlu. `@sec-unutma` 9.7 olduğu için ekim 'deki olarak düzeltildi.
+- **Qwen ve diğer bölümler:** Qwen3 hibrit modu için şimdiki zamanla yazılmış iddialar başka bölümlerde de olabilir; Aralık 2026'da Qwen3.5 varsayılan olarak düşünüyor ve `/think` ile `/no_think` geçişleri yok.
+- **22. bölüm:** `@sec-llm-degerlendirme-boyut` (22.2) alıştırma 7'den bağlandı.
+- **12. bölüm:** Sezgi 3'te `@sec-siniflandirma-llm` örneği korundu (24 token'lık sınır olayı).
+
 ### 15 · Makine Çevirisi
 
 - **Numara değişti:**

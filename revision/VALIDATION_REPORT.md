@@ -256,6 +256,24 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - Tam kitap render'ı (`quarto render tr`) koordinatöre bırakıldı; tek dosya render'ı yapıldı.
 - Dört eksik türü kutusu 375 px'te 2 px taşıyor (tema düzeyinde, ihmal edilebilir). Koyu tema görsel olarak ayrıca sınanmadı.
 
+### 10 · Akıl Yürüten Modeller ve Test Anında Hesaplama
+
+- **make check:** Kendi dosyama ait satır yok.
+  - Düzeltilen ekler: gecit-yonlendirme'teki, unutma'deki, paralel-hesap'ün, sadakat'daki.
+  - check-links'te kalan tek sorun 12. bölümde (`@TPLC`). 14. bölümdeki eksik anahtarlar o bölümün editörüne ait.
+  - check-suffixes'in elle bakılmasını istediği tek satır 35. bölümde.
+- **Sandbox render:** Başarılı. Uyarıların tamamı tek dosya render'ında çözülemeyen bölümler arası çapralar (14 çapa). Hepsinin tr/chapters içinde var olduğu tek tek doğrulandı. Atıf uyarısı yok.
+- **SVG XML ayrıştırma:** 7/7 tamam.
+- Sandbox silindi.
+
+**Bekleyen / doğrulanamayan.**
+
+- Sadakat sondasında **plasebo kolu** çalıştırılmadı (metinde açıkça söyleniyor). Etkinin ne kadarının "yanlış sayı" ne kadarının "herhangi bir cümle" etkisi olduğu belirsiz.
+- GSM8K taraması **problem düzeyinde kaydedilmedi**. McNemar, TOST ve bootstrap bu tablo için yapılamadı; kesilme bayrağı yalnızca düşünme fazı için var.
+- Beş örnekli koşunun seri taramadan yaklaşık 5 kat yavaş olmasının nedeni açıklanamadı (metinde belirtildi).
+- Kendi ölçümlerimizde (GSM8K) bulaşma denetimi yapılmadı; yalnızca literatürle uyarıldı.
+- API ayarları ve Qwen sürümleri hızlı değişiyor. "Aralık 2026 itibarıyla" etiketli tablo bir sonraki baskıda yeniden kontrol edilmeli.
+
 ### 15 · Makine Çevirisi
 
 - **make check:** `glossary-check`, `check-numbering`, `check-ojs` (585 hücre, çakışma yok), `check-themes`, `check-tables` geçti.

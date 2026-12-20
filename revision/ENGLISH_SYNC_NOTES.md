@@ -191,6 +191,28 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - advantage (RL) · avantaj
 - Bölümün terim bütçesi 10/10 dolu olduğu için bunlar bölümde sözlük kutusu almadı; ilk geçtikleri yerde metin içinde tanımlandılar.
 
+### 10 · Akıl Yürüten Modeller ve Test Anında Hesaplama
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış, sec-akil-yuruten | Ek süreyi hangi soruya vereceğine karar vermek | Otobüs çizelgesi: tek satır okuma ve iki aktarmalı rota | Tek adımlı soru ile çok adımlı, denetlenebilir soru karşıtlığı | Yok (kurgu), rota.py çıktısı | Yok |
+| sec-butceler | Dirseği son artışın bedeliyle bulmak; fiyat ile hızı ayırmak | dirsek.py temsilî eğrisi | Ek doğru başına token; eşik bir iş kararıdır | 17.760 token/ek doğru (ölçümden türetildi) | İki panelli ölçüm eğrisi (SVG), fiyat aracı |
+| sec-paralel-hesap | Oylamanın ne zaman yardım edip ne zaman zarar verdiği | oylama.py, rota.py | Doğru cevap en kalabalık tek yanlışı geçmeli; üretmek ve seçmek ayrı | Simülasyon (seed 10) | Oylama aracı (OJS) |
+| sec-cot-iki-yol | Benchmark sonucunu örneklem ve bulaşmayla okumak | AIME 30 soru, Wilson yaklaşık 60–89 | Tek sorunun ağırlığı; pass@1 ile cons@k | Yok | Eğitim ve çıkarım maliyeti tablosu |
+| sec-akil-yuruten-lab | Gürültü tabanını tekrarlı ölçümle bulmak | Aynı soru kimlikleriyle iki seed | Eşleştirilmiş test ve kimlik bootstrap'i | Okurun kendi koşusu | Yok |
+
+**Sözlük önerileri.** - test-time compute → test anında hesaplama
+- reasoning model → akıl yürüten model
+- self-consistency → öz tutarlılık (self-consistency)
+- majority voting → çoğunluk oylaması
+- best-of-N → N içinden en iyi (best-of-N)
+- outcome reward model / process reward model → sonuç ödül modeli / süreç ödül modeli
+- pass@k → pass@k (k denemede en az bir doğru)
+- McNemar test → McNemar testi
+- Wilson interval → Wilson aralığı
+- knee point → dirsek noktası
+- bootstrap (resampling) → bootstrap (yeniden örnekleme). Glossary'de karşılığı bulunamadı.
+
 ### 15 · Makine Çevirisi
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
