@@ -819,6 +819,21 @@ Bunların hiçbiri şu an `en/appendices/glossary.csv` içinde yok. Bölümde ke
 - regulatory sandbox → düzenleyici kum havuzu
 - handoff (to a human) → devir (insana)
 
+### 39 · Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| 39 · `sec-vaka-ilk` | Tek bir talebi araç türleri ve test kimlikleriyle izlemek | TR-42, KB-1/KB-2, T1–T8, `IT-3107` | ajan iki kaydı okur, çelişkiyi yazar, devreder; para ajanın hiçbir aracının ucunda değil | yok (temsilî vaka) | SVG izin alanı + OJS araç seçme alıştırması |
+| 39 · `sec-vaka-butce` | Her sayıyı tür ve kaynakla etiketlemek; farklı düzenekleri toplamamak | ölçüm/varsayım/temsilî hesap tabloları | birimler ayrı: konuşma, koşu, çağrı, span, çözülen talep | yok; EN sürümü kendi bölümlerinin sayılarını kullanmalı | Kendin dene (iki trafik × iki çözüm oranı) |
+| 39 · `sec-vaka-proje` | Bitirme projesini Ek D kilometre taşlarına bağlamak | 5./8./11./14. hafta eşlemesi | notlandırma akıl yürütmeye bakar | yok | kilometre taşı tablosu |
+
+**Sözlük önerileri.** - **ADR / mimari karar kaydı** (architecture decision record)
+- **golden path** (desteklenen standart yol)
+- **ajan kayıt defteri** (agent registry)
+- **pre-mortem**
+- **choke point / tek geçiş noktası**
+- **kabul vakası** (acceptance case), isteğe bağlı
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

@@ -961,6 +961,31 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Yeniden doğrulanamayan tarih yok.** Hiçbir tarih “Eylül 2026'da kontrol edildi, 20 Aralık 2026'da yeniden doğrulanamadı” notunu gerektirmedi; AB, KVKK ve RG tarihlerinin hepsi 20.12.2026'da resmî metinden doğrulandı.
 - **İnsan süresi, ücret ve çözüm oranları** öğretim varsayımı. Gerçek veriyle hesap yapılmadı.
 
+### 39 · Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak
+
+- **make check:** temiz. check-links, check-glossary-use, check-ojs, check-tables, check-markdown ve check-suffixes (0 sorun) geçti. Bu dosyaya ait satır yok. Tek not, başka bir dosyadaki kullanılmayan `mikolov2018advances` girdisi; benim değil.
+- **qa_chapter.py 39:**
+  - status_box=False, method_note, short_path, goals, sezgi, exercises, takeaways, en_link: True;
+  - mulakat_q=10, deeper_groups=3, deeper_links=9, svg=1;
+  - todo=0, domain_hits=0, dash_per_1k=0,4, not_but_per_1k=1,4.
+- **Sandbox render** (scratchpad, tek bölüm; son sürümle yeniden yapıldı): rc=0. Uyarıların hepsi tek dosya render'ında beklenen “bölüm dışı crossref çözülemedi” uyarısı; `sec-vaka-*` için uyarı yok. Atıf eksiği yok. Başlık numaraları 39.1–39.14, lab 39.11. Sandbox silindi.
+- **SVG XML ayrıştırma:** kaynak ve render edilmiş SVG ElementTree ile ayrıştı (91 öğe). Metin kutuları getBBox ile ölçüldü; taşma yok.
+- **375 px ve koyu tema** (kendi açtığım tarayıcı sekmesinde, sandbox'a localhost sunucusuyla):
+  - sayfada yatay kaydırma yok (docW 375); SVG evdeki `anlp-fig-scroll` kabında kayıyor;
+  - widget düğmeleri tam genişlikte, metin sarılıyor;
+  - koyu temada rozetler ve geri bildirim okunuyor.
+  - Sekme kapatıldı, sunucu durduruldu, başka sekmeye dokunulmadı.
+- **Anahtar ve tutarlılık:**
+  - `k-cf53d7ff` depoda yalnız bu bölümde geçiyor;
+  - `IT-3107` Bölüm 33/34/36 ile tutarlı;
+  - 780,50 TL ve 1.000 TL kanonik;
+  - “Ayda 40.000 konuşma” her geçtiği yerde varsayım diye etiketli.
+
+**Bekleyen / doğrulanamayan.**
+
+- Tam kitap render'ı yapılmadı (talimat gereği). Bölüm dışı crossref'ler check-links ile doğrulandı.
+- Bölüm 36'daki 25/25 ve 23/25 ölçümleri ile Bölüm 31, 34, 35, 37, 38 sayıları yeniden koşulmadı; o bölümlerin metninden alındı.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

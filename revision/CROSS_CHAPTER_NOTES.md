@@ -140,6 +140,7 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - `IT-3108`: Bölüm 33, aynı siparişte yeni niyet (başka ürün); `IT-3109` Bölüm 33'te ikinci örnek.
 - `k-6e41c09b` (ilk niyet) ve `k-1fa3d872` (yeni niyet): Bölüm 33. Oda vakasının anahtarlarıyla (`k-7f3a91c2`, `k-0b55e170`, `k-93d1aa04`, Bölüm 24) karışmasın diye 20 Aralık'ta ayrıldı.
 - `k-2d88f415`, `k-51c2e7a0`, `k-73aa0c96`, `k-9e07b3d1`: Bölüm 37.
+- `k-cf53d7ff`: Bölüm 39.
 - `TR-57`: başka bir müşterinin siparişi (36: kargo notundaki talimat bu kaydı ister, araç açmaz; 37: tavan altında, çelişkisiz bir iade). Diğer sipariş kodları: `TR-43` (02), `TR-17` (18), `TR-24` (15).
 - Kanonik tutarlar (Bölüm 36 ve 37 ortak): TR-42 para iadesi 780,50 TL; otomatik para iadesi tavanı 1.000 TL; kayıt ile müşterinin iddiası çeliştiğinde insan onayı. 36'nın aracı ve metni bu değerlere bağlı.
 
@@ -694,6 +695,16 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **Ch39.** Kullandığı cascade sayıları, kayıt defteri, “yeterlilik kararı yok / Yönetmelik 14/3 / beş iş günü” ve 40.000 konuşma değişmedi. Ch39 L363'teki “O bölüm yazıldığında” ifadesi 20.12.2026 itibarıyla hâlâ doğru.
 - **Ch26.** İşleme şartı seçimi için @sec-yonetisim-kvkk'ye işaret ediyor. 38 artık “rıza nadiren” genellemesi yapmıyor; şartlar tarafsız anlatılıyor.
 - **Terim.** Bu bölümde “aktarma” modelden modele escalation (glossary: escalation = aktarma), “devir” insana handoff için kullanıldı. Bu ayrım bir margin notunda yazıyor. Diğer bölümler “insana devretmek” ve “insana aktarma” biçimlerini karışık kullanıyor; merkezi bir karar yararlı olur.
+
+### 39 · Vaka Çalışması: Kurumsal Bir Ajan Platformu Kurmak
+
+- **Ek D (d-bitirme-projesi.qmd) araç adları ortak akışla uyuşmuyor.** Ek D'nin L98–101, L156 ve L571'inde `gonderi_durumu`, `siparis_no`, `gerekce` ve `insana_aktar(siparis_no, ozet)` geçiyor. Kanonik biçimler: `gonderi_kontrol(kod)`, `iade_talebi_ac(kod, neden, istek_kimligi)`, `insana_aktar(ozet)` (Bölüm 37 L776 ile aynı). Ek D sahibi düzeltmeli.
+- **Bölüm 35'in kabul kontrolü 1** (“Bir `talep_no` var”) KB-1 ile çelişiyor: KB-1'de talep açılmıyor. Kontrol, `insana_aktar` devir kaydını da kabul edecek biçimde genişletilmeli. Bölüm 39'da çelişki devir kaydında; müşteri onaylarsa ayrıca `IT-3107`'de.
+- **`para_iadesi_oner`'i kimin ürettiği.** Bölüm 37 “ajan … öneri yazar” diyor; Bölüm 36 ve ortak akış “ajan aracı değil” diyor. Bölüm 39'un çözümü: ajan gerekçeyi devir notuna yazar; yapılandırılmış öneri temsilci/servis tarafında üretilir. Bölüm 18'in “para iadesini ajan yalnız önerir; servis bir tavan uygular, tavanın üstündeki tutarı bir insan onaylar” cümlesiyle uyumlu. 37'de bir cümlelik netleştirme önerilir.
+- **Bölüm 34.** Temsilî izde iki okuma paralel başlıyor. Bölüm 39, KB-2 için sıralı okumanın (önce sahiplik) gerektiğini not ediyor. 34'e bir cümlelik çapraz not eklenebilir.
+- **Yeni kanonik değerler:** idempotency anahtarı `k-cf53d7ff` (yalnız Bölüm 39); eşleşmeyen kod örneği `TR-24` (KB-2 widget'ı); politika maddesi “teslimat politikası 4. madde, yürürlük 1 Kasım 2026” (temsilî); kargo kaydı saati “dün 14.32”. CROSS_CHAPTER_NOTES'a eklenmesi önerilir.
+- Bölüm 38'in `sec-yonetisim-kvkk` çapasına Bölüm 39'dan artık atıf yok (3 atıf `@sec-yonetisim` oldu).
+- Ek D ve Ek E'nin Bölüm 39 atıfları değişmedi ve çözülüyor: `sec-vaka-gereksinimler'deki`, `sec-vaka-ilk` (1. ve 2–5. adımlar), `sec-vaka-kararlar`, `sec-vaka-lab'in` 4. ve 6. adımı.
 
 ### Ek A · Ortam Kurulumu
 
