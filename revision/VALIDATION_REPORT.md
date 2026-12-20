@@ -26,6 +26,7 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 
 - **Bölüm 06:** Editör, Jurafsky & Martin SLP3 3. bölümün herkese açık PDF'ini bir kez onay almadan `curl` ile indirdi ve açmadan sildi; bir WebFetch denemesi de PDF'i araç çıktı klasörüne kaydetti. Bu dosyalardan içerik alınmadı. Sonraki editörlere dosya indirmemeleri hatırlatıldı.
 - **Bölüm 04:** Uzun bağımlılık cümlesi ("Paket mağazadan geçen hafta yola çıkmasına rağmen gecikti") UDPipe 2 çevrimiçi hizmetiyle çözümlendi (kurgusal cümle; kişisel veri yok).
+- **Bölüm 08:** Tokenizer sayımları için `tiktoken`, `tokenizers` ve `sentencepiece` proje venv'ine kuruldu. `tiktoken` ilk kullanımda cl100k_base (1,68 MB) ve o200k_base (3,61 MB) sözlük dosyalarını OpenAI'nin herkese açık deposundan indirdi. Model ağırlığı ve PyTorch indirilmedi; ücretli API kullanılmadı.
 - **Kitap geneli (mobil):** Dar ekranda tablo ve uzun formül taşması `tr/_includes/tr-styles.html` ile çözüldü (tema dosyaları İngilizceyle aynı kalmak zorunda). Tarayıcıda 375 px'te Faz 11'de yeniden doğrulanacak.
 
 ## Bölüm doğrulamaları
@@ -184,6 +185,35 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Tohumlu deneylerin özgün tohumu bilinmiyor.** Kitapta özgün sayılar kaldı; yeniden koşu farkı Yöntem notunda.
 - **`qwen3.6:35b-a3b` süre ölçümleri** (0,353 / 0,365 / 0,592 s, 23,9 GB) 12. bölümden alıntı; burada yeniden ölçülmedi.
 - **Kitabın tamamı render edilmedi.** Çapraz bölüm crossref'leri yalnız `check-links` ve `check-suffixes` ile doğrulandı (07 için temiz).
+
+### 08 · Ön Eğitim ve Model Manzarası
+
+- **make check:** bölüme ait satır yok.
+  - Temiz geçenler: glossary, links, glossary-use, ojs, themes, tables, markdown, numbering.
+  - `check-suffixes` kırmızısı yalnız Ek A, Ek B ve 35. bölümde. `check-links --strict` uncited `mikolov2018advances` için uyarıyor; o kayıt bu bölüme ait değil.
+- **qa_chapter.py 08:** satırı aşağıda; özgün değerler parantez içinde.
+
+  ```
+  status_box=False  method_note=True  short_path=True  goals=True  sezgi=True
+  mulakat_q=11 (0)  deeper_links=15  deeper_groups=3 (0)  takeaways=True  en_link=True
+  svg=8 (7)  domain_hits=0  todo=0 (1)  dash_per_1k=0.3 (4.5)  not_but_per_1k=1.3 (1.6)
+  ```
+- **Sandbox render:** çıkış kodu 0.
+  - Uyarıların hepsi, tek dosya render'ında beklenen başka bölüm çapalarına ait “Unable to resolve crossref @sec-…” uyarıları.
+  - Bölüm içi çözülmeyen çapraz başvuru yok. “Citation not found” yok. HTML'de `?@` yok.
+  - Mülakat başlıkları ve `Bölüm 8.5'teki` gibi ekler doğru basılıyor. Sandbox silindi.
+- **SVG XML ayrıştırma:** 8 SVG'nin hepsi `ElementTree` ile iyi biçimli; marker kimlikleri tekil.
+- **Sözlük kutuları:** `.term-gloss` sayısı 10, önce de 10.
+
+**Bekleyen / doğrulanamayan.**
+
+- OJS widget'larıyla tarayıcıda etkileşim denenmedi. Ayrıştırma, render ve mantığın Python eşdeğeriyle tutarlılığı kontrol edildi.
+- Defter Colab'da çalıştırılmadı.
+- Çaydanlık sayfasının yolculuğu temsilî bir örnek; metinde öyle etiketlendi. Gerçek bir sayfa FineWeb hattından geçirilmedi.
+- **İndirmeler:**
+  - `tiktoken` kodlamaları `cl100k_base` (1,68 MB) ve `o200k_base` (3,61 MB), openaipublic'ten scratchpad önbelleğine.
+  - pip paketleri scratchpad venv'ine: tiktoken 0.13.0, tokenizers 0.22.2, sentencepiece 0.2.2.
+  - Model ağırlığı indirilmedi, PyTorch kurulmadı.
 
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 

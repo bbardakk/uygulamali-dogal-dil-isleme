@@ -71,6 +71,17 @@ başlamadan önce bu dosyada o bölümün numarasını arayın (ör. "Bölüm 12
   - `08-on-egitim.qmd:531` `@penedo2025fineweb2` bib'de yok.
   - `b-matematik.qmd` içindeki `@sec-blok'ta` ve `@sec-attention-ornek'te` ekleri check-suffixes'e göre yanlış.
 
+### 08 · Ön Eğitim ve Model Manzarası
+
+- **Defter bakımcıları için:**
+  - Türkçe defterde bu revizyonla eklenen iki parça yok: Türkçe BPE bloğu (`tr_corpus` / `tr_merges`) ve açılıştaki iki tokenizer'lı sayım.
+  - Defterin markdown'ında “Bölümün durum notu” ifadesi duruyor; bölümde artık öyle bir kutu yok.
+- **9. bölüm:**
+  - 1554. satırdaki “2,12 / 1,59, yaklaşık %33” atfı 8. bölümdeki tabloyla hâlâ tutarlı.
+  - Geçiş paragrafı @sec-egitim-sonrasi'nin SFT, tercih optimizasyonu, LoRA ve sürdürülen ön eğitim kısımlarını anıyor; bu kısımların adları değişirse cümleyi güncelleyin.
+- **7. bölüm:** mülakat 8. soru `@sec-attention-maliyeti`'ye atıf yapıyor (KV önbelleği aritmetiği).
+- **Ek A ve Ek B:** `check-suffixes` hataları bu bölüme ait değil; ilgili editöre.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 - Kitap genelinde `echo: false` OJS hücrelerinde de kod kopyalama düğmesi görünüyor (Bölüm 01'de de var). Tema ya da `_quarto.yml` düzeyinde bir iş.

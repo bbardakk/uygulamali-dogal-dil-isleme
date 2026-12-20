@@ -1,50 +1,134 @@
 # Ön Eğitim ve Model Manzarası {#sec-on-egitim}
 
-::: {.callout-note appearance="simple" icon="false"}
-**Bölüm durumu: çevrildi.** Kaynak metin:
-[İngilizce 8. bölüm](../../en/chapters/08-pretraining-landscape.html). Bu
-sayfadaki tokenizer bütçesi ve ölçekleme hesapları etkileşimlidir. Alt kelime
-tokenleştirmesi kısmındaki her sayı ve her kod çıktısı, gösterilen kodun
-`tiktoken` 0.13, `sentencepiece` 0.2.2 ve `tokenizers` 0.22 ile
-çalıştırılmasıyla üretildi; o kısımdaki BPE aracı da etkileşimlidir.
-:::
+Kitabın başından beri izlediğimiz müşteri mesajını hatırlayın: “Siparişim
+teslim edilmiş görünüyor ama paket bende yok.” Bir e-ticaret sitesinin destek
+hattına bu türden günde bir milyon mesaj geldiğini ve mesajları bir dil
+modeline gönderdiğinizi düşünün. Fatura token (metin parçası) başına kesiliyor,
+modelin bağlam penceresi de token cinsinden ölçülüyor. Aynı bir milyon mesaj,
+iki farklı modelde aynı yeri kaplar mı?
 
+Akla ilk gelen cevap “evet”: metin aynı, harfler aynı, kelimeler aynı. Ölçünce
+öyle çıkmıyor. Aynı cümleyi OpenAI'ın iki tokenizer'ından geçirdik (`tiktoken`
+0.13.0, Aralık 2026):
+
+| tokenizer (kullanan modeller) | karakter | UTF-8 baytı | kelime | token |
+|:--|--:|--:|--:|--:|
+| `cl100k_base` (GPT-4, GPT-3.5) | 55 | 60 | 8 | **22** |
+| `o200k_base` (GPT-4o ve sonraki modeller) | 55 | 60 | 8 | **14** |
+
+: Aynı cümle, iki tokenizer: karakter, bayt ve kelime sayısı aynı, token sayısı farklı. Model eşlemesi `tiktoken`'ın kendi tablosundan {tbl-colwidths="[44,14,14,14,14]"}
+
+İlk tokenizer bu cümleyi 22, ikincisi 14 parçaya bölüyor. Bir milyon mesaj
+bu cümle gibiyse fark 8 milyon token eder; aynı bağlam penceresine de birinde
+öbüründen yaklaşık üçte bir daha az mesaj sığar. Cümlenin İngilizcesi (“My order
+shows as delivered but I don't have the package.”) ise iki tokenizer'da 13 ve
+12 token tutuyor. Yani yeni tokenizer en çok Türkçe cümlede kazandırıyor.
+
+Farkın kaynağı modelin metni okuma biçimi. Her model metni kendi tokenizer'ıyla
+parçalara ayırır. Bu tokenizer, ön eğitim başlamadan önce bir derlemden
+öğrenilir. Eğitimin bütün hesabı, bağlam penceresi ve kullanım faturası da
+sonradan bu parçalar üzerinden sayılır. Bu bölüm, tokenizer dâhil ön eğitimin
+kararlarını izliyor. Hangi metinle eğitildiğini, metnin nasıl parçalandığını,
+bir koşunun neye mal olduğunu ve elinizdeki modeller arasından nasıl seçim
+yapacağınızı göreceğiz.
 
 **Öğrenme hedefleri.** Bu bölümün sonunda şunları yapabileceksiniz:
 
-- rastgele ilklenmiş bir transformer'ı önce bir temel modele, sonra
-  talimatlara uyarlanmış bir asistana çeviren aşamaları (ön eğitim, denetimli
-  ince ayar, tercih ayarı) çizmek ve her aşamanın hangi veriyi, hangi amacı
-  kullandığını söylemek;
-- bir token'ı web taramasından eğitim batch'ine kadar izlemek, her filtreleme
-  adımının neyi attığını ve neye karşı koruduğunu adlandırmak;
-- açık bir veri kümesinde en agresif tekilleştirmenin (deduplication) veriyi
-  neden *kötüleştirdiğini* ve bunun genel olarak kalite filtreleri hakkında ne
-  söylediğini açıklamak;
-- bir ön eğitim koşusunun hesabını parametre ve token sayısından kabaca
-  kestirmek; varsayılan bir GPU verimiyle geçen süreyi ve kiralama maliyetini
-  ayrıca hesaplamak ve bu kestirimin nerede geçerliliğini yitirdiğini
-  belirtmek;
-- model FLOP kullanımını (MFU) bir donanım broşürü ile bir veri merkezi
-  arasındaki fark olarak okumak ve bu farkı doğru sebebe bağlamak;
-- byte-pair encoding'in (BPE) çalışma ilkesini açıklamak ve verilen başlangıç
-  birimleri ile birleştirme kurallarını kullanarak yeni bir kelimenin nasıl
-  token'lara ayrılacağını belirlemek;
-- bir tokenizer'ın bir dile neye mal olduğunu ölçmek ve bu bedeli bağlam
-  penceresi, gecikme ve para cinsinden fiyatlandırmak;
-- bir model sürümünü gerçekte neyi açık olarak paylaştığına göre
-  sınıflandırmak — ağırlıklar, veri, kod, lisans — ve belirli bir görev ile
-  bütçe için birini seçmek.
+- rastgele ilklenmiş bir transformer'ı temel modele, sonra asistana çeviren
+  üç aşamayı (ön eğitim, denetimli ince ayar, tercih ayarı) kullandıkları veri
+  ve amaçla birbirinden ayırmak;
+- bir web sayfasının ön eğitim derlemine girene kadar geçtiği filtreleri
+  sıralamak ve FineWeb'de en sert tekilleştirmenin neden daha kötü veri
+  bıraktığını açıklamak;
+- byte-pair encoding'in (BPE) küçük bir derlemden birleştirme kurallarını
+  nasıl öğrendiğini adım adım izlemek ve bu kurallarla hiç görülmemiş bir
+  kelimeyi token'lara ayırmak;
+- aynı metnin iki tokenizer'da kaç token tuttuğunu ölçmek, diller arası
+  karşılaştırmada kelime başına token yerine aynı içerik için token oranını
+  kullanmak ve farkı bağlam, gecikme ve ücret cinsinden yorumlamak;
+- bir ön eğitim koşusunun hesabını $C \approx 6ND$ ile kestirip varsayılan bir
+  donanım verimiyle (MFU) GPU-saate, süreye ve kiralama bedeline çevirmek ve
+  kestirimin nerede yanıldığını söylemek;
+- bir model yayımını ağırlık, veri, kod ve lisans açısından ayrı ayrı
+  sınıflandırmak ve bir model kartını okuyarak görevinize uymayan adayları
+  elemek.
+
+**Eşlik eden defter.** Alt kelime kısmındaki (@sec-alt-kelime) kodlar
+[Türkçe Jupyter defterinde](https://github.com/bbardakk/uygulamali-dogal-dil-isleme-notebooks/blob/main/tr/chapters/08-on-egitim/08-on-egitim.ipynb)
+bölümdeki sırayla çalışır; bu revizyonda eklenen Türkçe BPE çalıştırması ve
+açılıştaki sayım henüz defterde yok. Defter her çıktıyı kitaptakiyle satır
+satır karşılaştırır. Bölümün geri kalanı (veri hunisi, hesap aritmetiği, model
+manzarası) için defter hücresi yok; o kısımlardaki hesaplar sayfadaki
+etkileşimli araçlarla yapılabilir.
+
+::: {.callout-tip appearance="simple" icon="false"}
+**İlk okuma için kısa yol.** Bölüm uzun ve hepsini ilk okumada bitirmeniz
+gerekmiyor. Odak sorumuz şu: *aynı metin iki modelde neden farklı yer kaplar?*
+Bu soruyu cevaplamak ve bir ön eğitim koşusunu kabaca fiyatlandırmak için şu
+yolu izleyin:
+
+1. Bölümün ilk kısmı: üç aşamanın tablosu ve şekli.
+2. Veri kısmı (@sec-on-egitim-veri): huni şekli, bir sayfanın yolculuğu ve
+   tekilleştirme sürprizi.
+3. BPE (@sec-metin-veri-bpe): iki küçük kod, Türkçe çalıştırma ve
+   etkileşimli araç.
+4. Türkçenin token maliyeti (@sec-metin-veri-turkce): ilk ölçüm ve `ev`
+   kökü örneği.
+5. Odak sorusunun cevabı (@sec-tokenizer-butcesi): şerit şekli, ölçüm tablosu
+   ve ek ücretin nereye yansıdığı.
+6. Hesap (@sec-on-egitim-hesap): “6 nereden geliyor”, “Baştan sona tek bir
+   koşu” ve hesap makinesi.
+7. Model manzarası (@sec-model-manzarasi): dört sütunlu şekil ve model seçimi.
+
+İlk okumada atlayabilecekleriniz: Unicode ve byte fallback ayrıntıları
+(@sec-metin-veri-baytlar), başlığı “İleri ayrıntı” ile başlayan kapalı
+kutular ve çıkarımla eğitim maliyetinin karşılaştırıldığı başa baş tabloları.
+Bunlar ikinci okumada ve mülakat hazırlığında işe yarar.
+
+Kısa yolun sonunda şunları yapabilmelisiniz: kendi seçtiğiniz bir cümleyi iki
+tokenizer'da sayıp farkı bağlam ve ücret cinsinden açıklamak, $6ND$ ile bir
+koşunun GPU-saatini kestirmek ve bir modeli lisansına bakarak elemek.
+:::
+
+::: {.callout-note collapse="true"}
+## Yöntem ve ortam notu
+
+- **Ölçümler.** Alt kelime kısmındaki her sayı ve kod çıktısı, gösterilen
+  kodun `tiktoken` 0.13, `sentencepiece` 0.2.2 ve `tokenizers` 0.22 ile
+  çalıştırılmasıyla üretildi. Altı tokenizer'lı OPUS-100 ölçümü Ekim 2026'da
+  yeniden koşuldu ve tablodaki değerler birebir çıktı.
+- **Bu revizyonda eklenenler (Aralık 2026).** Açılıştaki cümle sayımı, şerit
+  şekli ve Türkçe BPE çalıştırması `tiktoken` 0.13.0 ile Python 3.13'te
+  yeniden koşuldu. Tokenizer sözlük dosyaları indirildi; model ağırlığı
+  indirilmedi.
+- **Alıntılanan sayılar.** Veri hunisi, GPT-3 ve Llama 3 sayıları makalelerden
+  ve model kartlarından alındı; her birinin yanında atfı var. $6ND$ ile
+  yapılan yeniden hesaplar bizim aritmetiğimizdir ve metinde öyle
+  etiketlendi.
+- **Model manzarası.** Model adları, lisanslar, tarihler ve bağlam uzunlukları
+  20 Aralık 2026'da model kartlarından ve lisans metinlerinden kontrol edildi.
+  Bu alan hızlı değişir; kullanmadan önce yeniden bakın.
+- **Etkileşimli araçlar.** BPE aracı, tokenizer karşılaştırması ve hesap
+  makinesi tarayıcıda çalışır; GPU gerekmez.
+:::
 
 ## Hesap yapabilen ve hiçbir şey bilmeyen bir model
 
 @sec-transformerlar'nin sonunda elimizde doğru şekle sahip ama içi boş
-bir makine vardı. İçindeki her matris — $W^Q$, $W^K$, $W^V$, $W_1$, $W_2$ ve
-embedding tablosu — küçük rastgele sayılarla dolu. Mimari bitti. Model hiçbir
+bir makine vardı. İçindeki her matris ($W^Q$, $W^K$, $W^V$, $W_1$, $W_2$ ve
+embedding tablosu) küçük rastgele sayılarla dolu. Mimari bitti. Model hiçbir
 şey bilmiyor. Yeni ilklenmiş, Llama şeklindeki bir ağdan *kedi sütü*
 ifadesini devam ettirmesini isteyin. Standart küçük ilklemeyle skorlar
 birbirine yakın olduğu için size 128.000 seçenek arasından kabaca eşit
 olasılıklarla seçilmiş, dil açısından anlamsız bir token verecektir.
+
+Bu “kabaca eşit”i sayıya dökelim. Llama 3'ün sözlüğünde 128.256 token var.
+Eşit dağılımda her birinin olasılığı $1/128.256 \approx 0{,}0000078$ olur;
+doğru token'ın da öyle. Bunun çapraz entropi kaybı
+$\ln 128.256 \approx 11{,}76$ nattır. Rastgele ilklenmiş bir dil modelinin
+ilk adımlardaki kaybı bu değerin çevresinde başlar. Eğitimden sonra aynı ağ,
+olasılığın büyük kısmını birkaç makul devama toplar ve kayıp birkaç nata iner.
+Aradaki farkın tamamı aşağıdaki döngünün ürünüdür.
 
 Modelin bir gün bileceği her şey, birkaç milyon kez tekrarlanan tek bir
 işlemle geliyor:
@@ -53,11 +137,11 @@ işlemle geliyor:
 > yanıldığını ölç ve her parametreyi doğru token'ı daha olası kılacak yönde
 > birazcık it.
 
-Ön eğitimin mekanizması bu; ikincisi yok. Dilbilgisi, Fransa'nın başkenti, bir
+Ön eğitimin mekanizması bundan ibaret. Dilbilgisi, Fransa'nın başkenti, bir
 Python parantezinin nasıl kapatılacağı, @sec-transformerlar'deki robot ve kahve
-cümlesinde *it*'in neyi gösterdiği (hazır olan kahvedir, talimat alan robot) —
+cümlesinde *it*'in neyi gösterdiği (hazır olan kahvedir, talimat alan robot):
 hepsi, yeterince metin üzerinde tek bir tahminde iyileşmenin yan etkisi olarak
-geliyor; ne kadarının geldiğini veri, mimari ve optimizasyon kararları
+geliyor. Ne kadarının geldiğini veri, mimari ve optimizasyon kararları
 belirliyor.
 
 ::: {.column-margin}
@@ -70,18 +154,13 @@ metnin bütün parçalarını gizleyip onları üretir: *span bozma* (span
 corruption). Tarif aynıdır: metnin bir kısmını gizle, tahmin et, hatayı ölç.
 :::
 
-Bu bölüm, o döngüyü endüstriyel ölçekte çalıştırdığınızda ne olduğuyla
-ilgili. Metnin nereden geldiği, kullanılabilir hâle gelmeden önce neyin
-atılması gerektiği, koşunun donanım, saat ve para cinsinden neye mal olduğu,
-Türkçe bir cümlenin İngilizce çevirisinden neden daha pahalıya gelebildiği ve
-model sürümlerini, duyurularına değil neyi paylaştıklarına ve model
-kartlarının neyi gösterdiğine bakarak nasıl ayırt edeceğiniz: hepsi bu bölümün
-konusu.
+Bu bölüm, o döngüyü çok büyük ölçekte çalıştırdığınızda ne olduğunu
+anlatıyor. Döngünün kendisi basit; pahalı olan, çevresindeki kararlar.
 
-### Üç aşama: veri faturasına ilki hâkim
+### Üç aşama: verinin neredeyse tamamı ilkine gidiyor
 
 Dağıtılabilir bir asistan tek bir eğitim koşusunun çıktısı değildir. Kısa bir
-pipeline'ın çıktısıdır ve [aşamalar yalnızca ne kadar veri tükettikleriyle
+işlem hattının çıktısıdır ve [aşamalar yalnızca ne kadar veri tükettikleriyle
 değil, *ne işe yaradıklarıyla* birbirinden ayrılır]{.hl}.
 
 :::: {.anlp-fig}
@@ -183,17 +262,16 @@ kullanıldı [@ouyang2022training].
 
 [Ön eğitimin gördüğü token sayısı, denetimli fine-tuning'in (denetimli ince
 ayar; supervised fine-tuning, SFT) gördüğü *prompt* token sayısının kabaca
-58.000 katı.]{.hl} Bu büyüklük mertebesi, pipeline
+58.000 katı.]{.hl} Bu büyüklük mertebesi, işlem hattı
 hakkındaki en yararlı tek bilgidir, çünkü aksi hâlde şaşırtıcı bulacağınız bir
 örüntüyü açıklar: bir fine-tuning, bir modelin *nasıl* cevap verdiğini çoğu
 zaman güçlü biçimde değiştirir, *ne bildiğini* ise genellikle daha sınırlı
 etkiler. Olgular sonradan da öğretilebilir; @sec-egitim-sonrasi bu iki etkiyi de ölçüyor.
 Mesele şu: üç yüz milyara karşı birkaç milyon token, bir dünya görüşü
-yüklemenin yeri değildir; olguları güncel tutmanın daha kolay yolu da
+yüklemenin yeri değildir. Olguları güncel tutmanın daha kolay yolu da
 genellikle erişimdir (retrieval, @sec-erisim). Bilginin büyük kısmı 1. aşamada
-yüklendi. 2. ve 3. aşamalar, bir benzetmeyle, bir kat boyaya yakın —
-başkasının on milyonlarca dolar harcayarak inşa ettiği bir binaya usta
-ellerin sürdüğü, önemli bir kat boya.
+yüklendi. 2. ve 3. aşamalar ise bu bilginin nasıl kullanılacağını, yani
+cevabın biçimini ve üslubunu ayarlıyor.
 
 ::: {.column-margin}
 *Ön eğitim* adı tarihin bir cilvesidir. Aşamanın gerçekten hazırlık niteliği
@@ -224,8 +302,8 @@ dâhil.
 
 Talimat verisi bir dili öğretmek için fazlasıyla küçük. Beş milyon token
 kabaca kırk romana denk. Sıfırdan başlatılmış bir modelin kırk romandan bir
-asistanın İngilizce sözdizimine hâkimiyetine — Python semantiğini ve Anadolu
-coğrafyasını bir yana bırakın — ulaşmasını beklemeyiz. Bir model bu büyüklükte
+asistanın İngilizce sözdizimine hâkimiyetine ulaşmasını beklemeyiz; Python
+semantiği ve Anadolu coğrafyası ise hiç söz konusu olamaz. Bir model bu büyüklükte
 bir derlemden elbette *bir şeyler* öğrenir; ama oradan geniş ve genel bir
 yetkinlik edinmesi beklenmez. Üstelik milyarlarca parametreli bir modelin bu
 veriyi büyük ölçüde ezberleme riski yüksek.
@@ -255,7 +333,7 @@ tablodan hemen sonra dönüyoruz.
 **O resim çizildikten sonra dördüncü bir aşama geldi.** 2024 sonundan beri
 akıl yürütme için eğitilen modellere, doğrulanabilir ödüllerle büyük ölçekli
 bir pekiştirmeli öğrenme aşaması ekleniyor: cevabı kontrol edilebilen
-matematik, testi geçen kod. Bu aşama "üstüne bir kat boya" tarifine uymuyor.
+matematik, testi geçen kod. Bu aşama "yalnızca biçimi ayarlar" tarifine uymuyor.
 Token sayıları küçük kalıyor ama *hesabı* küçük kalmıyor: rollout'lar (modelin
 denemek için ürettiği cevaplar) birer üretimdir ve üretim, RL'nin pahalı
 yarısıdır. Yukarıdaki 58.000 katlık oran
@@ -274,7 +352,10 @@ Sürekli değişen olgularda erişimin genellikle üstün gelmesinin sebebi bu.
 Derlemde az Türkçe varsa bir adaptörün üzerine bina edeceği az şey vardır;
 bunun sonucu ne kadar sınırladığını hedef görevde ölçmek gerekir.
 
-**Neye bakacağız.** Ön eğitimin ne ürettiği ve — daha yararlısı — neyi üretmediği. Sonra herhangi bir mimari sorusu gelmeden bütçeyi tüketen üç karar: metnin nereden geldiği, token'lara nasıl bölündüğü ve koşunun gerçekte neye mal olduğu. Seçebileceğiniz modellerin manzarasıyla ve bunlardan biri hakkındaki bir iddianın nasıl okunacağıyla bitiriyoruz.
+**Neye bakacağız.** Herhangi bir mimari sorusu gelmeden bütçeyi tüketen üç
+karar: metnin nereden geldiği, token'lara nasıl bölündüğü ve koşunun gerçekte
+neye mal olduğu. Sonra seçebileceğiniz modellerin manzarasına ve bir model
+hakkındaki iddianın nasıl okunacağına geçiyoruz.
 
 ## Veri nereden geliyor {#sec-on-egitim-veri}
 
@@ -297,8 +378,8 @@ yüzlerce terabaytlık ham HTTP cevabı mertebesinde.
 :::
 
 İki dosya biçimi önemli ve aralarında seçim yapmak ilk gerçek karar. WARC
-dosyaları taranan sayfanın ham cevabını — HTML'in tamamını ve istek
-üstverisini — tutar. WET dosyaları ise Common Crawl'ın HTML'den kendi çıkardığı
+dosyaları taranan sayfanın ham cevabını (HTML'in tamamını ve istek
+üstverisini) tutar. WET dosyaları ise Common Crawl'ın HTML'den kendi çıkardığı
 düz metni tutar; onu kullanmak ayrı bir metin çıkarma adımını ve bunun hesabını
 kurtarır. FineWeb, WARC'ı kullanıp metni kendisi
 `trafilatura` ile çıkardı ve sebebini açıkça söylüyor: WET dosyaları "fazla
@@ -306,15 +387,15 @@ miktarda kalıp metin ve menü metni barındırıyordu" [@penedo2024fineweb].
 Gezinti çubukları, çerez uyarıları ve alt bilgi bağlantıları da metindir ve
 sonraki token amacı bunları tahmin etmeyi seve seve öğrenir.
 
-Burada, pipeline'ın tamamı boyunca tekrarlanan bir örüntüyle ilk kez
+Burada, işlem hattının tamamı boyunca tekrarlanan bir örüntüyle ilk kez
 karşılaşıyoruz: *modelin size verisinin kötü olduğunu söyleyecek bir yolu
 yoktur.* Model, kendisine verilen kaybı küçültür; sonraki token kaybı çerez
 bildirimini aradığınız bilgiden ayırt etmez. Derlemde çerez bildirimleri çok
-yer tutuyorsa eğitim bütçesinin bir kısmı onları modellemeye gider — diyelim
-ki ulaşılabilir kayıp düşüşünün onda biri oradaysa, model çerez
-bildirimlerinde iyileşir. Bu payın gerçekte ne olduğunu veride ölçmek gerekir.
+yer tutuyorsa eğitim bütçesinin bir kısmı onları modellemeye gider. Diyelim
+ki ulaşılabilir kayıp düşüşünün onda biri oradaysa, modelin iyileşmesinin
+onda biri çerez bildirimlerinde gerçekleşir. Bu payın gerçekte ne olduğunu veride ölçmek gerekir.
 
-### Huni
+### Filtre hunisi: her adımda ne kalıyor
 
 Sağ kalan şey aşağıda; her aşamada FineWeb'in yayımladığı token sayılarıyla.
 Yandaki küresel tekilleştirme kolu, ana işlem hattının bir sonraki adımı değil,
@@ -336,7 +417,7 @@ karşılaştırma için denenmiş alternatif bir yol.
 
   <rect x="150" y="22" width="330" height="40" rx="8" class="box"/>
   <text x="315" y="40" class="t-sm t-mid t-b">96 Common Crawl anlık görüntüsü</text>
-  <text x="315" y="54" class="t-xs t-mid t-muted">ham HTML — her biri yüzlerce terabayt</text>
+  <text x="315" y="54" class="t-xs t-mid t-muted">ham HTML, her biri yüzlerce terabayt</text>
 
   <line x1="315" y1="62" x2="315" y2="82" class="ln" marker-end="url(#fun-a)"/>
   <text x="496" y="78" class="t-xs t-muted">WARC'tan trafilatura; ücretsiz WET değil</text>
@@ -356,14 +437,14 @@ karşılaştırma için denenmiş alternatif bir yol.
   <text x="454" y="206" class="t-xs t-muted">kalan özel filtreler, PII maskeleme</text>
 
   <rect x="216" y="214" width="198" height="40" rx="8" class="box-accent"/>
-  <text x="315" y="232" class="t-sm t-mid t-b">15T token — FineWeb</text>
+  <text x="315" y="232" class="t-sm t-mid t-b">15T token: FineWeb</text>
   <text x="315" y="246" class="t-xs t-mid t-muted">yayımlanan veri kümesi</text>
 
   <line x1="315" y1="254" x2="315" y2="274" class="ln" marker-end="url(#fun-a)"/>
   <text x="430" y="270" class="t-xs t-muted">sınıflandırıcı: bu eğitici mi?  (6.000 H100-saat)</text>
 
   <rect x="248" y="278" width="134" height="40" rx="8" class="box-accent"/>
-  <text x="315" y="296" class="t-sm t-mid t-b">1,3T — FineWeb-Edu</text>
+  <text x="315" y="296" class="t-sm t-mid t-b">1,3T: FineWeb-Edu</text>
   <text x="315" y="310" class="t-xs t-mid t-muted">yüksek puanlı alt küme</text>
 
   <path d="M168,106 L96,106 L96,166" class="ln-rose ln-dash" fill="none" marker-end="url(#fun-r)"/>
@@ -374,7 +455,7 @@ karşılaştırma için denenmiş alternatif bir yol.
   <text x="96" y="250" class="t-xs t-mid t-rose t-b">ve modeller daha kötü çıktı</text>
 
   <text x="382" y="352" class="t-xs t-mid t-muted">Her ok, birinin bir eğitim koşusuyla gerekçelendirmek zorunda kaldığı bir karar.</text>
-  <text x="382" y="370" class="t-xs t-mid t-muted">Yayımlanan şey, ilk filtrelerden sağ çıkanın kabaca %40'ı — ve onu kabaca dokuzda bire</text>
+  <text x="382" y="370" class="t-xs t-mid t-muted">Yayımlanan şey, ilk filtrelerden sağ çıkanın kabaca %40'ı. Onu kabaca dokuzda bire</text>
   <text x="382" y="386" class="t-xs t-mid t-muted">indirecek olan daha agresif yol, sonucu ölçülebilir biçimde kötüleştirdi.</text>
 </svg>
 ```
@@ -410,7 +491,7 @@ ezberliyor ve hedef görevlerde de daha kötü değiller [@lee2022deduplicating]
 Ezberleme varsayımsal bir şey değil: doğru prompt verildiğinde büyük bir
 model, kişisel bilgiler dâhil, eğitim verisinden uzun pasajları kelimesi
 kelimesine dökebiliyor [@carlini2021extracting]. Kopyalar bunu mekanik bir
-sebeple kötüleştiriyor — yüz kez geçen bir pasaj, gradyanın modeli yeniden
+sebeple kötüleştiriyor: yüz kez geçen bir pasaj, gradyanın modeli yeniden
 üretmesi için yüz kez ödüllendirdiği bir pasajdır. Tablodaki MinHash, belgelerin
 n-gram kümelerinden kısa "imzalar" çıkarıp yakın kopyaları her çifti tek tek
 karşılaştırmadan bulan yöntemdir; mekanizması @sec-yakin-kopyalar'te.
@@ -419,11 +500,41 @@ karşılaştırmadan bulan yöntemdir; mekanizması @sec-yakin-kopyalar'te.
 sınıflandırıcıda 0,65 eşiği yalnızca dili *tespit* etmez, derlemi
 *tanımlar*. Diller arası geçiş yapan metin, Türkçeye özgü harfleri ASCII karşılıklarıyla yazılmış Türkçe (*cok guzel*), ağır lehçe özellikleri taşıyan İngilizce: hepsi daha düşük puan almaya yatkın ve bir kısmı eşiğin altında kalıp elenir. Hangi oranda elendiklerini bir örneklem üzerinde ölçmek gerekir.
 Bir model sonradan dilin bir çeşidinde zayıf çıktığında, sorun genellikle
-tam burada başlamıştır — sessizce, daha kimse bir şey eğitmeden aylar önce.
+tam burada başlamıştır: sessizce ve daha kimse bir şey eğitmeden aylar önce.
+
+### Türkçe bir ürün sayfasının yolculuğu
+
+Tabloyu tek bir sayfayla izleyelim. Aşağıdaki sayfa uydurma ama tipik bir
+temsilî örnek: Türkçe bir e-ticaret sitesinde bir çaydanlığın ürün sayfası.
+Ham HTML'de üst menü, çerez uyarısı, “Sepete ekle” düğmesi, iki paragraflık
+ürün açıklaması, üç müşteri yorumu ve alt bilgi bağlantıları var.
+
+1. **URL kara listesi.** Site listede yok; sayfa geçer.
+2. **Metin çıkarma.** `trafilatura` menüyü, çerez uyarısını ve alt bilgiyi
+   büyük ölçüde atar. Geriye ürün açıklaması ve yorumlar kalır. Kısa yorumların
+   bir kısmı kalıp metin sanılıp kaybolabilir.
+3. **Dil filtresi.** FineWeb'in fastText adımı yalnızca İngilizceyi tutar.
+   Sayfa ne kadar iyi yazılmış olursa olsun burada elenir. Türkçe bir derlem
+   için bu adımda Türkçe etiketli sayfaları tutan, Türkçeye göre ayarlanmış
+   ayrı bir eşik gerekir.
+4. **Tekrar ve kalite kuralları.** Açıklama düzgün cümlelerden oluşuyorsa
+   geçer. Aynı “Ücretsiz kargo! Hemen al!” satırı sayfada onlarca kez
+   tekrarlanıyorsa takılır.
+5. **Tekilleştirme.** Aynı üretici açıklamasını kopyalayan başka satıcı
+   sayfaları yakın kopya olarak yakalanır; tek nüshası kalır.
+6. **Kişisel bilgi.** Bir yorumdaki e-posta adresi maskelenir.
+
+Bu yolculuk, FineWeb'in yayımladığı 15 trilyon token'ın neden İngilizce
+olduğunu da açıklıyor: Türkçe sayfa üçüncü adımı hiç geçmiyor. Aynı ekip
+sonradan hattın her dile göre otomatik olarak ayarlanabilen bir sürümünü
+kurdu ve binden fazla dili kapsayan FineWeb2'yi yayımladı. Türkçe de orada
+ayrı bir alt küme olarak yer alıyor [@penedo2025fineweb2]. Bir Türkçe derlemin
+kalitesini sorarken ilk bakılacak yer, dil tespitinin hangi eşikle yapıldığı
+ve atılan sayfalardan bir örneklemin elle okunup okunmadığıdır.
 
 ### Tekilleştirme sürprizi
 
-Şimdi veri pipeline'ları hakkında akla ilk geleni sınayan bir sonuç.
+Sıradaki sonuç, veri hatları hakkında akla ilk gelen beklentiyi sınıyor.
 
 [Tekilleştirmenin](#gloss-deduplication){#term-deduplication .term-ref}
 (deduplication) apaçık bir ayar düğmesi var: kopyaları ne kadar geniş bir alanda arıyorsunuz? Tek bir
@@ -437,13 +548,13 @@ arasında aramak daha kapsamlıdır; akla ilk gelen beklenti, daha iyi olması.
 FineWeb bunu denedi. Bu iki strateji, aynı başlangıç noktasından
 ayrılan alternatif yollardır. Temel filtrelenmiş metnin ~36 trilyon token'ı
 üzerinde çalıştırıldığında anlık görüntü içi tekilleştirme geriye
-**20 trilyon**, küresel tekilleştirme ise **4 trilyon** token bırakıyor —
+**20 trilyon**, küresel tekilleştirme ise **4 trilyon** token bırakıyor:
 beşte biri kadar ve girenin kabaca dokuzda biri. Küresel tekilleştirme en çok
 da en eski anlık görüntüleri etkiledi; onlardan "özgün temel filtrelenmiş
 verinin %90'ı kadarını" kaldırdı, çünkü bu görüntüler sonraki 95
 taramanın hepsiyle karşılaştırılarak tekilleştirildi [@penedo2024fineweb].
 
-Sonra kontrol ettiler; çoğu pipeline'ın atladığı kısım da bu. 2013-48 anlık
+Sonra kontrol ettiler; çoğu işlem hattının atladığı kısım da bu. 2013-48 anlık
 görüntüsünü tek başına alıp iki *havuz* kurdular: küresel tekilleştirmenin
 **tuttuğu** ~31 milyar token ve **attığı** ~460 milyardan yeniden
 tekilleştirilmiş 171 milyar token. Sonra her havuzdan alınan birer örneklem
@@ -454,7 +565,7 @@ havuz kaybetti.
 
 Sonucu anlamlı kılan şey o eşit bütçe ayrıntısı. Modellerden biri diğerinden
 daha çok token görseydi, karşılaştırma veri *kalitesini* değil veri *miktarını*
-ölçmüş olurdu — ki asıl iddia kalite hakkında.
+ölçmüş olurdu; oysa asıl iddia kalite hakkında.
 
 Belgeleri elle okuduktan sonra yaptıkları açıklama ezberlemeye değer:
 agresif küresel tekilleştirmeden sağ çıkan veri "başlangıçta atılan veriye
@@ -464,7 +575,7 @@ kötü biçimlendirilmiş metin içeriyor" [@penedo2024fineweb].
 ::: {.callout-important appearance="simple" icon="false"}
 **Bu neden oluyor ve neden sizin de başınıza gelecek.** Mekanizmayı doğru
 anlamakta fayda var, çünkü akla ilk gelen açıklama yanlış. Tekilleştirme iyi
-yazıyı atmıyor — her şeyin bir nüshasını tutuyor. Önemli olan *hangi* nüshayı
+yazıyı atmıyor; her şeyin bir nüshasını tutuyor. Önemli olan *hangi* nüshayı
 tuttuğu. FineWeb tekilleştirmeyi en yeni anlık görüntüden başlayıp geriye
 doğru, yinelemeli biçimde yaptı; yani sonraki bir taramada da görünen her
 belge eski taramalardan silindi. İyi yazı ise tam da alıntılanan, yeniden
@@ -480,7 +591,7 @@ tekilleştirilen taramadaki düşük kaliteli veriyi yukarı örnekliyor; bu da
 tutulan verinin atılan veriye kıyasla daha kötü performans göstermesine yol
 açıyor"]{.hl} [@penedo2024fineweb].
 
-Genel ders şu: bir vekil ölçüt — burada kopyalanma — gerçekte istediğiniz bir
+Genel ders şu: bir vekil ölçüt (burada kopyalanma) gerçekte istediğiniz bir
 şeyin yerine geçiyordu ve belli bir sertlikten sonra ters etki yapmaya
 başladı. FineWeb ekibi bunu masa başında değil, iki model eğitip karşılaştırarak
 yakaladı; mekanizmaya dair açıklamaları da sağ kalan belgelerin bileşimine
@@ -555,7 +666,7 @@ Llama 3'ün ön eğitimi kendi içinde üç aşamalı ve oranlar şaşırtıcı
    yani her seferinde ikiye katlanıyor. Baştaki küçük batch'ler kararlılık,
    sonraki büyük batch'ler verimlilik sağlıyor.
 2. **Uzun bağlam ön eğitimi.** Bağlam penceresi altı aşamada 8K'dan 128K'ya
-   çıkarılıyor; kabaca 800 milyar token kullanılıyor — koşunun yaklaşık %5'i
+   çıkarılıyor; kabaca 800 milyar token kullanılıyor. Koşunun yaklaşık %5'i
    yalnızca daha uzun bir pencereyi kullanmayı öğrenmeye harcanıyor.
 3. **Tavlama.** **Son 40 milyon token** boyunca öğrenme oranı doğrusal olarak
    sıfıra indiriliyor ve bu sırada veri karışımı da çok yüksek kaliteli
@@ -666,16 +777,27 @@ kelimeden küçüktür. @sec-transformerlar boyunca "token" dediğimiz şey buyd
 orada token'ın nereden geldiğini sormamıştık.
 
 Bu kısım o soruyu cevaplıyor. Önce BPE'yi küçük bir derlemde adım adım
-kuracağız. Sonra başlangıç alfabesinin karakter mi bayt mı olduğunun neyi
-değiştirdiğine ve aynı tokenizer'ın Türkçe bir metni İngilizce karşılığından
-neden daha fazla token'a böldüğüne bakacağız. BERT'in kullandığı WordPiece ile
-T5'in kullandığı Unigram LM aynı fikrin iki akrabası; onları kısmın sonundaki
-"Derinleşme" kutularında çalıştırıyor, modellerle birlikte ise
+kuracağız; aynı kodu bir de Türkçe dört kelimeyle çalıştıracağız. Sonra
+başlangıç alfabesinin karakter mi bayt mı olduğunun neyi değiştirdiğine ve
+aynı tokenizer'ın Türkçe bir metni İngilizce karşılığından neden daha fazla
+token'a böldüğüne bakacağız. BERT'in kullandığı WordPiece ile T5'in kullandığı
+Unigram LM aynı fikrin iki akrabası. Onları kısmın sonundaki “İleri ayrıntı”
+kutularında çalıştırıyor, modellerle birlikte ise
 @sec-tokenizer-algoritmalari içinde karşılaştırıyoruz. Bir sonraki kısım
 (@sec-tokenizer-butcesi) aynı kararı ön eğitim ölçeğinde bir bütçe kalemi
 olarak fiyatlandırıyor.
 
-### Alt kelimeler: kazanan uzlaşma {#sec-metin-veri-bpe}
+::: {.callout-tip appearance="simple" icon="false"}
+**Bu kısmı defterle birlikte okuyun.** Buradaki her kod bloğu
+[eşlik eden Türkçe defterde](https://github.com/bbardakk/uygulamali-dogal-dil-isleme-notebooks/blob/main/tr/chapters/08-on-egitim/08-on-egitim.ipynb)
+aynı sırayla yer alıyor. Defter önce Python ve kütüphane sürümlerini
+kaydeder, sonra her çıktıyı kitaptakiyle karşılaştırır ve fark varsa
+bildirir. GPU gerekmez; tokenizer sözlük dosyaları ilk çalıştırmada indirilir
+ve önbelleğe alınır. Türkçe BPE çalıştırması ile açılıştaki cümle sayımı bu
+revizyonda eklendi; defterde henüz hücresi yok.
+:::
+
+### BPE: en sık komşu çifti birleştirmek {#sec-metin-veri-bpe}
 
 ::: {#gloss-byte-pair-encoding .column-margin .term-gloss}
 **byte-pair encoding (BPE)** — alt kelime sözlüğünü eğitim verisinden öğrenmenin
@@ -723,6 +845,10 @@ sayıyor ve en sık çifti yeni bir sembolde birleştiriyoruz. Ardından sayıml
 yenileyip işlemi tekrarlıyoruz. Aşağıdaki kod on birleştirme yapıyor. Eşit
 sıklıktaki çiftlerden hangisinin önce seçileceği kullanılan uygulamaya
 bağlıdır; buradaki kod ilk karşılaştığı çifti seçer.
+
+**Çalıştırmadan önce tahmin edin.** Derlemde `newest` 6 kez, `widest` 3 kez
+geçiyor ve ikisi de aynı üç harfle bitiyor. İlk birleştirme hangi iki harf
+olur, kaç kez görülmüş olur?
 
 ```python
 from collections import Counter
@@ -812,15 +938,81 @@ ve öğrenilmiş birleşimlerinden oluşturulabilir.** `slow` örneğindeki `s` 
 bazı parçalar tek karakter olarak kalabilir. Daha küçük parçalar kullanılması
 token sayısını artırabilir.
 
+#### Aynı kod, Türkçe dört kelime
+
+İngilizce derlem, BPE'yi alt kelime birimleri için öneren makaleden geliyor
+[@sennrich2016neural]. Aynı fonksiyonları Türkçe dört kelimeyle çalıştıralım.
+Derlemin iskeletini bilerek aynı tuttuk: dört kelime ve aynı sıklıklar (5, 2,
+6, 3). `evler` ile `eller` aynı `-ler` ekini, `gölde` ile `evde` aynı `-de`
+ekini taşıyor; `ev` kökü iki kelimede geçiyor.
+
+**Çalıştırmadan önce tahmin edin.** Önce hangisi birleşir: `ev` kökü mü,
+`ler` eki mi, `de` eki mi? Derlemde hiç geçmeyen `ellerde` nasıl bölünür?
+
+```python
+tr_corpus = {"evler": 5, "eller": 2, "gölde": 6, "evde": 3}
+tr_words = {tuple(w) + ("</w>",): n for w, n in tr_corpus.items()}
+
+print("first step, most frequent pairs:", pair_counts(tr_words).most_common(3))
+tr_merges = []
+for step in range(1, 11):
+    best, count = pair_counts(tr_words).most_common(1)[0]
+    tr_merges.append(best)
+    tr_words = merge(tr_words, best)
+    print(f"merge {step:>2}: {best[0]!r} + {best[1]!r} -> "
+          f"{best[0] + best[1]!r}  (seen {count} times)")
+print()
+for w in ["evlerde", "göllerde", "ellerde"]:      # üçü de derlemde yok
+    print(f"{w:<9} -> {' '.join(apply_merges(w, tr_merges))}")
+```
+
+```text
+first step, most frequent pairs: [(('d', 'e'), 9), (('e', '</w>'), 9), (('e', 'v'), 8)]
+merge  1: 'd' + 'e' -> 'de'  (seen 9 times)
+merge  2: 'de' + '</w>' -> 'de</w>'  (seen 9 times)
+merge  3: 'e' + 'v' -> 'ev'  (seen 8 times)
+merge  4: 'l' + 'e' -> 'le'  (seen 7 times)
+merge  5: 'le' + 'r' -> 'ler'  (seen 7 times)
+merge  6: 'ler' + '</w>' -> 'ler</w>'  (seen 7 times)
+merge  7: 'g' + 'ö' -> 'gö'  (seen 6 times)
+merge  8: 'gö' + 'l' -> 'göl'  (seen 6 times)
+merge  9: 'göl' + 'de</w>' -> 'gölde</w>'  (seen 6 times)
+merge 10: 'ev' + 'ler</w>' -> 'evler</w>'  (seen 5 times)
+
+evlerde   -> ev ler de</w>
+göllerde  -> göl ler de</w>
+ellerde   -> e l ler de</w>
+```
+
+Çıktıda dört şey okunuyor:
+
+- **İlk adımda bir eşitlik var.** `('d', 'e')` ve `('e', '</w>')` çiftleri
+  9'ar kez geçiyor. `most_common(1)` eşitlikte ilk sayılan çifti verdiği için
+  `de` kazanıyor. Derlemin sırası değişseydi ilk birleştirme `e</w>` olabilirdi.
+  Gerçek kütüphaneler de eşitlikleri kendi kurallarıyla bozar; aynı derlemden
+  iki uygulamanın farklı birleştirme listesi çıkarması bu yüzden şaşırtıcı
+  değildir.
+- **Ekler kökten önce birleşti.** `de` dokuz, `ev` sekiz, `ler` yedi kez
+  sayıldı. Bir ek birden çok köke eklendiği için sayımda tek bir kökün önüne
+  geçebilir. Türkçe gibi eklemeli bir dilde sık eklerin erken birleşmesi
+  bundandır.
+- **Görülmemiş kelimeler öğrenilmiş parçalarla yazıldı.** `evlerde` ve
+  `göllerde` derlemde yok; ikisi de bir kök, `ler` ve `de</w>` olarak bölündü.
+- **Parçalar biçimbirimlerle her zaman örtüşmez.** `ellerde`
+  `e l ler de</w>` oldu: `el` kökü öğrenilmedi, çünkü `eller` derlemde yalnız
+  iki kez geçiyor ve on birleştirmenin hiçbiri `e` ile `l`'yi seçmedi.
+  [BPE'nin parçalarını dilbilgisi değil sıklık belirler.]{.hl}
+
 Buradaki koşula dikkat edin: yeni kelimenin her *karakteri*, birleştirmelerin
-öğrenildiği alfabede bulunmalı. Bizim alfabemiz yalnızca dört İngilizce
-kelimenin harflerinden oluşuyor. `ç` gibi, o alfabede olmayan bir harf gelirse
-ne olur? Şeklin ardından @sec-metin-veri-baytlar bunu ele alıyor.
+öğrenildiği alfabede bulunmalı. İngilizce örneğin alfabesi yalnızca dört
+kelimenin harflerinden oluşuyor; Türkçe örneğinkinde de `ç` yok. `ç` gibi, o
+alfabede olmayan bir harf gelirse ne olur? Şeklin ve etkileşimli aracın
+ardından @sec-metin-veri-baytlar bunu ele alıyor.
 
 :::: {.anlp-fig}
 ```{=html}
 <div class="fig-title">Byte-pair encoding ne öğreniyor ve onu nasıl kullanıyor</div>
-<svg viewBox="0 0 760 330" role="img" aria-label="Byte-pair encoding; üstte eğitim, altta çıkarım. Dört kelimelik bir derlem, önce es, sonra est, sonra est-kelime-sonu birimlerini kuran üç birleştirme adımını besliyor; her biri dokuz kez görülmüş, ardından yedi birleştirme daha geliyor. Altta, görülmemiş lowest kelimesi aynı birleştirmeler tekrar oynatılarak bilinen iki birime, low ve est, bölünüyor.">
+<svg viewBox="0 0 760 356" role="img" aria-label="Byte-pair encoding; üstte eğitim, altta çıkarım. Dört kelimelik Türkçe bir derlem (evler beş kez, eller iki kez, gölde altı kez, evde üç kez) birleştirme adımlarını besliyor. Birinci ve ikinci birleştirme d ile e'yi, sonra de ile kelime sonu işaretini birleştirip de-kelime-sonu birimini kuruyor; ikisi de dokuz kez görülmüş. Üçüncü birleştirme e ile v'yi birleştirip ev kökünü kuruyor, sekiz kez görülmüş. Dördüncü ile altıncı arasındaki birleştirmeler le, ler ve ler-kelime-sonu birimlerini kuruyor, yedi kez görülmüş. Ardından dört birleştirme daha geliyor. Altta, derlemde olmayan evlerde kelimesi aynı birleştirmeler sırayla uygulanarak ev, ler ve de-kelime-sonu birimlerine bölünüyor. Yine derlemde olmayan ellerde ise e, l, ler ve de-kelime-sonu olarak bölünüyor; el kökü öğrenilmemiş, çünkü eller derlemde yalnızca iki kez geçiyor.">
   <defs>
     <marker id="bpe-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="head"/>
@@ -832,162 +1024,258 @@ ne olur? Şeklin ardından @sec-metin-veri-baytlar bunu ele alıyor.
 
   <text x="8" y="18" class="t-xs t-muted t-b">EĞİTİM · ÇİFTLERİ SAY, KAZANANI BİRLEŞTİR, TEKRARLA</text>
 
-  <!-- corpus column -->
+  <!-- derlem -->
   <rect x="8" y="30" width="118" height="120" rx="9" class="box"/>
   <text x="18" y="50" class="t-xs t-muted t-b">DERLEM</text>
-  <text x="18" y="70"  class="t-sm t-mono">low     ×5</text>
-  <text x="18" y="90"  class="t-sm t-mono">lower   ×2</text>
-  <text x="18" y="110" class="t-sm t-mono">newest  ×6</text>
-  <text x="18" y="130" class="t-sm t-mono">widest  ×3</text>
+  <text x="18" y="70"  class="t-sm t-mono">evler   ×5</text>
+  <text x="18" y="90"  class="t-sm t-mono">eller   ×2</text>
+  <text x="18" y="110" class="t-sm t-mono">gölde   ×6</text>
+  <text x="18" y="130" class="t-sm t-mono">evde    ×3</text>
 
   <path d="M126,90 H156" class="ln" marker-end="url(#bpe-a)"/>
 
-  <!-- merge steps -->
+  <!-- birleştirme adımları -->
   <rect x="160" y="30" width="132" height="120" rx="9" class="box-accent"/>
-  <text x="170" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 1</text>
-  <text x="226" y="82" class="t-sm t-mono t-mid">e + s</text>
-  <text x="226" y="104" class="t-sm t-mono t-mid t-accent">es</text>
-  <text x="226" y="130" class="t-xs t-muted t-mid">9 kez görüldü</text>
+  <text x="170" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 1–2</text>
+  <text x="226" y="76" class="t-sm t-mono t-mid">d + e</text>
+  <text x="226" y="94" class="t-sm t-mono t-mid">de + &lt;/w&gt;</text>
+  <text x="226" y="116" class="t-sm t-mono t-mid t-accent t-b">de&lt;/w&gt;</text>
+  <text x="226" y="138" class="t-xs t-muted t-mid">ikisi de 9 kez</text>
 
   <path d="M292,90 H322" class="ln" marker-end="url(#bpe-a)"/>
 
   <rect x="326" y="30" width="132" height="120" rx="9" class="box-accent"/>
-  <text x="336" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 2</text>
-  <text x="392" y="82" class="t-sm t-mono t-mid">es + t</text>
-  <text x="392" y="104" class="t-sm t-mono t-mid t-accent">est</text>
-  <text x="392" y="130" class="t-xs t-muted t-mid">9 kez görüldü</text>
+  <text x="336" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 3</text>
+  <text x="392" y="85" class="t-sm t-mono t-mid">e + v</text>
+  <text x="392" y="110" class="t-sm t-mono t-mid t-accent t-b">ev</text>
+  <text x="392" y="138" class="t-xs t-muted t-mid">8 kez görüldü</text>
 
   <path d="M458,90 H488" class="ln" marker-end="url(#bpe-a)"/>
 
   <rect x="492" y="30" width="132" height="120" rx="9" class="box-accent"/>
-  <text x="502" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 3</text>
-  <text x="558" y="82" class="t-sm t-mono t-mid">est + &lt;/w&gt;</text>
-  <text x="558" y="104" class="t-sm t-mono t-mid t-accent">est&lt;/w&gt;</text>
-  <text x="558" y="130" class="t-xs t-muted t-mid">9 kez görüldü</text>
+  <text x="502" y="50" class="t-xs t-accent t-b">BİRLEŞTİRME 4–6</text>
+  <text x="558" y="76" class="t-sm t-mono t-mid">l + e → le</text>
+  <text x="558" y="94" class="t-sm t-mono t-mid">le + r → ler</text>
+  <text x="558" y="116" class="t-sm t-mono t-mid t-accent t-b">ler&lt;/w&gt;</text>
+  <text x="558" y="138" class="t-xs t-muted t-mid">üçü de 7 kez</text>
 
   <path d="M624,90 H654" class="ln ln-dash" marker-end="url(#bpe-a)"/>
-  <text x="660" y="86" class="t-sm t-muted">7 birleş-</text>
+  <text x="660" y="86" class="t-sm t-muted">4 birleş-</text>
   <text x="660" y="102" class="t-sm t-muted">tirme daha</text>
 
-  <text x="8" y="184" class="t-xs t-muted t-b">EK HİÇBİR YERDEN VERİLMEDİ — SAYILARAK BULUNDU</text>
+  <text x="8" y="180" class="t-xs t-muted t-b">EKLER ELLE VERİLMEDİ; ÇİFTLER SAYILARAK BULUNDU</text>
 
-  <!-- inference -->
-  <text x="8" y="222" class="t-xs t-muted t-b">ÇIKARIM · BİRLEŞTİRMELERİ SIRAYLA TEKRAR OYNAT</text>
+  <!-- çıkarım -->
+  <text x="8" y="212" class="t-xs t-muted t-b">ÇIKARIM · BİRLEŞTİRMELERİ AYNI SIRAYLA UYGULA (İKİ KELİME DE DERLEMDE YOK)</text>
 
-  <rect x="8" y="234" width="150" height="40" rx="9" class="box-warm"/>
-  <text x="83" y="259" class="t-sm t-mono t-mid">lowest</text>
-  <text x="83" y="290" class="t-xs t-warm t-mid t-b">HİÇ GÖRÜLMEDİ</text>
+  <rect x="8" y="224" width="150" height="40" rx="9" class="box-warm"/>
+  <text x="83" y="249" class="t-sm t-mono t-mid">evlerde</text>
+  <path d="M158,244 H196" class="ln" marker-end="url(#bpe-b)"/>
+  <rect x="200" y="224" width="64" height="40" rx="9" class="chip"/>
+  <text x="232" y="249" class="t-sm t-mono t-mid">ev</text>
+  <rect x="272" y="224" width="64" height="40" rx="9" class="chip"/>
+  <text x="304" y="249" class="t-sm t-mono t-mid">ler</text>
+  <rect x="344" y="224" width="92" height="40" rx="9" class="chip"/>
+  <text x="390" y="249" class="t-sm t-mono t-mid">de&lt;/w&gt;</text>
+  <text x="452" y="240" class="t-sm t-muted">Üç öğrenilmiş birim. Parçalar burada</text>
+  <text x="452" y="257" class="t-sm t-muted">kök ve eklerle örtüşüyor.</text>
 
-  <path d="M158,254 H196" class="ln" marker-end="url(#bpe-b)"/>
+  <rect x="8" y="280" width="150" height="40" rx="9" class="box-warm"/>
+  <text x="83" y="305" class="t-sm t-mono t-mid">ellerde</text>
+  <path d="M158,300 H196" class="ln" marker-end="url(#bpe-b)"/>
+  <rect x="200" y="280" width="30" height="40" rx="9" class="chip"/>
+  <text x="215" y="305" class="t-sm t-mono t-mid">e</text>
+  <rect x="238" y="280" width="30" height="40" rx="9" class="chip"/>
+  <text x="253" y="305" class="t-sm t-mono t-mid">l</text>
+  <rect x="276" y="280" width="60" height="40" rx="9" class="chip"/>
+  <text x="306" y="305" class="t-sm t-mono t-mid">ler</text>
+  <rect x="344" y="280" width="92" height="40" rx="9" class="chip"/>
+  <text x="390" y="305" class="t-sm t-mono t-mid">de&lt;/w&gt;</text>
+  <text x="452" y="296" class="t-sm t-rose">el kökü öğrenilmedi: eller derlemde</text>
+  <text x="452" y="313" class="t-sm t-rose">yalnız 2 kez geçiyor.</text>
 
-  <rect x="200" y="234" width="90" height="40" rx="9" class="chip"/>
-  <text x="245" y="259" class="t-sm t-mono t-mid">low</text>
-  <rect x="298" y="234" width="110" height="40" rx="9" class="chip"/>
-  <text x="353" y="259" class="t-sm t-mono t-mid">est&lt;/w&gt;</text>
-
-  <text x="424" y="250" class="t-sm t-muted">Birleştirmelerin zaten kurduğu iki birim.</text>
-  <text x="424" y="267" class="t-sm t-muted">Sözlük dışı token yok — en kötü durumda</text>
-  <text x="424" y="284" class="t-sm t-muted">tek tek karakterlere bölünür (alfabe kapsıyorsa).</text>
+  <text x="380" y="346" class="t-xs t-mid t-muted">Alfabe kapsadığı sürece sözlük dışı token yok; en kötü durumda kelime tek tek karakterlere bölünür.</text>
 </svg>
 ```
 
 ::: {.fig-cap}
-Eğitimde (üstte), sembol çiftlerinin sıklıkları sayılarak sıralı bir birleştirme
-listesi oluşturulur. Bu küçük derlemde ilk üç birleştirme, kelime sonu
-işaretini de içeren `est</w>` birimini oluşturuyor. Bu birim, örnekteki
-kelimelerin en üstünlük ekiyle örtüşüyor; ancak seçim dilbilgisel çözümlemeye
-değil, çiftlerin sıklığına dayanıyor. Çıkarımda (altta), öğrenilmiş liste yeni
-kelimeye uygulanıyor. Eğitim derleminde bulunmayan `lowest`, sözlükteki `low`
-ve `est</w>` birimlerine ayrılıyor [@sennrich2016neural].
+Eğitimde (üstte), sembol çiftlerinin sıklıkları sayılarak sıralı bir
+birleştirme listesi oluşturulur. Bu küçük Türkçe derlemde ilk iki birleştirme
+`-de` ekini kelime sonu işaretiyle birlikte kuruyor; `ev` kökü üçüncü sırada
+geliyor, çünkü ek iki ayrı kökle geçip daha sık sayılıyor. Çıkarımda (altta),
+öğrenilmiş liste yeni kelimeye aynı sırayla uygulanıyor. `evlerde` kök ve
+eklerle örtüşen üç parçaya ayrılıyor; `ellerde` ise `el` kökü öğrenilmediği
+için daha çok parçaya bölünüyor. Sayılar yukarıdaki Python çıktısından; yöntem
+@sennrich2016neural.
 :::
 ::::
 
+Aşağıdaki araç aynı algoritmayı tarayıcıda, adım adım çalıştırıyor.
+Kaydırıcı kaç birleştirmenin uygulanacağını seçer. Tablo, o adımda sayılan en
+sık beş çifti gösterir; kazanan vurguludur. Altta derlemin o adımdaki hâli ve
+test kelimenizin bölünüşü yer alır.
+
+**Araçla oynamadan önce tahmin edin.** Türkçe derlemde kaydırıcıyı 2'ye
+getirdiğinizde `evde` nasıl görünür? `ev` kaçıncı adımda tek parça olur?
+
 ::: {.anlp-widget}
 ```{=html}
-<div class="widget-title">Byte-pair encoding — bir kelime yazın, birleştirmelerin uygulanmasını izleyin</div>
+<div class="widget-title">Byte-pair encoding, adım adım: çiftleri say, kazananı birleştir, yeni kelimeye uygula</div>
+```
+
+```{ojs}
+//| echo: false
+viewof bpeCorpus = Inputs.radio(
+  new Map([
+    ["Türkçe mini derlem: evler ×5, eller ×2, gölde ×6, evde ×3", "tr"],
+    ["Sennrich'in İngilizce örneği: low ×5, lower ×2, newest ×6, widest ×3", "en"]
+  ]),
+  {label: "Derlem", value: "tr"}
+)
+```
+
+```{ojs}
+//| echo: false
+viewof bpeStep = Inputs.range([0, 10], {
+  label: "Uygulanan birleştirme sayısı",
+  step: 1,
+  value: 10
+})
 ```
 
 ```{ojs}
 //| echo: false
 viewof bpeWord = Inputs.text({
-  label: "Kelime",
-  value: "lowest",
-  placeholder: "deneyin: lowest, newer, slow, widest, snow",
+  label: "Test kelimesi",
+  value: bpeCorpus === "tr" ? "evlerde" : "lowest",
   width: 260
 })
 ```
 
 ```{ojs}
 //| echo: false
-// Bu kısmın başındaki birleştirme döngüsünün birebir çıktısı — küçük derlem
-// değişirse ikisini birlikte yeniden üretin.
-bpeMerges = [
-  ["e", "s"], ["es", "t"], ["est", "</w>"], ["l", "o"], ["lo", "w"],
-  ["n", "e"], ["ne", "w"], ["new", "est</w>"], ["low", "</w>"], ["w", "i"]
-]
+bpeCorpora = ({
+  tr: [["evler", 5], ["eller", 2], ["gölde", 6], ["evde", 3]],
+  en: [["low", 5], ["lower", 2], ["newest", 6], ["widest", 3]]
+})
 ```
 
 ```{ojs}
 //| echo: false
-bpeTrace = {
-  const raw = bpeWord || "";
-  const alphabet = new Set("deilnorstw");
-  const invalid = [...new Set([...raw].filter(c => !alphabet.has(c)))];
-
-  const trace = [];
-  trace.invalid = invalid;
-  if (!raw.length || invalid.length) return trace;
-
-  let symbols = [...raw, "</w>"];
-  trace.push({ step: 0, rule: "başlangıç (karakterler)", symbols: [...symbols] });
-  bpeMerges.forEach(([a, b], k) => {
+// Kitaptaki Python koduyla aynı kural: çiftler derlem sırasıyla sayılır,
+// eşit sayıda ilk karşılaşılan çift kazanır (Counter.most_common(1) gibi).
+bpeRun = {
+  const SEP = "\u0001";
+  const mergePair = (symbols, a, b) => {
     const out = [];
-    let i = 0, used = false;
+    let i = 0;
     while (i < symbols.length) {
       if (i < symbols.length - 1 && symbols[i] === a && symbols[i + 1] === b) {
-        out.push(a + b); i += 2; used = true;
+        out.push(a + b); i += 2;
       } else { out.push(symbols[i]); i += 1; }
     }
-    symbols = out;
-    if (used) trace.push({ step: k + 1, rule: `${a} + ${b}`, symbols: [...symbols] });
-  });
-  return trace;
+    return out;
+  };
+  let words = bpeCorpora[bpeCorpus].map(([w, n]) => ({ word: w, symbols: [...w, "</w>"], freq: n }));
+  const snapshots = [words.map(x => ({ ...x, symbols: [...x.symbols] }))];
+  const merges = [], tables = [];
+  for (let step = 0; step < 10; step++) {
+    const counts = new Map();
+    for (const { symbols, freq } of words) {
+      for (let i = 0; i < symbols.length - 1; i++) {
+        const key = symbols[i] + SEP + symbols[i + 1];
+        counts.set(key, (counts.get(key) || 0) + freq);
+      }
+    }
+    if (counts.size === 0) break;
+    let bestKey = null, bestCount = -1;
+    for (const [k, c] of counts) if (c > bestCount) { bestKey = k; bestCount = c; }
+    tables.push([...counts]
+      .map(([k, c], idx) => ({ pair: k.split(SEP), count: c, idx, win: k === bestKey }))
+      .sort((x, y) => y.count - x.count || x.idx - y.idx)
+      .slice(0, 5));
+    const [a, b] = bestKey.split(SEP);
+    merges.push({ a, b, count: bestCount });
+    words = words.map(x => ({ ...x, symbols: mergePair(x.symbols, a, b) }));
+    snapshots.push(words.map(x => ({ ...x, symbols: [...x.symbols] })));
+  }
+  const alphabet = new Set(bpeCorpora[bpeCorpus].flatMap(([w]) => [...w]));
+  return { merges, tables, snapshots, alphabet, mergePair };
 }
 ```
 
 ```{ojs}
 //| echo: false
-html`<div style="font-size:0.9rem;">
-  ${bpeTrace.invalid.length
-    ? html`<p style="color:var(--fig-warm);">
-        Bu girdide eğitim alfabesinde bulunmayan karakterler var:
-        <code>${bpeTrace.invalid.map(c => JSON.stringify(c)).join(", ")}</code>.
-        Girdi değiştirilmedi ve birleştirmeler uygulanmadı. Bu örnek yalnızca
-        dört kelimelik derlemde geçen şu küçük harfleri destekliyor:
-        <code>d, e, i, l, n, o, r, s, t, w</code>.</p>`
-    : bpeTrace.length === 0
-      ? html`<p style="color:var(--fig-muted);">Eğitim alfabesindeki harflerle bir kelime yazın.</p>`
-      : html`<div>
-        ${bpeTrace.map(t => html`<div style="display:flex; gap:0.8rem;
-             align-items:baseline; padding:0.22rem 0; border-bottom:1px solid var(--fig-border);">
-          <span style="min-width:9.5rem; color:var(--fig-muted); font-size:0.82rem;">
-            ${t.step === 0 ? t.rule : `birleştirme ${t.step}: ${t.rule}`}
-          </span>
-          <span>${t.symbols.map(s => html`<code style="background:var(--fig-chip);
-            border:1px solid var(--fig-border); border-radius:0.35em; padding:0.05em 0.35em;
-            margin-right:0.2em;">${s}</code>`)}</span>
-        </div>`)}
-        <p style="margin-top:0.7rem; color:var(--fig-muted);">
-          Sonuç: <b>${bpeTrace[bpeTrace.length - 1].symbols.length}</b> sembol
-          (tek başına kalan <code>&lt;/w&gt;</code> da sayılır; bu, küçük
-          örneğin sembol sayısıdır, gerçek bir modelin token sayısı değil).
-          Bu küçük derlemden 10 birleştirme öğrenildi. Büyük BPE sözlüklerinde
-          bu sayı çok daha yüksektir; GPT-2 tokenizer'ında 50.000 birleştirme vardır.
-        </p>
-      </div>`}
-</div>`
+bpeTest = {
+  const raw = (bpeWord || "").normalize("NFC");
+  const invalid = [...new Set([...raw].filter(c => !bpeRun.alphabet.has(c)))];
+  if (!raw.length || invalid.length) return { raw, invalid, symbols: [] };
+  let symbols = [...raw, "</w>"];
+  for (const { a, b } of bpeRun.merges.slice(0, bpeStep)) symbols = bpeRun.mergePair(symbols, a, b);
+  return { raw, invalid, symbols };
+}
+```
+
+```{ojs}
+//| echo: false
+{
+  const chip = (s, strong) => html`<code style="background:${strong ? "var(--fig-wash)" : "var(--fig-chip)"};
+    border:1px solid ${strong ? "var(--fig-accent)" : "var(--fig-border)"}; border-radius:0.35em;
+    padding:0.05em 0.35em; margin:0 0.2em 0.2em 0; display:inline-block;">${s}</code>`;
+  const s = bpeStep;
+  const table = s === 0 ? bpeRun.tables[0] : bpeRun.tables[s - 1];
+  const tableNote = s === 0
+    ? "Henüz birleştirme yok. İlk adımda sayılacak çiftler (kazanacak olan vurgulu):"
+    : `${s}. adımda sayılan en sık çiftler (kazanan vurgulu, birleştirildi):`;
+  const last = s === 0 ? null : bpeRun.merges[s - 1];
+  const learned = new Set(bpeRun.merges.slice(0, s).map(m => m.a + m.b));
+  const alpha = [...bpeRun.alphabet].sort((x, y) => x.localeCompare(y, "tr")).join(", ");
+  return html`<div style="font-size:0.9rem; line-height:1.5;">
+    <p style="margin:0 0 0.35rem 0; color:var(--fig-muted);">${tableNote}</p>
+    <table style="border-collapse:collapse; margin:0 0 0.9rem 0; font-variant-numeric:tabular-nums;">
+      <thead><tr>
+        <th style="text-align:left; padding:0.15rem 0.9rem 0.15rem 0; border-bottom:1px solid var(--fig-border);">çift</th>
+        <th style="text-align:right; padding:0.15rem 0; border-bottom:1px solid var(--fig-border);">kaç kez</th>
+      </tr></thead>
+      <tbody>${table.map(r => html`<tr style="${r.win ? "color:var(--fig-accent); font-weight:600;" : ""}">
+        <td style="padding:0.12rem 0.9rem 0.12rem 0;">${chip(r.pair[0], r.win)} + ${chip(r.pair[1], r.win)}</td>
+        <td style="text-align:right;">${r.count}</td>
+      </tr>`)}</tbody>
+    </table>
+    ${last ? html`<p style="margin:0 0 0.6rem 0;">Bu adımda birleşen: ${chip(last.a)} + ${chip(last.b)} → ${chip(last.a + last.b, true)}
+      <span style="color:var(--fig-muted);">(${last.count} kez)</span></p>` : ""}
+    <p style="margin:0 0 0.3rem 0; color:var(--fig-muted);">Derlem, ${s} birleştirmeden sonra:</p>
+    <div style="margin:0 0 0.9rem 0;">${bpeRun.snapshots[s].map(w => html`<div style="display:flex; gap:0.8rem; align-items:baseline;
+        padding:0.18rem 0; border-bottom:1px solid var(--fig-border);">
+      <span style="min-width:6.5rem; color:var(--fig-muted);">${w.word} ×${w.freq}</span>
+      <span>${w.symbols.map(t => chip(t, learned.has(t)))}</span>
+    </div>`)}</div>
+    <p style="margin:0 0 0.3rem 0; color:var(--fig-muted);">Test kelimesi, aynı ${s} birleştirme sırayla uygulanınca:</p>
+    ${bpeTest.invalid.length
+      ? html`<p style="color:var(--fig-warm); margin:0;">
+          Bu girdide derlemin alfabesinde olmayan karakterler var:
+          <code>${bpeTest.invalid.map(c => JSON.stringify(c)).join(", ")}</code>.
+          Bu küçük örnek yalnızca derlemde geçen şu küçük harfleri tanıyor: <code>${alpha}</code>.
+          Gerçek tokenizer'lar bu sorunu baytlardan başlayarak çözer (bir sonraki alt başlık).</p>`
+      : bpeTest.symbols.length === 0
+        ? html`<p style="color:var(--fig-muted); margin:0;">Derlemin harfleriyle bir kelime yazın.</p>`
+        : html`<p style="margin:0;">${bpeTest.symbols.map(t => chip(t, learned.has(t)))}
+            <span style="color:var(--fig-muted);">→ <b>${bpeTest.symbols.length}</b> sembol</span></p>
+            <p style="margin:0.4rem 0 0 0; color:var(--fig-muted); font-size:0.85rem;">
+            Vurgulu parçalar birleştirmeyle öğrenilmiş birimlerdir. Tek başına kalan
+            <code>&lt;/w&gt;</code> da sayılır. Bu küçük örneğin sembol sayısıdır, gerçek bir
+            modelin token sayısı değil: GPT-2'nin tokenizer'ı 50.000 birleştirme öğrenmiştir.</p>`}
+  </div>`;
+}
 ```
 :::
+
+Araçta üç şeyi deneyin. Türkçe derlemde kaydırıcıyı 0'dan 3'e tek tek
+ilerletin: `-de` eki `ev` kökünden önce birleşiyor. Test kelimesine `ellerde`
+yazın: on adımın sonunda bile `e` ve `l` ayrı kalıyor. Derlemi İngilizceye
+çevirip kaydırıcıyı 3'e getirin: ilk üç adım `est</w>` birimini kuruyor ve bu
+birim de bir eke (en üstünlük eki) karşılık geliyor. İki derlemde de algoritma
+yalnızca sayıyor; dilbilgisini bilmiyor.
 
 ### Karakter mi bayt mı: BPE neyle başlar {#sec-metin-veri-baytlar}
 
@@ -1059,8 +1347,8 @@ semboller ya karakterler olur ya da baytlar; ikisinin *sayısı* ise çok farkl�
 
 Bu alt bölümün geri kalanı bu iki seçeneği ve bedellerini açıyor.
 
-Önce kısa bir tarih notu. Yukarıdaki döngü — yan yana çiftleri say, en sık
-olanı birleştir, tekrarla — BPE'nin *kendisidir*. Adı, NLP'deki kullanımından eskidir: 1994'te
+Önce kısa bir tarih notu. Yukarıdaki döngü (yan yana çiftleri say, en sık
+olanı birleştir, tekrarla) BPE'nin *kendisidir*. Adı, NLP'deki kullanımından eskidir: 1994'te
 yayımlanmış bir veri sıkıştırma algoritmasından gelir. O algoritma, bir dosyada yan yana en sık geçen
 iki **baytı**, dosyada hiç kullanılmayan tek bir bayt değeriyle değiştirmeyi
 tekrarlıyordu [@gage1994new]. Sennrich ve arkadaşları döngüyü korudu, amacını
@@ -1075,8 +1363,8 @@ akrabasıyla da karşılaşacaksınız: BERT'in kullandığı **WordPiece** ve T
 kullandığı **Unigram**. Üç yöntem de alt kelime sözlükleri oluşturmak için
 kullanılır; ancak sözlüğü öğrenme ve yeni metni parçalara ayırma işlemleri
 farklıdır. Buradaki ana örneğimiz BPE'dir. WordPiece ve Unigram'a bu bölümdeki
-bir "Derinleşme" kutusunda değiniyor (@sec-metin-veri-birimler), yöntemleri
-BERT'in tokenizer'ını incelerken daha ayrıntılı karşılaştırıyoruz
+bir “İleri ayrıntı” kutusunda değiniyoruz (@sec-metin-veri-birimler);
+yöntemleri BERT'in tokenizer'ını incelerken daha ayrıntılı karşılaştırıyoruz
 (@sec-tokenizer-algoritmalari). Şimdilik bilmeniz
 gereken şu: algoritma, birimlerin *nasıl* öğrenileceğine karar verir. Karakter
 ya da bayt seçimi ise birimlerin *neyden* kurulacağına karar verir ve üç
@@ -1085,7 +1373,8 @@ algoritma için de ortak bir sorudur.
 **Karakterlerden başlamak.** Yukarıdaki örnek bunu yaptı. Birleştirme tablosu
 yalnızca gördüğü sembolleri birleştirebilir; bu tablonun gördüğü alfabe de dört
 İngilizce kelimeden geliyordu. `apply_merges("çay", merges)` çağrısı
-`('ç', 'a', 'y', '</w>')` döndürür. Ancak `ç`, `a` ve `y` bu küçük derlemden
+`('ç', 'a', 'y', '</w>')` döndürür. Türkçe derlemin birleştirmeleriyle
+(`tr_merges`) de sonuç aynıdır; o derlemde de `ç` yok. Ancak `ç`, `a` ve `y` bu küçük derlemden
 oluşturulan başlangıç alfabesinde yoktur. İşlev yalnızca birleştirme
 kurallarını uyguladığı, sözlükte bulunmayan sembolleri denetlemediği için
 bunları çıktıda bırakır. Kullanılabilir bir tokenizer'ın bu durumu ayrıca ele
@@ -1273,7 +1562,7 @@ metnin içeriğine bağlıdır.
   özgü; başka ayarlarda gerçek sözlük boyutunu ayrıca denetleyin.
 :::
 
-### Türkçe için faturayı kim ödüyor {#sec-metin-veri-turkce}
+### Türkçe metin neden daha çok token tutuyor? {#sec-metin-veri-turkce}
 
 Bir tokenizer, aynı içeriğin farklı dillerdeki karşılıkları için farklı sayıda
 token üretebilir. Bu fark; eğitim derleminin dil dağılımına ve içeriğine, sözlük
@@ -1321,7 +1610,8 @@ Türkçe biçim kullanıyoruz.
 
 Bildirgenin aynı maddesini aktaran bu iki cümlelik metinlerde, Türkçe token
 sayısı İngilizcenin `cl100k_base` ile [yaklaşık 1,82 katı]{.hl}, `o200k_base`
-ile 1,39 katıdır. Bu örnekte ikinci kodlama farkı azaltıyor.
+ile 1,39 katıdır. Bu örnekte ikinci kodlama farkı azaltıyor. Açılıştaki
+sipariş cümlesinde de yön aynıydı: `cl100k_base` 22, `o200k_base` 14 token.
 
 Token başına aynı girdi ücretinin uygulandığı bir karşılaştırmada, daha fazla
 token daha yüksek girdi maliyeti demektir. Sabit bir token sınırı da bu tür
@@ -1484,9 +1774,10 @@ kelimeleri tek parçada birleştirmeyi sınırlar. Önceden kelime bölümleme
 gerektirmemesi, Japonca ve Çince gibi boşlukla ayrılmayan metinlerde
 kullanımını kolaylaştırır.
 
-::: {.callout-note appearance="simple"}
-**Tokenleştirme sürecini dört aşamada izlemek.** Hugging Face `tokenizers`
-kütüphanesinde süreci normalleştirme, ön tokenleştirme, alt kelime kodlaması
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: tokenleştirme hattının dört aşaması
+
+Hugging Face `tokenizers` kütüphanesinde süreci normalleştirme, ön tokenleştirme, alt kelime kodlaması
 ve son işleme olarak inceleyebiliriz. Her tokenizer bu aşamaların hepsini
 kullanmak zorunda değildir. Aşağıda Türkçe bir cümleyi çok dilli BERT'in
 tokenizer'ında adım adım izliyoruz (`tokenizers` 0.22 ile):
@@ -1516,7 +1807,7 @@ print("  ids          :", tok.encode(text).ids)
 İlk dört satır işlem aşamalarını, son satır ise oluşan token kimliklerini
 gösteriyor:
 
-1. **Normalleştirme** — Bu BERT tokenizer'ı metni küçük harfe dönüştürür ve
+1. **Normalleştirme.** Bu BERT tokenizer'ı metni küçük harfe dönüştürür ve
    Unicode ayrıştırmasının ardından birleştirici işaretleri temizler. Böylece
    `Çay` → `cay`, `içtik` → `ictik` olur. Bu aşamada silinen bilgi geri
    gelmez; model artık `çay` ile `cay` arasındaki farkı göremez. `ı` ise bir
@@ -1524,11 +1815,11 @@ gösteriyor:
    davranışıdır, Türkçenin küçük harf kuralı değil: aynı normalleştirici
    `ISPARTA`'yı `isparta`, `Iğdır`'ı `igdır` yapıyor (yeniden koşu); Türkçede
    `I` küçülünce `ı` olur. Bu çıktıyı başka bir tokenizer'a genellemeyin.
-2. **Ön tokenleştirme** — Metin, boşluk ve noktalama sınırlarından ön parçalara
+2. **Ön tokenleştirme.** Metin, boşluk ve noktalama sınırlarından ön parçalara
    ayrılır. Virgül ve nokta da ayrı parçalardır.
-3. **Alt kelime kodlaması** — WordPiece bu ön parçaları sözlüğündeki birimlerle
+3. **Alt kelime kodlaması.** WordPiece bu ön parçaları sözlüğündeki birimlerle
    temsil eder. Örnekte `evlerimizden` beş parçadır; `sonra` bütündür.
-4. **Son işleme** — Bu tek metinlik BERT girdisinin başına `[CLS]`, sonuna
+4. **Son işleme.** Bu tek metinlik BERT girdisinin başına `[CLS]`, sonuna
    `[SEP]` eklenir.
 
 Son satırdaki tamsayılar token kimlikleridir. Model, bunların yanında dikkat
@@ -1759,7 +2050,9 @@ subwords (BPE)  vocabulary 60    6 units: ev ler den</w> okul lar dan</w>
   işarettir.
 - **Biçimbilimsel (morphological) açıdan zengin diller.** Bu küçük derlemde
   öğrenilen BPE birimleri, iki test kelimesinde kök ve ek sınırlarıyla
-  örtüşüyor. Algoritma bu parçaları kök veya ek olarak etiketlemiyor.
+  örtüşüyor. Algoritma bu parçaları kök veya ek olarak etiketlemiyor. Dört
+  kelimelik Türkçe örnekte `el` kökü öğrenilmemişti; burada `ev` ve `okul`
+  kökleri, her biri beş biçimde toplam 18 kez geçtiği için ayrı birim oldu.
 - **Tokenizer eğitimi.** Yalnızca BPE satırı bir öğrenme döngüsü çalıştırdı.
   Diğer ikisi derlemde gördükleri birimleri listeledi.
 
@@ -1810,7 +2103,7 @@ hesaplama bütçesine bağlıdır.
 :::
 
 :::: {.callout-note collapse="true"}
-## Derinleşme: aynı tür birimi öğrenmenin üç yolu — BPE, WordPiece, Unigram LM
+## İleri ayrıntı: aynı tür birimi öğrenmenin üç yolu (BPE, WordPiece, Unigram LM)
 
 *Bu kutuyu ilk okumada atlayabilirsiniz; bölümün geri kalanı ona dayanmıyor.*
 
@@ -1843,7 +2136,7 @@ başarı karşılaştırması değildir. Kod, WordPiece ve Unigram LM'in küçü
 öğretici sürümü.
 
 ::: {.callout-note collapse="true"}
-## Derinleşme: en küçük WordPiece ve Unigram LM
+## İleri ayrıntı: en küçük WordPiece ve Unigram LM
 
 Aşağıdaki
 
@@ -2058,7 +2351,7 @@ Alternatif bölünmelere puan atanabilmesi, bunlar arasından olasılıksal
 listeliyor; henüz bir bölünme örneklemiyor.
 
 ::: {.callout-note collapse="true"}
-## Derinleşme: en küçük Unigram LM'i SentencePiece ile karşılaştırmak
+## İleri ayrıntı: en küçük Unigram LM'i SentencePiece ile karşılaştırmak
 
 Yukarıdaki küçük sürüm, SentencePiece kütüphanesinin kendisi değil. Aşağıdaki
 kod, aynı kelime biçimlerini ve sıklıklarını kullanarak `sentencepiece` 0.2.2
@@ -2141,20 +2434,171 @@ avantajını gösterir; bütün diller ve modeller için değişmez bir üstünl
 sıralaması oluşturmaz.
 ::::
 
-## Tokenizer bir bütçe kararıdır {#sec-tokenizer-butcesi}
+## Aynı metin iki modelde neden farklı yer kaplar? {#sec-tokenizer-butcesi}
 
-Bir ön eğitim kararı genellikle ilk gradyan adımından önce verilir ve
-modelin kullanıldığı sürece, aynı içeriğin kaç token'a mal olacağını ve
-modelin hangi embedding tablosunu öğreneceğini belirler. O karar
-tokenizer'dır. Eğitilmiş bir modelde tokenizer'ı değiştirmek mümkün, ama ek
-uyarlama ve yeniden değerlendirme ister.
+Bölümün başındaki soruya dönelim. Aynı sipariş cümlesi `cl100k_base`'de 22,
+`o200k_base`'de 14 token tutuyordu. Aşağıdaki şekil, iki tokenizer'ın cümleyi
+nerelerden kestiğini elle yapılmış bir biçimbirim çözümlemesinin yanında
+gösteriyor.
+
+:::: {.anlp-fig}
+```{=html}
+<div class="fig-title">Aynı cümle, iki tokenizer: kesim noktaları nerede?</div>
+<svg viewBox="0 0 760 390" style="max-width:744px" role="img"
+     aria-label="Aynı Türkçe cümle, Siparişim teslim edilmiş görünüyor ama paket bende yok, üç şeritte. Cümle 55 karakter, 60 UTF-8 baytı ve 8 kelimedir. Üstteki şerit elle yapılmış bir biçimbirim çözümlemesini gösteriyor: Sipariş, im, teslim, ed, il, miş, gör, ün, üyor, ama, paket, ben, de, yok ve nokta. Ortadaki şerit cl100k_base tokenizer'ının 22 token'ını gösteriyor: S, ip, ari, ş, im, tes, lim, ed, il, mi, ş, gör, ün, ü, yor, ama, pak, et, b, ende, yok, nokta. Alttaki şerit o200k_base tokenizer'ının 14 token'ını gösteriyor: Sip, ari, şim, teslim, edilmiş, gör, ünü, yor, ama, paket, b, ende, yok, nokta. İşaretli yerler: iki tokenizer da bende kelimesini b ve ende diye, biçimbirim sınırının dışından bölüyor; cl100k_base ayrıca miş ekini mi ve ş diye ikiye ayırıyor. İngilizce karşılığı iki tokenizer'da 13 ve 12 token.">
+  <text x="60" y="14" class="t-xs t-muted">Aynı metin: 55 karakter · 60 UTF-8 baytı · 8 kelime. Kutu genişliği karakter sayısıyla orantılı.</text>
+  <text x="60" y="30" class="t-xs t-b t-navy">BİÇİMBİRİMLER (elle yapılmış bir çözümleme)</text>
+  <text x="706" y="30" class="t-sm t-b t-navy" text-anchor="end">15 birim</text>
+  <rect x="60" y="38" width="130" height="26" rx="4" class="box-navy"/>
+  <text x="125.0" y="56" class="t-mono t-mid">Sipariş</text>
+  <rect x="193" y="38" width="35" height="26" rx="4" class="box-navy"/>
+  <text x="210.5" y="56" class="t-mono t-mid">im</text>
+  <rect x="231" y="38" width="130" height="26" rx="4" class="box-navy"/>
+  <text x="296.0" y="56" class="t-mono t-mid">␣teslim</text>
+  <rect x="364" y="38" width="54" height="26" rx="4" class="box-navy"/>
+  <text x="391.0" y="56" class="t-mono t-mid">␣ed</text>
+  <rect x="421" y="38" width="35" height="26" rx="4" class="box-navy"/>
+  <text x="438.5" y="56" class="t-mono t-mid">il</text>
+  <rect x="459" y="38" width="54" height="26" rx="4" class="box-navy"/>
+  <text x="486.0" y="56" class="t-mono t-mid">miş</text>
+  <rect x="516" y="38" width="73" height="26" rx="4" class="box-navy"/>
+  <text x="552.5" y="56" class="t-mono t-mid">␣gör</text>
+  <rect x="592" y="38" width="35" height="26" rx="4" class="box-navy"/>
+  <text x="609.5" y="56" class="t-mono t-mid">ün</text>
+  <rect x="630" y="38" width="73" height="26" rx="4" class="box-navy"/>
+  <text x="666.5" y="56" class="t-mono t-mid">üyor</text>
+  <rect x="60" y="70" width="73" height="26" rx="4" class="box-navy"/>
+  <text x="96.5" y="88" class="t-mono t-mid">␣ama</text>
+  <rect x="136" y="70" width="111" height="26" rx="4" class="box-navy"/>
+  <text x="191.5" y="88" class="t-mono t-mid">␣paket</text>
+  <rect x="250" y="70" width="73" height="26" rx="4" class="box-navy"/>
+  <text x="286.5" y="88" class="t-mono t-mid">␣ben</text>
+  <rect x="326" y="70" width="35" height="26" rx="4" class="box-navy"/>
+  <text x="343.5" y="88" class="t-mono t-mid">de</text>
+  <rect x="364" y="70" width="73" height="26" rx="4" class="box-navy"/>
+  <text x="400.5" y="88" class="t-mono t-mid">␣yok</text>
+  <rect x="440" y="70" width="16" height="26" rx="4" class="box-navy"/>
+  <text x="448.0" y="88" class="t-mono t-mid">.</text>
+  <text x="60" y="122" class="t-xs t-b ">cl100k_base · tiktoken 0.13.0 · GPT-4, GPT-3.5</text>
+  <text x="706" y="122" class="t-sm t-b " text-anchor="end">22 token</text>
+  <rect x="60" y="130" width="16" height="26" rx="4" class="box"/>
+  <text x="68.0" y="148" class="t-mono t-mid">S</text>
+  <rect x="79" y="130" width="35" height="26" rx="4" class="box"/>
+  <text x="96.5" y="148" class="t-mono t-mid">ip</text>
+  <rect x="117" y="130" width="54" height="26" rx="4" class="box"/>
+  <text x="144.0" y="148" class="t-mono t-mid">ari</text>
+  <rect x="174" y="130" width="16" height="26" rx="4" class="box"/>
+  <text x="182.0" y="148" class="t-mono t-mid">ş</text>
+  <rect x="193" y="130" width="35" height="26" rx="4" class="box"/>
+  <text x="210.5" y="148" class="t-mono t-mid">im</text>
+  <rect x="231" y="130" width="73" height="26" rx="4" class="box"/>
+  <text x="267.5" y="148" class="t-mono t-mid">␣tes</text>
+  <rect x="307" y="130" width="54" height="26" rx="4" class="box"/>
+  <text x="334.0" y="148" class="t-mono t-mid">lim</text>
+  <rect x="364" y="130" width="54" height="26" rx="4" class="box"/>
+  <text x="391.0" y="148" class="t-mono t-mid">␣ed</text>
+  <rect x="421" y="130" width="35" height="26" rx="4" class="box"/>
+  <text x="438.5" y="148" class="t-mono t-mid">il</text>
+  <rect x="459" y="130" width="35" height="26" rx="4" class="box-rose"/>
+  <text x="476.5" y="148" class="t-mono t-mid">mi</text>
+  <rect x="497" y="130" width="16" height="26" rx="4" class="box-rose"/>
+  <text x="505.0" y="148" class="t-mono t-mid">ş</text>
+  <rect x="516" y="130" width="73" height="26" rx="4" class="box"/>
+  <text x="552.5" y="148" class="t-mono t-mid">␣gör</text>
+  <rect x="592" y="130" width="35" height="26" rx="4" class="box"/>
+  <text x="609.5" y="148" class="t-mono t-mid">ün</text>
+  <rect x="630" y="130" width="16" height="26" rx="4" class="box"/>
+  <text x="638.0" y="148" class="t-mono t-mid">ü</text>
+  <rect x="649" y="130" width="54" height="26" rx="4" class="box"/>
+  <text x="676.0" y="148" class="t-mono t-mid">yor</text>
+  <rect x="60" y="162" width="73" height="26" rx="4" class="box"/>
+  <text x="96.5" y="180" class="t-mono t-mid">␣ama</text>
+  <rect x="136" y="162" width="73" height="26" rx="4" class="box"/>
+  <text x="172.5" y="180" class="t-mono t-mid">␣pak</text>
+  <rect x="212" y="162" width="35" height="26" rx="4" class="box"/>
+  <text x="229.5" y="180" class="t-mono t-mid">et</text>
+  <rect x="250" y="162" width="35" height="26" rx="4" class="box-rose"/>
+  <text x="267.5" y="180" class="t-mono t-mid">␣b</text>
+  <rect x="288" y="162" width="73" height="26" rx="4" class="box-rose"/>
+  <text x="324.5" y="180" class="t-mono t-mid">ende</text>
+  <rect x="364" y="162" width="73" height="26" rx="4" class="box"/>
+  <text x="400.5" y="180" class="t-mono t-mid">␣yok</text>
+  <rect x="440" y="162" width="16" height="26" rx="4" class="box"/>
+  <text x="448.0" y="180" class="t-mono t-mid">.</text>
+  <text x="60" y="214" class="t-xs t-b t-accent">o200k_base · tiktoken 0.13.0 · GPT-4o ve sonrası</text>
+  <text x="706" y="214" class="t-sm t-b t-accent" text-anchor="end">14 token</text>
+  <rect x="60" y="222" width="54" height="26" rx="4" class="box-accent"/>
+  <text x="87.0" y="240" class="t-mono t-mid">Sip</text>
+  <rect x="117" y="222" width="54" height="26" rx="4" class="box-accent"/>
+  <text x="144.0" y="240" class="t-mono t-mid">ari</text>
+  <rect x="174" y="222" width="54" height="26" rx="4" class="box-accent"/>
+  <text x="201.0" y="240" class="t-mono t-mid">şim</text>
+  <rect x="231" y="222" width="130" height="26" rx="4" class="box-accent"/>
+  <text x="296.0" y="240" class="t-mono t-mid">␣teslim</text>
+  <rect x="364" y="222" width="149" height="26" rx="4" class="box-accent"/>
+  <text x="438.5" y="240" class="t-mono t-mid">␣edilmiş</text>
+  <rect x="516" y="222" width="73" height="26" rx="4" class="box-accent"/>
+  <text x="552.5" y="240" class="t-mono t-mid">␣gör</text>
+  <rect x="592" y="222" width="54" height="26" rx="4" class="box-accent"/>
+  <text x="619.0" y="240" class="t-mono t-mid">ünü</text>
+  <rect x="649" y="222" width="54" height="26" rx="4" class="box-accent"/>
+  <text x="676.0" y="240" class="t-mono t-mid">yor</text>
+  <rect x="60" y="254" width="73" height="26" rx="4" class="box-accent"/>
+  <text x="96.5" y="272" class="t-mono t-mid">␣ama</text>
+  <rect x="136" y="254" width="111" height="26" rx="4" class="box-accent"/>
+  <text x="191.5" y="272" class="t-mono t-mid">␣paket</text>
+  <rect x="250" y="254" width="35" height="26" rx="4" class="box-rose"/>
+  <text x="267.5" y="272" class="t-mono t-mid">␣b</text>
+  <rect x="288" y="254" width="73" height="26" rx="4" class="box-rose"/>
+  <text x="324.5" y="272" class="t-mono t-mid">ende</text>
+  <rect x="364" y="254" width="73" height="26" rx="4" class="box-accent"/>
+  <text x="400.5" y="272" class="t-mono t-mid">␣yok</text>
+  <rect x="440" y="254" width="16" height="26" rx="4" class="box-accent"/>
+  <text x="448.0" y="272" class="t-mono t-mid">.</text>
+  <line x1="60" y1="298" x2="706" y2="298" class="ln-thin"/>
+  <text x="60" y="318" class="t-sm"><tspan class="t-b t-rose">bende</tspan>: biçimbirimler ben + de; iki tokenizer da ␣b + ende diye bölüyor.</text>
+  <text x="60" y="336" class="t-sm"><tspan class="t-b t-rose">edilmiş</tspan>: cl100k_base -miş ekini mi + ş diye ikiye ayırıyor; o200k_base tek parça tutuyor.</text>
+  <text x="60" y="358" class="t-sm t-muted">İngilizce karşılığı (My order shows as delivered but I don't have the package.): 13 ve 12 token.</text>
+  <text x="60" y="376" class="t-sm t-b">Karakter ve bayt sayısı metne aittir; token sayısı metinle tokenizer'ın birlikte verdiği sonuçtur.</text>
+</svg>
+```
+
+::: {.fig-cap}
+Kutuların genişliği karakter sayısıyla orantılı; `␣` boşluğu gösterir. Token
+sınırları `tiktoken` 0.13.0 ile ölçüldü (Aralık 2026); tokenizer'ı kullanan
+modeller `tiktoken`'ın kendi eşleme tablosundan. Biçimbirim satırı bizim elle
+yaptığımız bir çözümleme, başka çözümlemeler de mümkün. Pembe kutular metinde
+tartışılan iki yeri işaretliyor.
+:::
+::::
+
+Şekilde üç şey okunuyor. Birincisi, `cl100k_base`'in fazladan kestiği yerler
+çoğunlukla kök ve eklerin içi: `S|ip|ari|ş|im`, `␣tes|lim`, `␣pak|et`,
+`mi|ş`. `o200k_base` aynı yerlerde `␣teslim`, `␣edilmiş` ve `␣paket` gibi
+bütün parçalar kullanıyor. İkincisi, kesimlerin bir kısmı iki tokenizer'da da
+biçimbirim sınırına denk geliyor (`␣ed|il`, `␣gör|ün` gibi), ama bu bir
+garanti değil: sık ve kısa `bende` iki tokenizer'da da `␣b|ende` diye
+bölünüyor. Üçüncüsü, iki tokenizer'ın sözlük boyutu farklı: `cl100k_base`
+100.277, `o200k_base` 200.019 token içeriyor (`n_vocab`, `tiktoken` 0.13.0).
+Fazladan yer, Türkçe parçaların bir kısmına da gitmiş görünüyor.
+
+Tek bir cümle bir eğilim gösterir ama oran vermez. Bu kısmın geri kalanı farkı
+gerçek bir paralel derlemde ölçüyor, ölçütü doğru seçmenin neden önemli
+olduğunu gösteriyor ve farkı bağlam, gecikme ve ücret cinsinden okuyor.
+
+Önce neden bu kadar önemsediğimizi söyleyelim. Tokenizer, ilk gradyan
+adımından önce verilen bir ön eğitim kararıdır. Modelin kullanıldığı sürece
+aynı içeriğin kaç token'a mal olacağını ve modelin hangi embedding tablosunu
+öğreneceğini belirler. Eğitilmiş bir modelde tokenizer'ı değiştirmek mümkün,
+ama ek uyarlama ve yeniden değerlendirme ister.
 
 Önceki kısım alt kelime tokenleştirmesini sınırsız bir sözlükten
 kaçınmanın bir yolu olarak tanıttı. Bu çerçeve doğru ama eksik. Ön eğitim
-ölçeğinde tokenizer bir ön işleme kolaylığı değildir — [hesap bütçesinin
-diller arasında nasıl bölüştürüldüğüdür]{.hl} ve bu bölüşüm pratikte kalıcıdır.
-Sıradan bir fine-tuning tokenleştirmeyi olduğu yerde bırakır; onu değiştirmek, kendi
-maliyeti olan ayrı bir projedir ve @sec-on-egitim-mulakat bunu anlatıyor.
+ölçeğinde tokenizer, [hesap bütçesinin diller arasında nasıl bölüştürüleceğini
+belirleyen]{.hl} bir karardır ve bu bölüşüm pratikte kalıcıdır. Sıradan bir
+fine-tuning tokenleştirmeyi olduğu yerde bırakır; onu değiştirmek, kendi
+maliyeti olan ayrı bir projedir (@sec-on-egitim-sezgi içindeki üçüncü soru
+bunu tartışıyor).
 
 Llama 3'ün tokenizer'ı, bu kararın açıkça verilmesinin iyi bir örneği.
 128.000 token'lık sözlüğü, OpenAI'ın `tiktoken`'ından alınan 100.000 token
@@ -2183,8 +2627,8 @@ karşılaştırmak, farklı büyüklükteki birimleri karşılaştırmaktır.
 
 Diller arası karşılaştırma için daha uygun ölçü **aynı içerik için token**
 sayısıdır: bir cümleyi ve onun profesyonel çevirisini alın, ikisini de
-tokenize edin ve bölün. Bu oran, aynı içeriğin yaklaşık token bedelini verir —
-bağlam penceresinde, gecikmede ve API faturasında. Kendi ürününüzün
+tokenize edin ve bölün. Bu oran, aynı içeriğin yaklaşık token bedelini
+verir: bağlam penceresinde, gecikmede ve API faturasında. Kendi ürününüzün
 maliyeti için ise gerçek isteklerin girdi ve çıktı dağılımını modelin kendi
 tokenizer'ıyla ayrıca ölçün; eşleşmiş çeviri çiftleri bütün istekleri temsil
 etmez.
@@ -2202,10 +2646,15 @@ boşlukla ayrılmış 8.058 Türkçe birime karşı 10.862 İngilizce birim kal�
 eşitsizliğe dikkat edin: ham sayımlarda eklemeliliğin izi görünüyor.
 
 Aşağıdaki her sayı, modelle birlikte gerçekten dağıtılan tokenizer
-çalıştırılarak elde edildi — `openai-community/gpt2`,
+çalıştırılarak elde edildi: `openai-community/gpt2`,
 `google-bert/bert-base-multilingual-cased`, `NousResearch/Meta-Llama-3-8B`,
 `Qwen/Qwen2.5-7B`, `dbmdz/bert-base-turkish-cased` ve
 `ytu-ce-cosmos/turkish-gpt2`.
+
+**Tabloya bakmadan önce tahmin edin.** Türkçe bir metni hangisi daha az
+token'la yazar: 128 bin token'lık çok dilli Llama 3 sözlüğü mü, 32 bin
+token'lık Türkçe öncelikli BERTurk sözlüğü mü? Peki aynı iki sözlük İngilizce
+metinde nasıl sıralanır?
 
 | tokenizer | sözlük | TR/kelime | EN/kelime | aynı içerik | ortanca |
 |:--|--:|--:|--:|--:|--:|
@@ -2219,17 +2668,18 @@ Aşağıdaki her sayı, modelle birlikte gerçekten dağıtılan tokenizer
 "Aynı içerik" sütunu derlemin tamamı üzerindeki toplu oran (cümleler boşlukla
 birleştirilip tek seferde tokenize edildi; kelime başına sütunlar da bu
 sayımdan); "ortanca" ise ilk 800 çiftte, her cümle ayrı tokenize edilerek
-bulunan oranların ortancası — ana rakamı tek bir uzun aykırı değer
+bulunan oranların ortancası. Ortanca, ana rakamı tek bir uzun aykırı değer
 sürüklemesin diye ayrıca hesaplandı. Altı tokenizer'ın beşinde iki
 özet en fazla 0,02 farkla uyuşuyor. Bu, toplu değerin tek bir uzun cümleye
 dayanmadığını gösteriyor. İstisna, 1,92'ye karşı 1,98 ile GPT-2; bu küçük
 farkın nedenini aşağıdaki açılır kutuda tartışıyoruz. Sözlük sütunu her
 tokenizer'ın kendi bildirdiği sözlük boyutunu (`vocab_size`) veriyor; Llama 3'te
-buna 256 ayrılmış özel token eklenince embedding tablosu 128.256 satıra çıkıyor
-— $6ND$ kenar notunda kullanacağımız sayı bu.
+buna 256 ayrılmış özel token eklenince embedding tablosu 128.256 satıra
+çıkıyor. Bölümün başındaki kayıp hesabında ve $6ND$ kenar notunda kullanılan
+sayı bu.
 
 ::: {.callout-note collapse="true"}
-## GPT-2'deki 1,92 ile 1,98 farkı
+## İleri ayrıntı: GPT-2'deki 1,92 ile 1,98 farkı
 
 Bu farkı bir uzunluk etkisine yormaktan kaçının. Toplu değer, cümle başına oranların uzunlukla ağırlıklandırılmış
 ortalamasıdır (her cümle, İngilizce token sayısıyla ağırlıklandırılır). Ağırlıklı bir ortalama ise uzunlukla hiçbir ilişkisi olmadan da
@@ -2240,6 +2690,26 @@ cezasının cümle uzunluğuyla büyüyüp büyümediğini sınamak, cümle baş
 ortak tek bir çift kümesi üzerinde uzunluğa karşı çizmeyi gerektirir; bu tablo
 bunu yapmıyor.
 :::
+
+**Görünümü değiştirmeden önce tahmin edin.** Aşağıdaki grafik iki ölçüt
+arasında geçiş yapıyor. Kelime başına token görünümünde hangi tokenizer
+Türkçede en iyi görünür? Aynı içerik görünümüne geçince BERTurk'ün yeri
+değişir mi?
+
+```{ojs}
+//| echo: false
+figVars = {
+  const probe = document.querySelector(".anlp-fig") ?? document.body;
+  const cs = getComputedStyle(probe);
+  const v = n => (cs.getPropertyValue(n) || "").trim();
+  return {
+    accent: v("--fig-accent") || "#0E7C7B",
+    navy:   v("--fig-navy")   || "#1F4E79",
+    rose:   v("--fig-rose")   || "#B3453E",
+    muted:  v("--fig-muted")  || "#5B6272"
+  };
+}
+```
 
 ```{ojs}
 //| echo: false
@@ -2273,20 +2743,23 @@ fertOrder = fertRows.map(d => d.name)
 //| echo: false
 fertPlot = {
   const sameMode = fertMetric.startsWith("Aynı içerik");
+  const w = Math.max(320, Math.min(700, width));
+  const ml = w < 520 ? 150 : 190;
 
   if (sameMode) {
     return Plot.plot({
-      width: 700,
+      width: w,
       height: 320,
-      marginLeft: 190,
+      marginLeft: ml,
       marginRight: 40,
+      ariaLabel: "Altı tokenizer için aynı içeriğin Türkçe token sayısının İngilizce token sayısına oranı. GPT-2 1,98, Qwen 2.5 1,40, çok dilli BERT ve Llama 3 1,23; Türkçe öncelikli Cosmos GPT-2 0,64 ve BERTurk 0,58. 1'in üstü Türkçenin daha çok token tuttuğunu gösterir.",
       x: { label: "İngilizce token başına Türkçe token, aynı içerik →", domain: [0, 2.2], grid: true },
       y: { domain: fertOrder, label: null },
       marks: [
         Plot.barX(fertRows, {
           y: "name",
           x: "same",
-          fill: d => d.same > 1 ? "#C1666B" : "#0E7C7B",
+          fill: d => d.same > 1 ? figVars.rose : figVars.accent,
           rx: 3,
           title: d => `${d.name}: ${d.same.toFixed(2)}x`
         }),
@@ -2309,16 +2782,17 @@ fertPlot = {
   ]);
 
   return Plot.plot({
-    width: 700,
+    width: w,
     height: 380,
-    marginLeft: 190,
+    marginLeft: ml,
     marginRight: 40,
+    ariaLabel: "Altı tokenizer için Türkçe ve İngilizce kelime başına token sayısı, yan yana çubuklarla. Türkçe öncelikli iki tokenizer Türkçede kelime başına en az token'ı, İngilizcede en çok token'ı kullanıyor.",
     x: { label: "kelime başına token →", domain: [0, 3.7], grid: true },
     fy: { domain: fertOrder, label: null },
     y: { domain: ["Türkçe", "İngilizce"], axis: null },
     color: {
       domain: ["Türkçe", "İngilizce"],
-      range: ["#C1666B", "#1F4E79"],
+      range: [figVars.rose, figVars.navy],
       legend: true
     },
     marks: [
@@ -2328,7 +2802,7 @@ fertPlot = {
         x: "v",
         fill: "lang",
         rx: 2,
-        title: d => `${d.name} — ${d.lang}: ${d.v.toFixed(2)} token/kelime`
+        title: d => `${d.name}, ${d.lang}: ${d.v.toFixed(2)} token/kelime`
       }),
       Plot.ruleX([0])
     ]
@@ -2340,19 +2814,19 @@ fertPlot = {
 Kelime başına token'da Türkçede açık ara kazanan gibi görünüyorlar ve neyi
 kaybettikleri belli olmuyor. Aynı içerik oranında ise ödünleşim (trade-off) ortaya çıkıyor:
 Türkçede 1,0'ın *altındalar*, çünkü İngilizce tarafta daha çok token
-üretiyorlar — orada Llama 3'ün 1,28'ine karşı kelime başına 1,8 ila 2,0 token.
+üretiyorlar: orada Llama 3'ün 1,28'ine karşı kelime başına 1,8 ila 2,0 token.
 
 ### Tablonun söylediği üç şey
 
 **1. Uçurum büyük ölçüde daraldı ve bu bir tasarım sonucu.** GPT-2
-Türkçeden %98 ek ücret alıyordu — aynı içerik neredeyse iki katı
+Türkçeden %98 ek ücret alıyordu; aynı içerik neredeyse iki katı
 token'a mal oluyordu. Llama 3 %23 alıyor. 2019 ile 2024 arasında Türkçe
 değişmedi; tokenizer'lar değişti. Llama 3 raporu, İngilizce dışı diller için
 eklenen 28 bin token'ın bazı dillerde sıkıştırmayı iyileştirdiğini söylüyor.
 
 **2. Sözlük boyutu tek başına asıl belirleyici değil.** İnsanları şaşırtan bulgu bu ve
-doğrudan tablodan çıkıyor. Qwen 2.5'in sözlüğü Llama 3'ünkinden *daha büyük* —
-128.000'e karşı 151.643 — ve Türkçede *daha kötü*: 1,23×'e karşı 1,40×. Başka
+doğrudan tablodan çıkıyor. Qwen 2.5'in sözlüğü Llama 3'ünkinden *daha büyük*
+(128.000'e karşı 151.643) ve Türkçede *daha kötü*: 1,23×'e karşı 1,40×. Başka
 dillere harcanmış daha büyük bir sözlük sizinkine pek az şey katabilir.
 [Sözlükteki yuva sayısı tek başına açıklamıyor; sözlüğün hangi metinlerle ve
 hangi ön işleme kurallarıyla öğrenildiği de önemli.]{.hl}
@@ -2362,8 +2836,8 @@ bir sözlükten daha az token'la yazıyor.** Aynı Türkçe metinde BERTurk keli
 başına 1,59, Llama 3 2,12 token üretiyor: dörtte bir büyüklükte bir sözlükle
 yaklaşık %25 daha az token. İngilizceye göre oranı da 0,58× (Llama 3'te
 1,23×). Buna karşılık BERTurk İngilizce kelime başına 2,03 token'a ihtiyaç
-duyuyor; bu da kabaca GPT-2'nin Türkçe performansının tersi. Burada bedava
-öğle yemeği yok ve soyut anlamda "daha iyi tokenizer" diye bir şey de yok:
+duyuyor; bu da kabaca GPT-2'nin Türkçe performansının tersi. Kazanç tek
+yönlü değil ve soyut anlamda “daha iyi tokenizer” diye bir şey de yok:
 bir sözlük sabit bir bütçedir ve Türkçe biçimbilimine verilen her yuva,
 İngilizceye, koda ya da Çinceye verilmemiş bir yuvadır.
 
@@ -2390,10 +2864,11 @@ bir sözlük sabit bir bütçedir ve Türkçe biçimbilimine verilen her yuva,
   başarısını karşılaştırmıyor.
 :::
 
-### Bir kelimenin gerçekte başına ne geldiğine bakın
+### Uzun bir kelime üç tokenizer'da nasıl kesiliyor?
 
-Oranlar mekanizmayı gizler. İşte uzun ama gayet sıradan bir Türkçe kelime —
-*bilgisayarlaştırabildiklerimizden* — üç farklı biçimde kesilmiş hâliyle.
+Oranlar mekanizmayı gizler. Uzun ama gayet sıradan bir Türkçe kelimeyi,
+*bilgisayarlaştırabildiklerimizden*, üç farklı biçimde kesilmiş hâliyle
+görelim.
 
 :::: {.anlp-fig}
 ```{=html}
@@ -2401,9 +2876,9 @@ Oranlar mekanizmayı gizler. İşte uzun ama gayet sıradan bir Türkçe kelime 
 <svg viewBox="0 0 764 288" style="max-width:744px" role="img"
      aria-label="Toplam uzunlukları eşit üç yatay şerit hâlinde gösterilen bilgisayarlaştırabildiklerimizden kelimesi. Üstteki şerit bir dilbilimcinin ayırt edeceği sekiz biçimbirimi gösteriyor: bilgisayar, laş, tır, abil, dik, ler, imiz, den. Ortadaki şerit Llama 3'ün dokuz token'ını gösteriyor: bil, gis, ayar, laştır, ab, ild, ik, lerimiz, den; bunlar bilgisayar gövdesini ortasından kesiyor ve yeterlilik ekiyle -dik ekini üç parçaya dağıtıyor. Alttaki şerit Türkçe öncelikli Cosmos tokenizer'ının dört token'ını gösteriyor: bilgisayar, laştır, abildik, lerimizden; bunlar gövdeyi bütün bırakıyor. Daha az token daha ucuzdur, ama iki tokenizer da üstteki şeridin biçimbirim sınırlarını birebir yeniden üretmiyor.">
   <text x="60" y="30" class="t-sm t-b">bilgisayarlaştırabildiklerimizden</text>
-  <text x="352" y="30" class="t-xs t-muted">— "bilgisayar hâline getirebildiklerimizden"</text>
+  <text x="352" y="30" class="t-xs t-muted">(“bilgisayar hâline getirebildiklerimizden”)</text>
 
-  <text x="60" y="60" class="t-xs t-b t-muted">BİÇİMBİRİMLER — dilin yaptığı şey (8)</text>
+  <text x="60" y="60" class="t-xs t-b t-muted">BİÇİMBİRİMLER · dilin yaptığı bölme (8)</text>
   <rect x="60"  y="68" width="197" height="32" rx="5" class="box-navy"/>
   <text x="158" y="88" class="t-xs t-mid t-mono">bilgisayar</text>
   <rect x="260" y="68" width="57" height="32" rx="5" class="box-navy"/>
@@ -2421,7 +2896,7 @@ Oranlar mekanizmayı gizler. İşte uzun ama gayet sıradan bir Türkçe kelime 
   <rect x="660" y="68" width="57" height="32" rx="5" class="box-navy"/>
   <text x="688" y="88" class="t-xs t-mid t-mono">den</text>
 
-  <text x="60" y="130" class="t-xs t-b t-rose">LLAMA 3, 128K SÖZLÜK — 9 token</text>
+  <text x="60" y="130" class="t-xs t-b t-rose">LLAMA 3, 128K SÖZLÜK · 9 token</text>
   <rect x="60"  y="138" width="57" height="32" rx="5" class="box-rose"/>
   <text x="88"  y="158" class="t-xs t-mid t-mono">bil</text>
   <rect x="120" y="138" width="57" height="32" rx="5" class="box-rose"/>
@@ -2441,7 +2916,7 @@ Oranlar mekanizmayı gizler. İşte uzun ama gayet sıradan bir Türkçe kelime 
   <rect x="660" y="138" width="57" height="32" rx="5" class="box-rose"/>
   <text x="688" y="158" class="t-xs t-mid t-mono">den</text>
 
-  <text x="60" y="200" class="t-xs t-b t-accent">COSMOS, TÜRKÇE ÖNCELİKLİ 50K SÖZLÜK — 4 token</text>
+  <text x="60" y="200" class="t-xs t-b t-accent">COSMOS, TÜRKÇE ÖNCELİKLİ 50K SÖZLÜK · 4 token</text>
   <rect x="60"  y="208" width="197" height="32" rx="5" class="box-accent"/>
   <text x="158" y="228" class="t-xs t-mid t-mono">bilgisayar</text>
   <rect x="260" y="208" width="117" height="32" rx="5" class="box-accent"/>
@@ -2458,7 +2933,7 @@ Oranlar mekanizmayı gizler. İşte uzun ama gayet sıradan bir Türkçe kelime 
 ::: {.fig-cap}
 Bölütlemeler elle değil, her tokenizer çalıştırılarak üretildi. Llama 3'ün
 dokuz parçası, Türkçe öncelikli tokenizer'ın dört parçasının 2,25 katına mal
-oluyor — bu kelime her işlendiğinde. Bunun toplam istek maliyetine ve model
+oluyor; bu kelime her işlendiğinde. Bunun toplam istek maliyetine ve model
 başarısına etkisi tek kelimeden değil, görev örneklerinden ölçülür.
 :::
 ::::
@@ -2484,7 +2959,7 @@ belirler ve ölçmesi kolaydır. Biçimbirim sınırlarıyla örtüşmenin, mode
 önce görmediği bir ek bileşimine genelleme yapmasına yardım edebileceği makul
 bir hipotez; bu iki çıktı onu kanıtlamıyor ve görev başarısına katkısını
 ölçmek zordur. Daha ucuz tokenleştirmenin dilbilim açısından daha makul olduğunu
-varsaymayın — biraz önce yaptığımız gibi kontrol edin.
+varsaymayın; biraz önce yaptığımız gibi kontrol edin.
 :::
 
 ### BERT'in tokenizer'ı: WordPiece ve akrabaları {#sec-tokenizer-algoritmalari}
@@ -2620,7 +3095,7 @@ veya daha iyi sonuçlar verdi.
 
 ::: {.callout-tip appearance="simple" icon="false"}
 **Üçünü çalışırken görmek isterseniz.** Alt kelime tokenleştirmesi kısmının
-sonundaki katlanır "Derinleşme: aynı tür birimi öğrenmenin üç yolu" kutusu
+sonundaki katlanır “İleri ayrıntı: aynı tür birimi öğrenmenin üç yolu” kutusu
 (@sec-metin-veri-birimler),
 üç algoritmanın en küçük sürümlerini altmış kelimelik bir Türkçe derlemde yan
 yana çalıştırıyor ve aynı iki kelimeyi üçüne de böldürüyor.
@@ -2630,9 +3105,9 @@ Bu kısmı bölümün asıl sorusuna bağlayalım. Algoritma, ölçüm tablosund
 farkların küçük bir kısmını açıklıyor. Çok dilli BERT ile BERTurk *aynı*
 algoritmayı kullanıyor; biri Türkçeden 1,23×, öbürü 0,58× alıyor. Aradaki
 farkı algoritma değil, büyük ölçüde sözlüğün hangi derlemle eğitildiği
-yaratıyor — BERTurk'ün sözlüğü daha küçük olduğu hâlde.
+yaratıyor; üstelik BERTurk'ün sözlüğü daha küçük.
 
-### Ek ücret gerçekte neye mal oluyor
+### %23 fazla token neye mal olur?
 
 Llama 3 için ölçülmüş derlem rakamını alalım: Türkçe, birebir aynı içerik için
 İngilizcenin **1,23×** token'ına mal oluyor. Bu tek sayı dört ayrı faturaya
@@ -2646,9 +3121,16 @@ benzeyen metinleri varsayıyor.
 | gecikme | üretim token başına olduğu için, saniyedeki token sayısı aynıyken Türkçe bir cevap yaklaşık %23 daha uzun sürer |
 | ön eğitim hesabı | sabit FLOP'la Türkçe bir derlemde İngilizceye göre yaklaşık %19 daha az içerik işlenir |
 
+: Llama 3'te ölçülen 1,23× oranının dört yansıması; aynı model, aynı birim fiyat ve OPUS-100'e benzeyen metin varsayımıyla hesaplandı {tbl-colwidths="[26,74]"}
+
+Bu tablo aynı tokenizer'da iki dili karşılaştırıyor. Bölümün açılışındaki
+karşılaştırma ise aynı Türkçe cümlede iki tokenizer'ı karşılaştırıyordu
+(22'ye karşı 14 token). İkisi de aynı dört satıra yansır: token sayısı kimin
+yüzünden artarsa artsın, pencere, fatura, gecikme ve eğitim hesabı onu sayar.
+
 Son sayının yönüne dikkat edin, çünkü bir oranla yapılabilecek en kolay hata
 budur. Türkçe 1,23× *daha fazla* token'a mal oluyor, ama sabit bir token
-bütçesi içeriğin $1/1{,}23 = 0{,}813$'ünü karşılıyor — %23 değil,
+bütçesi içeriğin $1/1{,}23 = 0{,}813$'ünü karşılıyor: %23 değil,
 **%18,7 daha az**. Bu ikisi aynı rakam değil. Tabloda yalnızca API maliyeti ve
 gecikme satırları 1,23 ile çarpılıyor; bağlam penceresi ve hesap satırları ise
 1,23'e bölünüyor.
@@ -2671,8 +3153,8 @@ hukuk Türkçesi, klinik Türkçe ve Türkçe sosyal medya aynı şekilde tokeni
 olmuyor; bir derlem ortalaması sizi bu konuda uyarmaz.
 :::
 
-1,23× oranında pragmatik cevap genelde "yine de çok dilli modeli kullan"
-oluyor — %23 gerçek bir maliyet ama bir kararı tersine çevirmiyor. GPT-2'nin
+1,23× oranında pragmatik cevap genelde “yine de çok dilli modeli kullan”
+oluyor: %23 gerçek bir maliyet ama tek başına kararı tersine çevirmiyor. GPT-2'nin
 1,98 katlık oranında ise çeviriyor. Varsaymak yerine ölçmenizin sebebi bu.
 Türkçe öncelikli bir modelin açık ara kazandığı durumlar dâhil, kararın tamamı
 Türkçe NLP'ye ayrılmış bölümün (@sec-turkce-nlp) konusu.
@@ -2698,8 +3180,8 @@ Türkçe NLP'ye ayrılmış bölümün (@sec-turkce-nlp) konusu.
 
 ## Bir koşu neye mal olur {#sec-on-egitim-hesap}
 
-Yoğun (dense) bir transformer ön eğitim koşusunun hesabını — kaç
-[FLOP](#gloss-flop){#term-flop .term-ref} tükettiğini — iki sayıdan, parametre
+Yoğun (dense) bir transformer ön eğitim koşusunun hesabını (kaç
+[FLOP](#gloss-flop){#term-flop .term-ref} tükettiğini) iki sayıdan, parametre
 sayısı $N$ ve token sayısı $D$'den yaklaşık olarak kestirebilirsiniz. Kestirim, tipik bir
 koşunun maliyetine hâkim olan ağırlık matrisi çarpımlarını sayar. Dışarıda
 bıraktığı asıl terim attention'dır (dikkat mekanizması): ön eğitimin büyük kısmında kullanılan kısa
@@ -2752,14 +3234,14 @@ ayrı bir sebebi var.
   <text x="132" y="140" class="t-xs t-mid t-mono">bir × ve bir +</text>
 
   <rect x="264" y="34" width="236" height="128" rx="10" class="box-warm"/>
-  <text x="382" y="58" class="t-xs t-mid t-b t-warm">GERİ — GİRDİ</text>
+  <text x="382" y="58" class="t-xs t-mid t-b t-warm">GERİ · GİRDİ</text>
   <text x="382" y="84" class="t-sm t-mid t-b">parametre başına 2</text>
   <text x="382" y="106" class="t-xs t-mid t-muted">hatanın önceki katmanlara</text>
   <text x="382" y="120" class="t-xs t-mid t-muted">ulaşması gerekir:</text>
   <text x="382" y="140" class="t-xs t-mid t-mono">∂L/∂x</text>
 
   <rect x="514" y="34" width="236" height="128" rx="10" class="box-warm"/>
-  <text x="632" y="58" class="t-xs t-mid t-b t-warm">GERİ — AĞIRLIKLAR</text>
+  <text x="632" y="58" class="t-xs t-mid t-b t-warm">GERİ · AĞIRLIKLAR</text>
   <text x="632" y="84" class="t-sm t-mid t-b">parametre başına 2</text>
   <text x="632" y="106" class="t-xs t-mid t-muted">optimizer neyi değiştireceğini</text>
   <text x="632" y="120" class="t-xs t-mid t-muted">bilmek zorunda:</text>
@@ -2767,9 +3249,9 @@ ayrı bir sebebi var.
 
   <text x="60" y="204" class="t-xs t-b t-muted">TOPLAMDAKİ PAY</text>
   <rect x="60"  y="214" width="220" height="34" rx="5" class="box-accent"/>
-  <text x="170" y="236" class="t-xs t-mid t-b">ileri — 2ND</text>
+  <text x="170" y="236" class="t-xs t-mid t-b">ileri: 2ND</text>
   <rect x="284" y="214" width="436" height="34" rx="5" class="box-warm"/>
-  <text x="502" y="236" class="t-xs t-mid t-b">geri — 4ND</text>
+  <text x="502" y="236" class="t-xs t-mid t-b">geri: 4ND</text>
 
   <text x="60" y="278" class="t-xs t-muted">"Geri geçiş ileri geçişin yaklaşık iki katına mal olur" ifadesinin bir ölçüm değil de</text>
   <text x="60" y="294" class="t-xs t-muted">bir kestirme kural olmasının sebebi bu: bunu bir profiler bulmadı, zincir kuralı gerektiriyor.</text>
@@ -2787,11 +3269,11 @@ başına, token başına iki işlem.
 
 Geri geçişteki dört ise insanların kafasının karıştığı yer; o yüzden iki işi
 ayrı ayrı adlandıralım. Geri yayılım, bir katmandan geçerken *iki* farklı
-gradyan üretmek zorunda. Bir yandan $\partial L/\partial x$'e ihtiyacı var —
-kaybın katmanın *girdisine* göre nasıl değiştiği — yoksa hata bir alttaki
-katmana yayılamaz. Bir yandan da $\partial L/\partial W$'ye ihtiyacı var — kaybın her
-bir *ağırlığa* göre nasıl değiştiği — yoksa optimizer'ın güncelleyecek bir şeyi
-olmaz. Bunların her biri aynı şekle sahip bir başka matris çarpımıdır,
+gradyan üretmek zorunda. Bir yandan $\partial L/\partial x$'e (kaybın
+katmanın *girdisine* göre nasıl değiştiğine) ihtiyacı var; yoksa hata bir
+alttaki katmana yayılamaz. Bir yandan da $\partial L/\partial W$'ye (kaybın
+her bir *ağırlığa* göre nasıl değiştiğine) ihtiyacı var; yoksa optimizer'ın
+güncelleyecek bir şeyi olmaz. Bunların her biri aynı şekle sahip bir başka matris çarpımıdır,
 dolayısıyla her biri parametre başına token başına 2 işlem daha götürür. İki
 iş, her biri iki, toplam dört. Bu sayım yoğun matris çarpımları içindir;
 embedding tablosundan okumayı, bir MoE'de seçilmeyen uzmanları ve attention
@@ -2809,11 +3291,11 @@ yarımın altında. Buna kuralın doğrulanması demek cazip geliyor. Ama bu bir
 doğrulama değil ve bu ayrım, uyuşmanın kendisinden daha önemli.
 
 [Yayımlanan o rakamlar da zaten $6ND$ ile hesaplanmış.]{.hl} GPT-3'ün Ek D'si
-aritmetiği sütunlar hâlinde veriyor —
+aritmetiği sütunlar hâlinde veriyor:
 "Fwd-pass flops per active param per token: 2" (aktif parametre başına, token
 başına ileri geçiş FLOP'u), "Mult for bwd pass: 3" (geri geçiş için çarpan),
-"Flops per param per token: 6" (parametre başına, token başına FLOP) — ve varsayımını açıkça
-yazıyor: "attention işlemini yok sayıyoruz, çünkü analiz ettiğimiz modellerde
+"Flops per param per token: 6" (parametre başına, token başına FLOP).
+Varsayımını da açıkça yazıyor: "attention işlemini yok sayıyoruz, çünkü analiz ettiğimiz modellerde
 tipik olarak toplam hesabın %10'undan azını kullanıyor"
 [@brown2020language]. Llama 3'ün $3{,}8\times10^{25}$'i de aynı şekilde bir
 *bütçe*: Meta'nın önceden sabitlediği ve sonra ona sığacak bir model boyutu
@@ -2824,8 +3306,8 @@ bunu doğrulamak değerli, ama hepsi bu. $6ND$'ye güvenmenin sebebi yukarıdaki
 şekildeki türetme, bu tablo değil. Tablonun size kazandırdığı şey pratik:
 laboratuvarlar bu şekilde saydığına göre, parametre ve token sayısı veren
 herhangi bir duyuruyu okuyup onların açıklayacağı sayıyı yeniden
-hesaplayabilirsiniz — ve bir sonraki kısmın gösterdiği gibi, o sayının neyi
-dışarıda bıraktığını da bilirsiniz.
+hesaplayabilirsiniz. Bir sonraki alt başlığın gösterdiği gibi, o sayının
+neyi dışarıda bıraktığını da bilirsiniz.
 
 ### Nerede doğru olmaktan çıkıyor
 
@@ -2855,7 +3337,7 @@ yaklaşık çarpan olarak okuyun.
 ::: {.column-margin}
 Ters yöne iten daha küçük bir hata daha var. Girdi embedding'i bir matris
 çarpımı değil, bir *tablodan okuma* (lookup); yani neredeyse hiç FLOP
-harcamıyor — buna karşın parametreleri $N$'in içinde sayılıyor. Llama 3
+harcamıyor; buna karşın parametreleri $N$'in içinde sayılıyor. Llama 3
 8B'nin çıktı katmanıyla ağırlık paylaşmayan (untied) embedding'i
 $128{.}256 \times 4096 = 525$M parametre, yani $N$'inin **%6,5**'i. Daha
 geniş modellerde embedding'in payı küçülür: 70B'de yalnızca %1,5, 405B'de
@@ -2889,7 +3371,7 @@ veriyor [@grattafiori2024llama3].
 | 8.000 H100 üzerinde | 160,6 gün | 30,84M ÷ 8.000 ÷ 24; eşit tahsis varsayımı |
 | 16.000 H100 üzerinde | 80,3 gün | makaledeki en büyük filo; aynı varsayım, gerçek koşu takvimi değil |
 | 24.000 H100 üzerinde | 53,5 gün | aynı varsayım |
-| \$2,00/GPU-saatten kiralanırsa | ≈ \$62M | varsayımsal kiralama fiyatı; tarihe ve sağlayıcıya göre değişir |
+| \$2,00/GPU-saatten kiralanırsa | ≈ \$62M | varsayımsal fiyat (USD, H100 GPU-saati başına); gerçek fiyat tarihe, sağlayıcıya ve sözleşmeye göre değişir |
 | \$3,00/GPU-saatten kiralanırsa | ≈ \$93M | aynı hesap, başka birim fiyat; gerçek fatura değil |
 
 Meta'nın kartı Llama 3.1 ailesinin tamamını **39,3M H100-saat** olarak veriyor:
@@ -2910,18 +3392,21 @@ sağlayıcı teklifi, kapasite ve hizmet koşullarıyla yeniden hesaplayın;
 kiralama, satın alma ve ortaklık seçeneklerinden yalnızca biri.
 :::
 
-### Broşür ile veri merkezi
+### Donanımın tepe hızı ile gerçekleşen hız: MFU
 
-Şimdi sıra, bir GPU kümesi (cluster) işletmiş olanları bunun hakkında yalnızca
-okumuş olanlardan ayıran sayıda.
+Bu alt başlıktaki sayı, bir GPU kümesinin (cluster) kâğıttaki hızının ne
+kadarının gerçekten eğitime dönüştüğünü gösterir.
 
-Bir H100 SXM, yoğun (dense) BF16 (bfloat16: derin öğrenmede yaygın 16 bitlik
-kayan nokta biçimi) için **989 TFLOP/s** olarak
-derecelendirilmiştir. (1.979 rakamını da göreceksiniz; o, 2:4 yapılandırılmış
-seyreklik (structured sparsity) ile çalışan aynı
-yonga — ön eğitimin kullanmadığı, farklı bir işlem. PCIe kartı ise SXM'den
-yaklaşık dörtte bir daha yavaş: yoğun BF16'da 756 TFLOP/s. Herhangi bir karşılaştırma yapmadan önce size hangi
-sayının verildiğini kontrol edin.) Bir koşunun ihtiyaç duyduğu FLOP'u,
+Önce tepe hızın kendisi. NVIDIA'nın H100 ürün sayfası (Aralık 2026'da
+bakıldı) H100 SXM için BF16'da (bfloat16: derin öğrenmede yaygın 16 bitlik
+kayan nokta biçimi) **1.979 TFLOP/s** yazıyor. Sayfanın dipnotu bu rakamın
+seyreklikle (sparsity) verildiğini belirtiyor. Ön eğitimin kullandığı yoğun
+(dense) hesapta değer bunun yarısıdır: **989 TFLOP/s**. Llama 3 makalesinin
+MFU oranı da bu değere göre hesaplanmış (aşağıdaki ayrıntı kutusunda
+doğruluyoruz). Aynı sayfadaki H100 NVL kartının seyrek değeri ise 1.671
+TFLOP/s; kart ve form faktörü değişince tepe değer de değişir. Herhangi bir
+karşılaştırma yapmadan önce size hangi sayının, hangi kart ve hangi
+hassasiyet için verildiğini kontrol edin. Bir koşunun ihtiyaç duyduğu FLOP'u,
 GPU'larının tahsis edildikleri saatler boyunca üretebilecekleri FLOP'a bölün;
 karşınıza [model FLOP
 kullanımı](#gloss-model-flops-utilization){#term-model-flops-utilization .term-ref}
@@ -2944,7 +3429,7 @@ Yayımlanan GPU-saatlerden çıkan tablo şu:
 
 ::: {.column-margin}
 8B ve 70B'nin token sayıları kartın düz metninden geliyor: "~15 trilyon
-token" — aynı koşular için teknik tablosu "15T+" diyor. Yalnızca 405B'nin
+token"; aynı koşular için teknik tablosu "15T+" diyor. Yalnızca 405B'nin
 15,6T'si kesin olarak belirtilmiş, o da sadece makalede. $D$'deki birkaç
 yüzdelik oynaklık resmi değiştirmiyor.
 :::
@@ -2956,7 +3441,7 @@ aritmetiğimizle ilgili.
 
 **Büyük kısmı muhtemelen duruşlardan geliyor.** Makale bunu, göz gezdirirken
 kolayca atlanan bir cümlede söylüyor. Ön eğitimin 54 günlük bir kesitinde
-**466 iş kesintisi** yaşanmış — 47'si planlı, 419'u beklenmedik — ve koşu
+**466 iş kesintisi** yaşanmış (47'si planlı, 419'u beklenmedik) ve koşu
 ">%90 etkin eğitim süresi"ni korumuş [@grattafiori2024llama3]. O sınırı tam
 0,90 alıp tek bir aşamanın %41'ini koşunun tamamına uygularsanız:
 
@@ -2965,14 +3450,23 @@ $$
 $$
 
 %36,9, makalenin bildirdiği bir sayı değil, açıklayıcı bir rakam. Bu okumayla duruşlar, 6,5 puanın **4,1**'ini
-açıklamış olur. Kötü kernel'ler (GPU üzerinde çalışan tek tek hesap rutinleri) değil, zayıf bir framework değil, beceriksizlik
-değil. Donanım bozulur, bir düğüm devre dışı kalır, iş son checkpoint'ten
-yeniden başlar ve yapılmış işin bir kısmını tekrarlar. Haftalarca çalışan
-16.000 GPU'da her üç saatte bir şeyin bozulması kriz değildir — işin
-doğasıdır.
+açıklamış olur. Bu kaybın kaynağı kernel'ler (GPU üzerinde çalışan tek tek
+hesap rutinleri) ya da yazılım çerçevesi değil. Donanım bozulur, bir düğüm
+devre dışı kalır, iş son checkpoint'ten yeniden başlar ve yapılmış işin bir
+kısmını tekrarlar. Haftalarca çalışan 16.000 GPU'da her üç saatte bir şeyin
+bozulması kriz sayılmaz; bu ölçekte olağan bir durumdur.
 
-**Kalanı kümeden değil, kendi hesap yöntemimizden kaynaklanıyor gibi
-görünüyor.** Oranın payını (numerator:
+**Kalanı büyük olasılıkla kendi hesap yöntemimizden geliyor.** Oranın
+payını $6ND$ ile kestirdik ve $6ND$ attention'ı dışarıda bırakıyor. Makalenin
+MFU'su ise büyük olasılıkla attention'ı yararlı iş olarak sayıyor.
+Attention'ı geri ekleyince 405B için etkin MFU %36,0–37,1 aralığına çıkıyor
+ve duruşlardan beklenen %36,9'u içine alıyor. Hesabın ayrıntısı aşağıdaki
+kutuda.
+
+::: {.callout-note collapse="true"}
+## İleri ayrıntı: attention'ı geri ekleyerek MFU'yu yeniden hesaplamak
+
+Oranın payını (numerator:
 gerçekten yapılan yararlı iş; payda ise tepe FLOP/s × süre) $6ND$ ile kestirdik ve $6ND$ attention'ı dışarıda
 bırakıyor. Standart MFU hesabı, modelin attention matris çarpımlarını yararlı
 iş olarak sayar (yalnızca bellek kazanmak için aktivasyonları yeniden hesaplamak
@@ -2980,9 +3474,9 @@ gibi fazladan işleri dışarıda bırakır); makalenin MFU'su da büyük olası
 geleneği izliyor. Bizim payımız ise attention'ı hiç içermiyor. İki farklı
 ölçümü karşılaştırıp aradaki farka israf diyoruz. Attention'ı geri ekleyelim:
 yukarıda türettiğimiz token başına $6Lnd$ düzeltmesini ve makalenin kendi
-takvimini kullanarak — koşunun büyük kısmında 8K bağlam, ardından altı aşamada
-128K'ya tırmanan "yaklaşık 800B eğitim token'ı"
-[@grattafiori2024llama3]:
+takvimini kullanıyoruz. Takvim şöyle: koşunun büyük kısmında 8K bağlam,
+ardından altı aşamada 128K'ya tırmanan "yaklaşık 800B eğitim token'ı"
+[@grattafiori2024llama3].
 
 | model | yalnızca $6ND$ | attention düzeltmeli | %41 $\times\,0{,}90$, açıklayıcı |
 |:--|--:|--:|--:|
@@ -2993,26 +3487,26 @@ takvimini kullanarak — koşunun büyük kısmında 8K bağlam, ardından altı
 Aralıklar uzun bağlam kuyruğunu kapsıyor: alt uç bu kuyruğun tamamının 8K'da,
 üst uç ise tam 128K'da koştuğunu varsayıyor; gerçek ise ikisinin arasında bir
 yerde, çünkü bağlam aşamalar hâlinde büyüdü. Karşılaştırılacak yayımlanmış bir
-MFU'ya sahip tek model 405B — makalenin Tablo 4'ü "Llama 3 405B ön eğitiminin
+MFU'ya sahip tek model 405B: makalenin Tablo 4'ü "Llama 3 405B ön eğitiminin
 her aşamasını" kapsıyor ve daha küçük koşular hakkında hiçbir şey söylemiyor.
 O tek model için düzeltilmiş aralık, makalenin kendi sayılarından öngörülen
 değeri içine alıyor: öngörülen %36,9'un etrafında %36,0–37,1'lik
 bir aralık; bu tür bir yeniden hesaplamanın ulaşabileceği en yakın nokta budur.
-Elmayla armudu karşılaştırmayı bıraktığınız anda broşür, makale ve fatura
-birbiriyle uyumlu görünüyor. Zinciri, ölçülenle varsayılanı ayırarak bir kez daha
+Aynı şeyi ölçen sayıları karşılaştırdığınız anda ürün sayfası, makale ve
+fatura birbiriyle uyumlu görünüyor. Zinciri, ölçülenle varsayılanı ayırarak bir kez daha
 yazalım: makalenin *ölçtüğü* anlık MFU %41 → %90 etkin süre *varsayımıyla*
 %36,9 (açıklayıcı) → yayımlanan GPU-saatlerden *bizim hesapladığımız* $6ND$
 değeri %34,5 → attention eklenince %36,0–37,1.
 
-::: {.column-margin}
 Aynı Tablo 4, %43'lük aşamada GPU başına **430 TFLOP/s** bildiriyor. $430/989 =
-\%43{,}5$ — bu da makalenin oranı seyreklik sayısına göre değil, *yoğun* 989
+\%43{,}5$; bu da makalenin oranı seyreklik sayısına göre değil, *yoğun* 989
 tepe değerine göre hesapladığını doğruluyor. Kontrol etmeye her zaman değer.
 :::
 
-İki ders var ve sizi kurtaracak olan ikincisi: kesintiler, hiçbir kernel
-ayarının ortadan kaldıramayacağı gerçek ve büyük bir bedeldir ve **bir MFU
-rakamı, siz payına neyin girdiğini öğrenene kadar hiçbir şey ifade etmez.** Bir
+Buradan iki ders çıkıyor. Birincisi, kesintiler hiçbir kernel ayarının
+ortadan kaldıramayacağı gerçek ve büyük bir bedeldir. İkincisi pratikte daha
+çok işe yarar: **bir MFU rakamı, payına neyin girdiğini öğrenene kadar hiçbir
+şey ifade etmez.** Bir
 satıcı size bir kullanım oranı söylediğinde, payında ne olduğunu sorun.
 
 ::: {.callout-note appearance="simple" icon="false"}
@@ -3023,7 +3517,7 @@ farkla aynı olgu değil; aynı şekilde de açıklanmamalı. Olası etkenler
 (iletişim birimi başına daha az aritmetik, gecikmeyi arkasına gizleyecek daha
 az iş), paralellik düzeni başka bir model için ayarlanmış olabilir, ve
 yayımlanan saatler duruşları, değerlendirmeyi ya da checkpoint almayı
-kapsıyor olabilir — kart bu saatleri yalnızca "her modelin eğitimi için
+kapsıyor olabilir. Kart bu saatleri yalnızca "her modelin eğitimi için
 gereken toplam GPU süresi" diye tanımlıyor. 8B için yayımlanmış bir anlık MFU
 olmadığından bu etkenlerin payını belirleyemiyoruz. 8B satırını kernel
 kalitesinin ya da küçük modellerin genel verimliliğinin ölçümü olarak
@@ -3035,6 +3529,16 @@ verimli görünüyor]{.hl}.
 
 Yukarıdaki her şey dört çarpmadan ibaret. Girdileri değiştirin ve hangisinin
 baskın çıktığını izleyin.
+
+**Kaydırıcıları oynatmadan önce tahmin edin.** Varsayılan ayarlarda (8B
+parametre, 300B token, %35 MFU, 512 H100) koşu bir günden kısa mı sürer, bir
+haftadan uzun mu? Token sayısını iki katına çıkarınca süre ne olur? MFU'yu
+%35'ten %45'e çıkarmak süreyi aynı oranda mı kısaltır?
+
+Kiralama fiyatı kaydırıcısı USD/GPU-saat cinsinden ve varsayımsaldır. Gerçek
+bir teklifle hesap yaparken fiyatın tarihini, para birimini ve neyi
+kapsadığını (depolama, ağ, destek) yanına yazın; GPU fiyatları aylar içinde
+belirgin biçimde değişebiliyor.
 
 ```{ojs}
 //| echo: false
@@ -3054,8 +3558,8 @@ viewof preMfu = Inputs.range([5, 60], { value: 35, step: 0.5, label: "Etkin MFU 
 ```{ojs}
 //| echo: false
 viewof preGpu = Inputs.select(
-  ["H100 BF16 yoğun — 989 TFLOP/s", "A100 BF16 — 312 TFLOP/s", "H200 BF16 yoğun — 989 TFLOP/s"],
-  { value: "H100 BF16 yoğun — 989 TFLOP/s", label: "Hızlandırıcı" }
+  ["H100 SXM, BF16 yoğun: 989 TFLOP/s", "A100, BF16 yoğun: 312 TFLOP/s", "H200 SXM, BF16 yoğun: 989 TFLOP/s"],
+  { value: "H100 SXM, BF16 yoğun: 989 TFLOP/s", label: "Hızlandırıcı" }
 )
 ```
 
@@ -3096,7 +3600,7 @@ html`<table style="width:100%; border-collapse:collapse; font-size:0.95rem">
           ? (preCalc.gpuHours / 1e6).toFixed(2).replace(".", ",") + "M"
           : Math.round(preCalc.gpuHours).toLocaleString("tr-TR")
       }</td></tr>
-  <tr><td style="padding:6px 10px">${preFleet.toLocaleString("tr-TR")} GPU üzerinde wall-clock süresi</td>
+  <tr><td style="padding:6px 10px">${preFleet.toLocaleString("tr-TR")} GPU üzerinde geçen süre</td>
       <td style="padding:6px 10px; text-align:right; font-weight:600">${
         preCalc.days < 1
           ? (preCalc.days * 24).toFixed(1).replace(".", ",") + " saat"
@@ -3110,7 +3614,7 @@ html`<table style="width:100%; border-collapse:collapse; font-size:0.95rem">
       }</td></tr>
   <tr><td style="padding:6px 10px">parametre başına token</td>
       <td style="padding:6px 10px; text-align:right; font-weight:600">${preCalc.perParam.toFixed(1).replace(".", ",")}${
-        preCalc.perParam < 20 ? " — Chinchilla'nın altında" : ""
+        preCalc.perParam < 20 ? " (Chinchilla'nın yaklaşık 20'sinin altında)" : ""
       }</td></tr>
 </table>`
 ```
@@ -3118,24 +3622,24 @@ html`<table style="width:100%; border-collapse:collapse; font-size:0.95rem">
 Girmeye değer üç ayar.
 
 **8B parametre, 15.000B token, %14 MFU** Llama 3.1 8B'yi yeniden üretiyor.
-Tablo, Meta'nın yayımladığı **1,46M**'ye karşılık **1,44M GPU-saat** gösteriyor
-— kalan %1,4'lük fark, kaydırıcının yarım puanlık adımından (%13,9 ile sonuç tam
+Tablo, Meta'nın yayımladığı **1,46M**'ye karşılık **1,44M GPU-saat** gösteriyor.
+Kalan %1,4'lük fark, kaydırıcının yarım puanlık adımından (%13,9 ile sonuç tam
 tutardı) ve gerçek modelin 8,00B değil 8,03B parametreye sahip olmasından
 geliyor. Araca güvenebileceğiniz kadar yakın.
 
-**%35'te 405B ve 15.600B** amiral gemisini yeniden üretiyor: yayımlanan
+**%35'te 405B ve 15.600B** ailenin en büyük modelini yeniden üretiyor: yayımlanan
 30,84M'ye karşılık 30,42M GPU-saat. MFU kaydırıcısını bir adım aşağı, bu
 bölümde daha önce hesapladığımız etkin değer olan **%34,5**'e çekin; tablo
 30,86M gösteriyor, yani yayımlanan sayının kendisi. Bu bir iç tutarlılık
 kontrolü: %34,5'i zaten bu GPU-saatlerden türetmiştik. Bir koşunun MFU'sunu
 bildiğiniz anda dört çarpma onun GPU-saatini yeniden üretir.
 
-**%35'te 10B ve 200B** ciddi bir akademik koşu — parametre başına 20,0 token,
+**%35'te 10B ve 200B** ciddi bir akademik koşu: parametre başına 20,0 token,
 Chinchilla çalışmasındaki yaklaşık orana bir örnek (belirli bir derlem için
 kanıtlanmış bir optimum değil); saati \$2,50'den yaklaşık **9.600 GPU-saat** ve
 **\$24.000**. Şimdi filoyu 512'den, iyi fonlanmış bir üniversite laboratuvarının
-gerçekte sahip olduğuna daha yakın olan **64**'e düşürün ve wall-clock
-süresinin bir günün altından **6,3 güne** çıkışını izleyin. Sonra token sayısını, süre kabul
+gerçekte sahip olduğuna daha yakın olan **64**'e düşürün ve geçen sürenin
+bir günün altından **6,3 güne** çıkışını izleyin. Sonra token sayısını, süre kabul
 edilebilir olmaktan çıkana kadar artırın. Asıl ders bu son adımda: [bu
 ölçekte bağlayıcı kısıt çoğu zaman FLOP değil, takvim olur]{.hl}.
 
@@ -3143,7 +3647,7 @@ edilebilir olmaktan çıkana kadar artırın. Asıl ders bu son adımda: [bu
 **H200 seçeneği bilerek etkisiz bırakıldı.** Koda bakın: H100 ile aynı 989
 TFLOP/s'yi hesaplıyor, yani onu seçmek hiçbir şeyi değiştirmiyor. Bu bir hata
 değil. NVIDIA'nın kendi teknik belgelerine göre iki yonganın BF16 tensor
-çekirdeği işlem hızı aynı; farklı olan bellek — H100'de **3,35 TB/s hızda 80
+çekirdeği işlem hızı aynı; farklı olan bellek: H100'de **3,35 TB/s hızda 80
 GB**, H200'de ise **4,8 TB/s hızda 141 GB HBM3e**. Bir H200 size, modeli o kadar
 çok parçaya bölmek (sharding) zorunda kalmadan daha büyük batch'ler ve daha
 uzun bağlamlar kazandırır;
@@ -3154,7 +3658,7 @@ bir MFU iyileşmesi varsa kaydırıcıya onu girin, yoksa kaydırıcıyı kendil
 yükseltmeyin. Fiyatı da ayrı hesaplayın.
 
 [Genelde eksiğiniz olan şey aritmetik değil, bellek kapasitesi ve bellek bant
-genişliğidir]{.hl} — ve bu hesap makinesi, yapısı gereği bu dersi size
+genişliğidir]{.hl}. Bu hesap makinesi, yapısı gereği bu dersi size
 veremez, çünkü $6ND$ belleğin var olduğunu bilmiyor. Bu
 bölümdeki bir formül size temiz bir cevap verdiğinde bunu aklınızda tutun.
 :::
@@ -3170,25 +3674,25 @@ bölümdeki bir formül size temiz bir cevap verdiğinde bunu aklınızda tutun.
 - 128K bağlamdaki üç katı aşan çarpan her model ve uygulamada aynı
   değildir.
 - Eksik 6,5 puanın duruşlarla FLOP sayımı arasında paylaştırılması bir
-  okuma, kesin bir ayrım değil; broşür, makale ve fatura arasındaki uyum da
+  okuma, kesin bir ayrım değil; ürün sayfası, makale ve fatura arasındaki uyum da
   farkın hangi oranda duruşlardan, hangi oranda FLOP sayımından doğduğunu
   kanıtlamaz.
-- %36,9'u veren iki adım — %90 sınırını tam 0,90 almak ve tek bir aşamanın
-  %41'ini koşunun tamamına uygulamak — birer tercih.
+- %36,9'u veren iki adım (%90 sınırını tam 0,90 almak ve tek bir aşamanın
+  %41'ini koşunun tamamına uygulamak) birer tercih.
 - Hesap makinesi bilinen bir koşunun GPU-saatini yeniden üretir; gelecekteki
   bir koşunun MFU'sunu önceden bilmek ise ayrı bir iş.
 - Gerçek bir planda kesintileri ve kaynağa erişimi de hesaba katın.
 :::
 
-### Chinchilla'ya kim uydu peki?
+### Hangi modeller Chinchilla oranına uydu?
 
 @sec-olcekleme-yasalari hesap-optimal oranı vermişti: parametre başına yaklaşık
 20 token [@hoffmann2022chinchilla]. Aşağıdaki tabloda Chinchilla'nın kendisi
 dışında hiçbir model buna uymuyor. Ama bu oran, Chinchilla'nın deney
 koşulları için bir referans, evrensel bir optimum değil: Meta'nın kendi veri
 karışımı üzerinde kurduğu ölçekleme yasası, $3{,}8\times10^{25}$ FLOP için
-16,55T token üzerinde 402B parametre öneriyor — parametre başına yaklaşık 41
-token. Meta, 405B'yi bu yüzden kendi bütçesi için "yaklaşık hesap-optimal"
+16,55T token üzerinde 402B parametre öneriyor; bu, parametre başına yaklaşık
+41 token. Meta, 405B'yi bu yüzden kendi bütçesi için "yaklaşık hesap-optimal"
 sayıyor [@grattafiori2024llama3].
 
 | model | parametre başına token |
@@ -3200,7 +3704,7 @@ sayıyor [@grattafiori2024llama3].
 | Llama 3.1 8B | 1.868,0 |
 
 GPT-3 çizginin bir büyüklük mertebesi *altında* duruyor; Chinchilla'nın
-yayımlanma sebebi zaten bu bulguydu — model fena hâlde az
+yayımlanma sebebi zaten bu bulguydu: model fena hâlde az
 eğitilmişti. Her Llama Chinchilla çizgisinin üstünde, küçük modeller ise çok
 üstünde: 8B, parametre başına neredeyse **1.900 token** gördü; bu, Chinchilla
 referansının doksan üç katı. Meta bunu bilerek yaptığını söylüyor: küçük
@@ -3211,7 +3715,7 @@ sonuç veriyor [@grattafiori2024llama3].
 Bu bir hata değil, moda da değil; farklı bir hedefe yönelik farklı bir
 optimizasyon.
 
-### Bir kez eğit, sonsuza kadar sun
+### Eğitim bir kez, çıkarım her istekte ödenir
 
 Chinchilla tipi seçim, belirli bir eğitim hesabıyla ulaşılan kaybı en aza
 indirmeyi amaçlıyor (eşdeğer olarak: belirli bir kayba en az eğitim hesabıyla
@@ -3219,8 +3723,8 @@ indirmeyi amaçlıyor (eşdeğer olarak: belirli bir kayba en az eğitim hesabı
 çünkü eğitim bir kez ödenir; çıkarım ise model emekliye ayrılana kadar her
 istekte yeniden ödenir.
 
-Aritmetik kısa. Bir token üretmek yaklaşık $2N$ FLOP'a mal olur — yalnızca ileri
-geçiş, geri geçiş yok. Yani Llama 3.1 8B için:
+Aritmetik kısa. Bir token üretmek yaklaşık $2N$ FLOP'a mal olur (yalnızca
+ileri geçiş, geri geçiş yok). Yani Llama 3.1 8B için:
 
 $$
 \underbrace{7{,}23\times10^{23}}_{\text{eğitim}} \;\Big/\;
@@ -3260,8 +3764,8 @@ bunun, ikisi de aynı yöne iten iki sebebi var:
   tek bir küçük matris-vektör çarpımı yapabilmek için ağırlık matrisinin
   tamamını bellekten okumak demektir. Eğitim ise aynı ağırlıkları bir kez okur
   ve bir batch'teki binlerce token üzerine amorti eder. Ön eğitim %35–40 MFU'yu
-  sürdürürken decode tipik olarak yüzde birkaçta koşar — yonga hesap yapmıyor,
-  belleği bekliyordur.
+  sürdürürken decode tipik olarak yüzde birkaçta koşar; yonga hesap yapmaktan
+  çok belleği bekler.
 - *Prefill bu formülde maliyetsiz, gerçekte değil.* Her *girdi* token'ı da
   $2N$'e mal olur ve gerçek iş yüklerinin çoğu, geri aldığından çok daha fazla
   girdi gönderir. Uzun bir sistem prompt'u, erişimle getirilmiş bir belge, bir sohbet
@@ -3281,13 +3785,13 @@ Karşılaştırmayı FLOP yerine, fiilen kiraladığınız şey olan GPU-saat ci
 aynı %13,9 ve bu tesadüf değil: [FLOP'u FLOP'a bölmek, decode sunucunuzun
 Meta'nın eğitimde kullandığı GPU kümesi kadar verimli olduğunu sessizce
 varsayar]{.hl}. Böyle
-yazınca varsayımın savunulamaz olduğu apaçık ortaya çıkıyor — decode'un bütün
+yazınca varsayımın savunulamaz olduğu apaçık ortaya çıkıyor: decode'un bütün
 meselesi, eğitimin batch yapabildiği gibi batch yapamamasıdır.
 
 Yani 45 trilyon, bu tablodaki iyimser uç; GPU-saat cinsinden kesişim, decode
 verimliliğine göre ciddi trafiğin yaklaşık iki ayı ile bir yılı biraz aşan bir
 süre arasında bir yerde. Bu kesişim, aşırı eğitimin kendini ne zaman amorti
-ettiğini tek başına söylemez — onu yukarıdaki iki modelli başa baş formülü,
+ettiğini tek başına söylemez; onu yukarıdaki iki modelli başa baş formülü,
 eşit kaliteli iki modelin eğitim, sunum ve işletme giderleriyle söyler.
 Söylediği şu: ciddi trafikte çıkarımın maliyeti, eğitiminkini temiz FLOP
 hesabının önerdiğinden daha erken yakalayabilir; token başına çıkarım
@@ -3306,9 +3810,9 @@ Modelin ömrü boyunca üretmesini beklediğiniz *toplam* token sayısını mode
 $2N$'i ile çarpın ve o modelin eğitim hesabıyla karşılaştırın. Sonuç eğitim
 hesabının üç büyüklük mertebesi altındaysa, başka birinin çıkarım filosunda bir
 yuvarlama hatasısınız demektir; eğitmek yerine kiralamak büyük olasılıkla daha
-mantıklı. Kararı asıl veren tam hesap — API faturasına karşı eğitim
-artı dağıtım artı işletme — mülakat sorularının
-üçüncüsünde (@sec-on-egitim-mulakat) ele alınıyor.
+mantıklı. Kararı asıl veren tam hesap (API faturasına karşı eğitim artı
+dağıtım artı işletme) mülakat sorularının sonuncusunda
+(@sec-on-egitim-mulakat) ele alınıyor.
 :::
 
 ## Model manzarası {#sec-model-manzarasi}
@@ -3375,7 +3879,7 @@ harmanlar.
   <text x="648" y="243" class="t-xs t-mid t-b t-accent">Apache 2.0</text>
   <text x="648" y="256" class="t-xs t-mid t-muted">ağırlık, kod</text>
 
-  <text x="382" y="306" class="t-xs t-mid t-muted">Neredeyse her gerçek karar orta satırda verilir — ve adı "açık" olan bu satır,</text>
+  <text x="382" y="306" class="t-xs t-mid t-muted">Neredeyse her gerçek karar orta satırda verilir; adı "açık" olan bu satır</text>
   <text x="382" y="322" class="t-xs t-mid t-muted">aslında sunmadığı üç şeyi vaat eder.</text>
 </svg>
 ```
@@ -3389,9 +3893,9 @@ koyabilir. Tek başına "açık" kelimesi bunlardan hangisi olduğu hakkında hi
 
 ### Her sütun size ne kazandırıyor
 
-**Ağırlıklar** size dağıtımı kazandırır. Elinizdeyse — bir modeli
+**Ağırlıklar** size dağıtımı kazandırır. Ağırlıklar elinizdeyse (bir modeli
 [açık ağırlıklı model](#gloss-open-weights-model){#term-open-weights-model .term-ref}
-(open-weights model) yapan şey budur — modeli lisansın izin verdiği ölçüde
+(open-weights model) yapan şey budur), modeli lisansın izin verdiği ölçüde
 kendi donanımınızda, kendi ülkenizde çalıştırabilirsiniz. İsteklerin gerçekten
 kurum dışına çıkmaması için servis mimarisini, kayıtları, telemetriyi ve
 bağlı araçları da denetlemeniz gerekir. Kişisel veriyi yurt dışına aktarma
@@ -3417,8 +3921,8 @@ bir hukukçuya cevap veremez [@longpre2024audit] ve üretimde karşınıza çık
 ezberlenmiş bir pasajı araştıramazsınız.
 
 **Eğitim kodu** size yordamı inceleme ve, daha da işe yarayanı,
-*değiştirme* olanağını kazandırır — bir makaleden yola çıkmak yerine tarifi
-kendi derleminiz üzerinde koşturabilmeyi. Tam yeniden üretim için veri, ortam
+*değiştirme* olanağını kazandırır: bir makaleden yola çıkmak yerine tarifi
+kendi derleminiz üzerinde koşturabilirsiniz. Tam yeniden üretim için veri, ortam
 ve hesap bütçesi de gerekir.
 
 **Lisans** ise erişebildiğiniz bileşenleri bir üründe hangi koşullarla
@@ -3429,13 +3933,16 @@ sağlamaz.
 
 Ayrıca bir satırın *içinde* değişen sütun da bu; şemanın bir sembol seçmek
 yerine "değişir" demesinin sebebi budur. Orta satırda adı geçen üç modelin üçü
-de ağırlıkları yayımlıyor, veriyi ve kodu saklıyor — ama Mistral 7B ve Qwen
+de ağırlıkları yayımlıyor, veriyi ve kodu saklıyor. Ama Mistral 7B ve Qwen
 2.5 boyutlarının çoğu, tamamen açık modellerin kullandığı lisansın aynısı olan
 düz **Apache 2.0** ile yayımlanıyor; Llama 3.1 ise **özel şartlar** taşıyor.
 [İki yayım üç sütunda birebir aynı olup dördüncüde tamamen ayrışabilir]{.hl},
 dolayısıyla burada kestirme yol yok: modele tek tek bakmanız gerekir. Bazen
-modelin belirli *boyutuna* bile bakmanız gerekir: Qwen 2.5'in 3B ve 72B
-modelleri Apache 2.0 ile değil, Qwen'in kendi lisanslarıyla yayımlanıyor.
+modelin belirli *boyutuna* bile bakmanız gerekir. Qwen 2.5'in 7B modeli
+Apache 2.0 ile geliyor. 3B modeli ise ticari olmayan kullanımı öngören “Qwen
+RESEARCH LICENSE AGREEMENT” ile, 72B modeli de aylık 100 milyonun üstünde
+aktif kullanıcıda ayrı lisans isteyen “Qwen LICENSE AGREEMENT” ile
+yayımlanıyor (model kartlarından, Aralık 2026).
 
 ::: {.callout-warning appearance="simple" icon="false"}
 **Lisansı, benchmark tablosundan önce okuyun.** Llama 3.1 Topluluk Lisansı
@@ -3450,27 +3957,52 @@ lisans metninden üç somut koşul:
   açıyorsanız **"Built with Llama"** ibaresini göstermeniz ve sözleşmenin bir
   kopyasını birlikte vermeniz gerekir;
 - Llama'yı ya da çıktılarını kullanarak eğittiğiniz veya iyileştirdiğiniz ve
-  ardından dağıttığınız ya da erişime açtığınız her modelin adı **"Llama" ile
-  başlamalıdır**.
+  ardından dağıttığınız ya da erişime açtığınız bir modelin adının başına
+  **“Llama”** ibaresini eklemeniz gerekir.
 
 Bunların hiçbiri bir üniversite projesini ya da şirketlerin çoğunu durdurmaz.
 Ama hepsi, Apache 2.0 gibi OSI onaylı bir lisansın dayatmadığı koşullar; ayrımın
 bir adı olmasının sebebi bu. Koşullar sürümden sürüme değişebilir; kullanacağınız
 sürümün özgün lisansını okuyun. Buna karşılık OLMo, kodu ve
 ağırlıkları Apache 2.0 ile, ön eğitim derlemi Dolma'yı ise açık veri lisansı
-ODC-BY ile yayımlıyor [@groeneveld2024olmo; @soldaini2024dolma] — ve ardılları
-bu taahhüdü sürdürdü.
+ODC-BY ile yayımlıyor [@groeneveld2024olmo; @soldaini2024dolma]. Ardılları
+olan OLMo 2 ile Olmo 3'ün ağırlıkları da Apache 2.0 ile yayımlandı (model
+kartlarından, Aralık 2026).
 :::
 
 **Izgaradaki isimler çabuk eskir; ızgaranın kendisi eskimez.** Yukarıdaki
-örnekler 2024 yayımları. O günden bu yana (Ekim 2026 itibarıyla) açık ağırlıklar satırı, farklı
-lisanslarla gelen büyük uzman karışımı modelleriyle doldu — MIT lisanslı
-DeepSeek-R1, Apache 2.0 lisanslı Qwen3, yine özel bir topluluk lisansıyla gelen
-Llama 4. Yalnızca API ile çalışan laboratuvarların en bilineni OpenAI bile kendi
-açık ağırlıklı modellerini yayımladı (gpt-oss, Ağustos 2025, Apache 2.0).
-Demek ki bir satır bir şirketi değil, bir *yayımı* tarif ediyor: aynı
-laboratuvar aynı anda iki satırda birden durabilir. Her yayımı dört sütunun
-dördünde de, seçtiğiniz gün yeniden kontrol edin.
+örnekler 2024 yayımları. Aşağıdaki tablo, o günden bu yana açık ağırlıklar
+satırına eklenen yayımlardan bir seçki. Aralık 2026 itibarıyla geçerlidir:
+bilgiler 20 Aralık 2026'da Hugging Face model kartlarından, lisans
+dosyalarından ve Llama 4 için Meta'nın GitHub'daki model kartından alındı.
+Bağlam sütunu model kartının bildirdiği üst sınırdır; kendi donanımınızda ve
+kendi görevinizde ulaşacağınız değer değildir.
+
+| model (yayımlayan) | yayım | lisans | parametre: toplam / aktif | bağlam (model kartında) |
+|:--|:--|:--|:--|:--|
+| [DeepSeek-R1](https://huggingface.co/deepseek-ai/DeepSeek-R1) (DeepSeek) | Ocak 2025 | MIT | 671B / 37B | 128K |
+| [Llama 4 Scout](https://huggingface.co/meta-llama/Llama-4-Scout-17B-16E) (Meta) | Nisan 2025 | Llama 4 Community License | 109B / 17B | 10M |
+| [Qwen3-235B-A22B](https://huggingface.co/Qwen/Qwen3-235B-A22B) (Qwen) | Nisan 2025 | Apache 2.0 | 235B / 22B | 32.768 yerel; YaRN ile 131.072 |
+| [gpt-oss-120b](https://huggingface.co/openai/gpt-oss-120b) (OpenAI) | Ağustos 2025 | Apache 2.0 | 117B / 5,1B | 128K |
+| [Olmo 3](https://huggingface.co/allenai/Olmo-3-1025-7B) (Ai2) | Kasım 2025 | Apache 2.0 | 7B ve 32B, yoğun | 65.536 |
+| [Qwen3.5-397B-A17B](https://huggingface.co/Qwen/Qwen3.5-397B-A17B) (Qwen) | Şubat 2026 | Apache 2.0 | 397B / 17B | 262.144 yerel; 1.010.000'e kadar |
+| [Gemma 4](https://huggingface.co/google/gemma-4-31B-it) (Google) | Nisan 2026 | Apache 2.0 | E2B'den 31B yoğuna; 26B-A4B MoE | boyuta göre 128K ya da 256K |
+| [DeepSeek-V4-Pro](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro) (DeepSeek) | Nisan 2026 | MIT | 1,6T / 49B | 1M |
+
+: Açık ağırlıklı yayımlardan bir seçki, Aralık 2026 itibarıyla. Kaynak: model kartları ve lisans dosyaları, 20 Aralık 2026'da bakıldı; seçki eksiksiz bir liste değil {tbl-colwidths="[28,13,19,20,20]"}
+
+Tablodan üç şey okunuyor. Birincisi, büyük açık modellerin çoğu artık uzman
+karışımı (MoE): toplam ve aktif parametre ayrı yazılıyor, çünkü $6ND$ hesabına
+aktif sayı, bellek hesabına toplam sayı girer (@sec-on-egitim-hesap).
+İkincisi, lisans sütunu yine yayımdan yayıma değişiyor: MIT, Apache 2.0 ve
+özel bir topluluk lisansı aynı tabloda. Yalnızca API ile çalışan
+laboratuvarların en bilineni OpenAI bile açık ağırlıklı bir model yayımladı.
+Demek ki bir satır bir şirketi değil, bir *yayımı* tarif ediyor; aynı
+laboratuvar aynı anda iki satırda birden durabilir. Üçüncüsü, bağlam
+sütunundaki sayılar karşılaştırılabilir değil: Qwen3 kartı yerel 32.768
+token'ı ve ek bir yöntemle (YaRN) ulaşılan 131.072'yi ayrı yazıyor, bazı
+kartlar yalnızca üst sınırı veriyor. Bu tablo da eskiyecek; her yayımı dört
+sütunun dördünde de, seçtiğiniz gün yeniden kontrol edin.
 
 Tamamen açık satır, bir üniversite için bir girişimden daha çok önem taşıyan bir
 sebeple var: kontrollü tekrarlama ve ablasyon deneylerinin kolayca
@@ -3509,7 +4041,8 @@ yöntemi kendiliğinden netleşecek.
 | benchmark tabloları | eğitim, ayar ve örnek seçimiyle ilişkisini kontrol edin; skorlar iyimser olabilir ve sizin görev dağılımınızı ölçmez |
 
 Üzerinde durulması gereken satır, dil satırı. Kart, "açıkça anılanların
-dışındaki dillerde" kullanımı **kapsam dışı** ilan ediyor — buna karşın iki kısım
+dışındaki dillerde" kullanımı **kapsam dışı** ilan ediyor. Llama 4'ün kartında
+da durum aynı: 12 desteklenen dil arasında Türkçe yok. Buna karşın iki kısım
 önce yaptığımız kendi ölçümümüz, Llama 3'ün tokenizer'ının Türkçeyi İngilizcenin
 1,23 katıyla işlediğini, yani test edilen çok dilli tokenizer'lar arasında çok
 dilli BERT'le birlikte en iyi sonucu paylaştığını gösterdi. Bunlar farklı
@@ -3534,11 +4067,11 @@ Hiçbir kartın cevaplamadığı, dolayısıyla kendinize sormanız gereken dör
    bunun için var.
 4. **Bu model kullanımdan kaldırıldığında ne olur?** Bir API için cevap
    "prompt'larınız, kontrol etmediğiniz bir takvime göre çalışmayı bırakır"
-   olabilir. Açık ağırlıklarda sağlayıcının takvimine bağımlılık kalkar —
-   gerçek bir bedeli olan gerçek bir özellik: lisans, çalışma ortamı, güvenlik
+   olabilir. Açık ağırlıklarda sağlayıcının takvimine bağımlılık kalkar. Bu
+   gerçek bir özellik ama bedeli de gerçek: lisans, çalışma ortamı, güvenlik
    ve bakım sorumluluğu sizde kalır.
 
-### Pratikte birini seçmek
+### Pratikte bir model seçmek
 
 Kararın dört girdisi var ve bunlar birlikte ele alınmalı. Ama işe yetenekten
 başlamak çoğu zaman verimsizdir: önce kullanımın zorunlu koşullarını yazıp
@@ -3580,7 +4113,7 @@ gerektirmiyor. Amaç, büyük bir koşuya başlamadan önce varsayımları gör�
 kılmak: bu bölümün konusu olan karar, eğitim başlamadan çok önce veriliyor.
 
 1. **Kendi metninizde fertility ölçün.** Önemsediğiniz bir alandan 2.000–5.000
-   Türkçe cümle alın — destek talepleri, hukuk metni, haber, klinik not, kendi
+   Türkçe cümle alın: destek talepleri, hukuk metni, haber, klinik not, kendi
    teziniz. En az dört tokenizer ile tokenize edin: biri İngilizce öncelikli
    (`openai-community/gpt2`), ikisi çok dilli
    (`NousResearch/Meta-Llama-3-8B`, `Qwen/Qwen2.5-7B`) ve biri Türkçe öncelikli
@@ -3601,7 +4134,8 @@ kılmak: bu bölümün konusu olan karar, eğitim başlamadan çok önce veriliy
    kısaltmalar iki dilde de neredeyse aynı şekilde tokenize olur ve oranı 1'e
    doğru çeker.
 3. **Oranı paraya çevirin.** Gerçek bir API modeli ve onun güncel fiyat
-   listesini seçin. Türkçe ve İngilizce örneklerin girdi ve çıktı token
+   listesini seçin; fiyata baktığınız tarihi ve birimini (örneğin USD / 1M
+   girdi token'ı) not edin. Türkçe ve İngilizce örneklerin girdi ve çıktı token
    sayılarını **o modelin kendi tokenizer'ıyla** ölçün ve bir milyon Türkçe
    belgenizin işlenmesinin ne tutacağını hesaplayın; sonra aynısını İngilizce
    çeviriler için yapın. Aradaki fark, kendi ürününüz için, kendi para
@@ -3610,7 +4144,7 @@ kılmak: bu bölümün konusu olan karar, eğitim başlamadan çok önce veriliy
    taşımayın.
 4. **Bağlam tavanını bulun.** Her modelin kendi tokenizer'ı ve sohbet
    şablonuyla temsilî Türkçe ve İngilizce belgelerin token sayısını ölçün.
-   128K token'lık pencereden sistem istemini, erişilen parçaları ve yanıta
+   128K token'lık pencereden sistem prompt'unu, erişilen parçaları ve yanıta
    ayırdığınız bütçeyi düşün; kalan yere kaç Türkçe *kelime*nin, kaç
    İngilizce kelimenin sığdığını raporlayın. Bir belgenin bağlam penceresine tek
    parça hâlinde mi sığacağına, yoksa bölünüp erişimle (@sec-erisim) parça
@@ -3620,8 +4154,9 @@ kılmak: bu bölümün konusu olan karar, eğitim başlamadan çok önce veriliy
    gerekçelendirin: $N$'i sunmayı planladığınız modelden (@sec-servis), $D$'yi ihtiyaç
    duyduğunuz kalitede gerçekten var olan Türkçe metinden. @sec-on-egitim-hesap'teki
    hesap makinesini kullanarak FLOP'u, GPU-saati, makul olarak
-   kiralayabileceğiniz bir filodaki wall-clock süresini ve dolar rakamını bulun. Sonra
-   varsaydığınız MFU'yu belirtin ve savunun — %40'ın üstünde bir sayı
+   kiralayabileceğiniz bir filoda geçen süreyi ve dolar rakamını bulun.
+   Kiralama fiyatının kaynağını, tarihini ve birimini (USD/GPU-saat) yazın.
+   Sonra varsaydığınız MFU'yu belirtin ve savunun; %40'ın üstünde bir sayı
    yazdıysanız hangi makaleyle eşleştiğinizi söyleyin.
 6. **Gerçeğe karşı sağlama testi yapın.** Bütçenizi yayımlanmış üç Llama 3.1
    koşusuyla karşılaştırın. Sayınız çok daha küçükse, farkı yaratan varsayımı bulun.
@@ -3656,12 +4191,25 @@ Veri erişimi, lisans ve kalite varsayımlarınızı ve yanlış çıkması hâl
 
 ## Sezgi kontrolleri {#sec-on-egitim-sezgi}
 
-Açmadan önce kendi gerekçenizle cevaplayın. Çoğunda sezgisel cevap maliyetli
-bir yönde yanılıyor; açılır cevaplardaki sayıların hangi varsayımlar altında
-geçerli olduğuna dikkat edin.
+Her soruya kutuyu açmadan önce bir tahminle ve bir cümlelik gerekçeyle cevap
+verin. Çoğunda akla ilk gelen cevap maliyetli bir yönde yanılıyor; açılır
+cevaplardaki sayıların hangi varsayımlar altında geçerli olduğuna dikkat edin.
 
 ::: {.callout-note collapse="true"}
-## 1. Llama 3'ün tokenizer'ıyla Türkçe kelime başına 2,12, İngilizce 1,28 token istiyor. Türkçe %66 daha mı pahalı?
+## 1. Yeni tokenizer açılıştaki Türkçe cümleyi 22 token'dan 14'e indirdi. Her dilde token sayısını aynı oranda azaltır mı?
+
+Hayır; bu ölçüm o sonucu taşımıyor. Aynı ölçümde cümlenin İngilizcesi
+`cl100k_base`'de 13, `o200k_base`'de 12 token tuttu: azalma Türkçede yaklaşık
+%36, İngilizcede yaklaşık %8. Bildirgenin 1. maddesinde de İngilizce 33
+token'da kaldı, Türkçe 60'tan 46'ya indi.
+
+İngilizce iki sözlükte de zaten verimli kodlanıyordu; kazanç en çok Türkçe
+cümlede ortaya çıkıyor. Ama iki cümle bir oran vermez. Kendi metniniz için
+ölçün ve paydayı (aynı içerik mi, kelime mi) yazın.
+:::
+
+::: {.callout-note collapse="true"}
+## 2. Llama 3'ün tokenizer'ıyla Türkçe kelime başına 2,12, İngilizce 1,28 token istiyor. Türkçe %66 daha mı pahalı?
 
 Hayır; bu karşılaştırma bu hâliyle geçersiz. Bu bölümdeki paralel derlemde
 aynı içerik için Llama 3 tokenizer'ı Türkçede yaklaşık %23 fazla token
@@ -3670,8 +4218,8 @@ katılmadan toplam ücret değil.
 
 Kelime başına token, farklı boyuttaki birimleri karşılaştırıyor. Türkçe eklemeli
 bir dil: *evlerinizden* tek kelimedir, İngilizcede ise "from your houses" olur.
-Doğru ölçü, *aynı içerik* için harcanan token sayısıdır — bir cümleyi
-ve onun profesyonel çevirisini tokenize edip bölün.
+Doğru ölçü, *aynı içerik* için harcanan token sayısıdır: bir cümleyi ve onun
+profesyonel çevirisini tokenize edip bölün.
 
 Bunu 1.157 eşleşmiş çift üzerinde yaptığınızda BERTurk, İngilizcenin maliyetinin
 **0,58 katına** mal oluyor; test edilenler arasında Türkçenin *daha ucuz*
@@ -3684,9 +4232,9 @@ görünüyor.
 :::
 
 ::: {.callout-note collapse="true"}
-## 2. Modeliniz Türkçeyi kötü tokenize ediyor. Fine-tuning ile bundan kurtulabilir misiniz?
+## 3. Modeliniz Türkçeyi kötü tokenize ediyor. Fine-tuning ile bundan kurtulabilir misiniz?
 
-Sıradan bir fine-tuning ile hayır — ve tokenizer'ın bir ön işleme bölümünde
+Sıradan bir fine-tuning ile hayır. Tokenizer'ın bir ön işleme bölümünde
 değil, bir ön eğitim bölümünde yer almasının sebebi de bu.
 
 Tokenizer'ı değiştirmek ya da genişletmek yeni token kimlikleri ve bunlar için
@@ -3696,7 +4244,7 @@ kendiliğinden değişmez; ama geri kalan ağırlıklar eski bölünmeye göre
 bu eğitim onları da günceller. İmkânsız değildir: sözlüğü genişletebilir, yeni
 embedding'leri yerini aldıkları parçalardan başlatabilir ve model oturana kadar
 ön eğitime devam edebilirsiniz (@sec-surdurulen-on-egitim; Türkçe için
-@sec-turkce-nlp) — belgelenmiş ve zaman zaman değecek bir yordam;
+@sec-turkce-nlp). Bu belgelenmiş ve zaman zaman değecek bir yordam;
 üstelik yeni satırları sıfırdan değil eskilerinden başlatan sözlük uyarlama
 yöntemleri de var. Ama ne bedelsizdir ne de güvenli. Maliyeti
 sözlüğün ne kadarını değiştirdiğinize, nereden başladığınıza ve hangi kaliteyi
@@ -3716,7 +4264,7 @@ adımından önce verilmiş bir tasarım kararı.
 :::
 
 ::: {.callout-note collapse="true"}
-## 3. Bir satıcı %40 MFU söylüyor. İyi mi bu?
+## 4. Bir satıcı %40 MFU söylüyor. İyi mi bu?
 
 Paydaya neyin girdiğini sormadan cevaplanamaz; sorunun bütün amacı da zaten o
 soruyu sordurmaktır.
@@ -3745,7 +4293,7 @@ sohbetlerinin raydan çıkmasının en yaygın yoludur.
 :::
 
 ::: {.callout-note collapse="true"}
-## 4. $C = 6ND$'deki 6 nereden geliyor?
+## 5. $C = 6ND$'deki 6 nereden geliyor?
 
 Her birinin ayrı bir sebebi olan üç tane 2; bunları bilmek, formülü ezberden
 okumak yerine uyarlayabilmenizi sağlar.
@@ -3756,7 +4304,7 @@ bir toplamaya katılır. **Girdiler üzerinden geri geçiş** için iki tane dah
 üzerinden geri geçiş** için de iki tane daha, çünkü optimizer neyi
 değiştireceğini bilmek zorundadır.
 
-Yani ileri geçiş $2ND$'dir ve faturanın yalnızca üçte biridir — bu da size
+Yani ileri geçiş $2ND$'dir ve faturanın yalnızca üçte biridir. Bu da size
 hemen, çıkarımın *token başına* $6N$ değil kabaca $2N$ FLOP'a (yani $D$ token
 için $2ND$'ye) mal olduğunu söyler;
 bütçenize servisin mi yoksa eğitimin mi hâkim olduğuna karar veren sayı da budur.
@@ -3765,10 +4313,10 @@ ağırlıklarla yapılan fine-tuning'e olduğu gibi taşınmadığını da anlat
 :::
 
 ::: {.callout-note collapse="true"}
-## 5. Daha fazla hesabınız var. Daha büyük bir model mi eğitmelisiniz, daha fazla veri mi kullanmalısınız?
+## 6. Daha fazla hesabınız var. Daha büyük bir model mi eğitmelisiniz, daha fazla veri mi kullanmalısınız?
 
 Chinchilla'nın deney koşullarında ve yeterli yeni veri varsa, kabaca eşit
-ölçüde ikisi de — işin ilginç yanı, alanın birkaç yıl boyunca tam da bu
+ölçüde ikisi de. İşin ilginç yanı, alanın birkaç yıl boyunca tam da bu
 konuda yanılmış olması. Bölüşüm, verinin bulunabilirliğine ve hedef kayba
 bağlı.
 
@@ -3786,7 +4334,7 @@ kalite eşiği ve token başına maliyet belirler.
 :::
 
 ::: {.callout-note collapse="true"}
-## 6. Daha fazla veri toplamak yerine aynı veriyle iki kez eğitim yapsanız olmaz mı?
+## 7. Daha fazla veri toplamak yerine aynı veriyle iki kez eğitim yapsanız olmaz mı?
 
 Bir noktaya kadar olur; sonra marjinal yarar azalır.
 
@@ -3799,319 +4347,612 @@ getiri hızla düşüyor ve ek hesabın değeri sıfıra yaklaşıyor.
 Türkçe gibi bir dil için bunun pratikteki anlamı şu: [birçok Türkçe ön eğitim
 koşusunda kısıt GPU'lardan çok derlem olabilir]{.hl} ve tekrar size bir kaçış
 yolu değil, küçük bir çarpan kazandırır. Veri filtreleme (@sec-on-egitim-veri)
-kararlarının bu kadar ilgi görmesinin sebebi de bu — daha fazla metin
+kararlarının bu kadar ilgi görmesinin sebebi de bu: daha fazla metin
 bulamıyorsanız, neyi tuttuğunuz çok daha önemli hâle gelir.
 :::
 
 ## Mülakat soruları {#sec-on-egitim-mulakat}
 
-Ön eğitim soruları nadiren gerçekten bir koşu yapıp yapmayacağınızla ilgilidir.
-Devraldığınız bir sistem hakkında — hesap, veri ve tokenizer kararları, model
-seçiminin koşulları — nicel akıl yürütüp yürütemediğinizi ölçer. Cevaplarda
-sayısal tahmini, dayandığı varsayımlarla birlikte verin.
+Kutuyu açmadan önce cevabınızı iki üç cümleyle yazın. Sorular bu bölüm için
+hazırlanmış özgün çalışma sorularıdır. Ön eğitim soruları nadiren gerçekten
+bir koşu yapıp yapmayacağınızla ilgilidir; devraldığınız bir sistem hakkında
+(hesap, veri, tokenizer ve model seçimi) nicel akıl yürütüp
+yürütemediğinizi ölçer. Cevaplarda sayısal tahmini, dayandığı varsayımlarla
+birlikte verin.
 
 ::: {.column-margin}
 Mülakata giren neredeyse hiç kimse bir modeli ön eğitimden geçirmemiştir ve
 mülakatı yapan bunu bilir. Cevapları ayıran şey, *eğit, fine-tune et ya da
-satın al* kararını veren aritmetiği yapabilmeniz — ve hangi ön eğitim
+satın al* kararını veren aritmetiği yapabilmeniz ve hangi ön eğitim
 kararlarını sonradan değiştirmenin pahalı olduğunu bilmenizdir.
 :::
 
-1. **2 trilyon token üzerinde 7B'lik bir model için hesabı tahmin edin.**
-   $C \approx 6ND = 6 \times 7\times10^9 \times 2\times10^{12} \approx
-   8{,}4\times10^{22}$ FLOP. Sonra bunu, bütçeyi tutan birinin anlayacağı bir
-   şeye çevirin: seçtiğiniz hızlandırıcının yoğun tepe değerini, bu iş için
-   ölçülmüş ya da senaryo olarak seçilmiş bir MFU aralığıyla (örneğin
-   %25–40) çarpın, sonra 3.600 saniyeyle; bütçeyi buna bölünce karşınıza
-   GPU-saat aralığı çıkar. $6ND$'nin attention'ı yok saydığını, bunun 32
-   katmanlı, 4096 genişlikli bir 7B model için 2K bağlamda kabaca %4, 4K'da
-   %8, 8K'da %15, uzun bağlamda ise çok daha fazla olduğunu açıkça söyleyin ve
-   şunu ekleyin: bir ön eğitim programını sarsan şey çoğu zaman FLOP değil,
-   takvimdir — kesintiler, yeniden başlatmalar ve checkpoint yüklemeleri.
+::: {.callout-note collapse="true"}
+## 1. Aynı müşteri mesajı bir modelde 22, diğerinde 14 token tutuyor. Bunu teknik olmayan bir ürün yöneticisine nasıl anlatırsınız? · *Başlangıç · kavramsal*
 
-2. **Hangi ön eğitim kararlarını sonradan değiştirmek pahalıdır?** Tokenizer
-   bunların başında gelir. Talimat davranışı, güvenlik, alan bilgisi, hatta
-   olgusal içeriğin epey bir kısmı eğitim sonrası aşamada değiştirilebilir
-   (@sec-egitim-sonrasi). Tokenizer ise direnir: sözlüğü değiştirmek ya da
-   genişletmek yeni embedding satırları ve geri kalan ağırlıkların da
-   güncellendiği bir uyarlama eğitimi ister — mümkün, ama bir fine-tuning
-   değil, bir proje. Veri bileşimi, mimari ve temel kapasite de sonradan
-   değiştirmesi pahalı kararlardır; "geri alınamaz tek karar" diye sıralamak
-   yerine hangi değişikliğin ne gerektirdiğini açıklayın. Riski tokenizer
-   tablosundaki aynı içerik oranıyla sayısallaştırın: GPT-2'nin tokenizer'ında Türkçe yazan bir
-   kullanıcı, aynı içerik için İngilizce yazan birinin **1,98 katı** token
-   öder; BERTurk'te ise **0,58 katı**. Aynı dil, aynı metin ve tamamen eğitim
-   başlamadan önce verilmiş bir karardan doğan 3,4 katlık bir yelpaze.
+**Ölçülen yetkinlik.** Token'ı ve tokenizer'ı sade dille anlatmak, farkı
+fatura ve bağlam cinsinden okumak.
 
-3. **Türkçe bir ürün için ön eğitim mi, fine-tuning mi yapacağınıza, yoksa API
-   mi kullanacağınıza nasıl karar verirsiniz?** Önce eleme koşulları: hedef
-   görevde kalite, veri işleme koşulları ve lisans. Sonra şu sırayla üç sayı.
-   Gerçek Türkçe isteklerde ölçülen aynı içerik oranı (Türkçe ÷ İngilizce
-   token), çünkü o tokenizer'ı kullandığınız sürece içerik başına
-   maliyetinizi belirler; ama tek başına bir Türkçe model gerekçesi değildir.
-   İşe yarayabilecek en küçük model için $6ND$ bütçesi; bu çoğu zaman
-   konuşmayı bitirecek kadar büyüktür. Ve
-   başa baş ayı: öngördüğünüz trafikte API harcamasının eğitim artı servis
-   maliyetini aştığı nokta. O ay yıllar ötedeyse satın alın. (Bu, "kendin yap
-   ya da satın al" başa baş noktasıdır; @sec-on-egitim-hesap'teki
-   çıkarım-optimal başa baş noktasıyla karıştırmayın.) Seçenekleri aynı zaman
-   ufkunda karşılaştırın ve bir varsayım değiştiğinde kararın nasıl
-   değiştiğini gösterin. Cevap çoğu zaman *fine-tune et ya da satın al*
-   çıkar; ama bunu varsayılan olarak değil, aritmetik ve kendi kalite
-   ölçümünüzle göstermelisiniz.
+**İdeal cevap.** Model metni harf ya da kelime olarak değil, kendi sözlüğündeki
+parçalar olarak okur. Bu sözlük ön eğitimden önce bir derlemden öğrenilir ve
+modelle birlikte gelir. “Siparişim teslim edilmiş görünüyor ama paket bende
+yok.” cümlesi 55 karakter ve 60 bayttır; `cl100k_base` onu 22, `o200k_base`
+14 parçaya bölüyor (`tiktoken` 0.13.0). Fatura ve bağlam penceresi token'la
+sayıldığı için, birim fiyat aynı olsaydı bu cümlenin girdi maliyeti yaklaşık
+%36 düşerdi. Bir milyon benzer mesaj 22 milyona karşı 14 milyon girdi
+token'ı eder. Gerçek karşılaştırmada iki modelin kendi fiyatı ve cevap
+uzunluğu da hesaba girer.
 
-4. **Ön eğitim verisi gerçekte nereden geliyor ve neler atılıyor?** Common
-   Crawl'dan ya da FineWeb gibi temizlenmiş bir türevinden; işin asıl özeti ise ne
-   kadarının atıldığı: filtreleme, tekilleştirme ve kalite sınıflandırması ham
-   taramanın büyük çoğunluğunu siliyor. Adımları tek tek sayın — kalıp metin
-   temizliği, dil tespiti, taramalar arası tekilleştirme, kalite
-   sınıflandırıcıları — ve FineWeb'in yazarlarının karşılaştığı sezgiye aykırı
-   bulguyu anlatın: *bütün* taramalar boyunca agresif tekilleştirme, eski bir
-   taramada tutulan verideki düşük kaliteli metnin oranını yükseltti ve eşit
-   token bütçeli denemede daha kötü sonuç verdi. [Daha fazla tekilleştirme her
-   zaman daha iyi değildir]{.hl}; bir filtrenin sertliğini küçük, kontrollü
-   koşularla sınamak bu yüzden gerekir.
+**Sık yapılan hata.** Farkı “yeni model daha akıllı” diye açıklamak ya da
+tek cümleden bütün trafiğe bir oran çıkarmak.
 
-5. **Bir model 128K bağlam penceresi olduğunu söylüyor. Neye şüpheyle
-   yaklaşmalısınız?** Kalitenin bu pencere boyunca aynı olduğuna ve bunu
-   karşılayabileceğinize. Kalite tarafında: eğitim nadiren baştan sona tam
-   uzunlukta yapılır — Llama 3'te olduğu gibi bağlam çoğu zaman sonlara doğru
-   aşamalar hâlinde uzatılır — yani son 100K token, ilk 8K'ya göre çok daha az
-   eğitim görmüş olabilir. Maliyet tarafında ilgili aritmetiği (@sec-attention-maliyeti)
-   alın: 32 katmanlı, 4096 genişlikli bir modelin
-   (Llama 3 8B'nin boyutları) 100.000 token'daki KV önbelleği, 16 bit ve tek
-   istek varsayımıyla, sıradan multi-head attention olsaydı 14 GB'lık ağırlığa
-   karşılık eşzamanlı istek başına 52,4 GB olurdu; Llama 3 8B'nin kullandığı
-   grouped-query attention ile (32 yerine 8 KV head'i) aynı önbellek 13,1 GB.
-   Başka 7B–8B modellerin belleği farklı olabilir; kendi modelinizde uzun
-   bağlam kalitesini ve istek başına KV kullanımını ölçün. Tek bir yapılandırma satırından çıkan 4 katlık bir fark. *Reklamı yapılan* pencere ile *sizin bütçenizde
-   kullanılabilir* pencere farklı sayılardır.
+**Takip sorusu.** Cümlenin İngilizcesinde fark neden küçük? *13'e karşı 12
+token; İngilizce iki sözlükte de zaten verimli kodlanıyor, kazanç en çok
+Türkçede ortaya çıkıyor.*
 
-6. **Küçük ön eğitim koşuları neden büyüklere göre bu kadar verimsiz
-   görünüyor?** Çünkü buradaki verimlilik büyük ölçüde bir hızlandırıcıyı meşgul
-   tutmakla ilgili ve küçük modeller ona daha az malzeme veriyor: iletişim birimi
-   başına daha az aritmetik, gecikmeyi arkasına gizleyecek daha az iş. Llama
-   3.1 için yeniden kurulan MFU 8B'de %15,8–17,2, 70B'de %27,4–29,0, 405B'de
-   %36,0–37,1. Sonra cevabı eksiksiz kılan çekinceyi ekleyin: yayımlanan
-   GPU-saatlerin duruşları, değerlendirmeyi ya da checkpoint almayı ne ölçüde
-   kapsadığını kart söylemiyor ve karşılaştırılacak yayımlanmış bir MFU'ya
-   sahip tek model 405B — dolayısıyla etkenlerin payını belirleyemezsiniz ve
-   8B rakamını kernel kalitesinin ölçümü olarak okumamalısınız.
+**Gerçek hayatta.** Bir destek ekibi model değiştirmeden önce son bir ayın
+gerçek mesajlarından bir örneklemi iki tokenizer'da sayar ve aylık faturayı
+buna göre tahmin eder.
+:::
 
-7. **Türkçe (ya da Arapça, ya da Fince) ürününüz İngilizce olandan istek başına çok daha pahalıya mal oluyor. Açıklayın ve çözün.**
-   Önce aynı içeriğin kullanılan tokenizer altında kaç token ürettiğini
-   karşılaştırın. Diller arası farklar; eğitim verisinin dağılımı, sözlük, yazı
-   sistemi ve tokenleştirme kurallarıyla ilişkili olabilir [@petrov2023language].
-   İstek maliyetinde girdi ve çıktı uzunluklarını, model fiyatlarını ve varsa
-   önbellek koşullarını da ayrı inceleyin. Bu bölümdeki kısa paralel metinde
-   Türkçe/İngilizce token oranı `cl100k_base` için 1,82, `o200k_base` için 1,39
-   çıktı. Bunlar tokenizer'a bağlı farkı örnekler; ürününüzün maliyet oranını
-   kestirmek için temsili çok sayıda istek üzerinde ölçüm yapın. Çareler, artan
-   emek sırasıyla: tokenizer'ı bu dilde daha az token üreten bir model seçmek;
-   maliyeti istek başına değil *görev* başına token cinsinden ölçmek; yeterli
-   ölçek ve eğitim bütçesi varsa, alana ve dile özgü bir tokenizer ile uyumlu bir
-   modeli birlikte eğitmeyi veya mevcut modeli buna uyarlamayı değerlendirmek
-   [@kudo2018sentencepiece]. Önceden eğitilmiş bir modelin tokenizer'ı, model
-   uyumluluğu sağlanmadan bağımsız bir parça gibi değiştirilemez.
+::: {.callout-note collapse="true"}
+## 2. BPE'yi anlatın. Tokenizer'ın eğitimde hiç görmediği `evlerde` kelimesine ne olur? · *Başlangıç · kavramsal*
 
-8. **BPE'yi anlatın. Tokenizer'ın hiç görmediği bir kelimeye ne olur?**
-   Birleştirme döngüsünü anlatın, sonra asıl soruyu cevaplayın: başlangıç
-   alfabesi kelimenin karakterlerini kapsıyorsa özel bir şey olmaz; kelime
-   bilinen alt kelimelere, en kötü durumda tek tek karakterlere ayrışır.
-   Başlangıç alfabesi girdiyi kapsıyorsa veya tokenizer bilmediği karakteri
-   baytlarıyla yazabiliyorsa (byte fallback), temsil edilemeyen karakter nedeniyle
-   `<UNK>` kullanmak gerekmez. Ancak bu kapsama, ön işleme sırasında hiçbir bilginin
-   silinmediği anlamına gelmez; kayıpsızlığı tokenleştirme hattının tamamı için
-   değerlendirmek gerekir. Bilinmeyen karakterlerin işlenmesinde başlangıç alfabesi
-   ve byte fallback desteği belirleyicidir; algoritmanın parçalama kuralları ve
-   uygulamanın sınırları da önemlidir. Klasik BERT WordPiece tokenizer'ında
-   sözlükte olmayan bir karakter `[UNK]` üretebilir. Karakterler bilinse bile kelime
-   uzunluğu sınırı aynı sonucu verebilir: mBERT tokenizer'ı 100 tane `a` harfinden
-   oluşan bir kelimeyi 50 parçaya ayırır, 101 harflik olanı ise tek bir `[UNK]`
-   yapar. Bayt düzeyinde çalışan ya da byte fallback kullanan tasarımlarda
-   bilinmeyen karakter baytlarıyla yazılır. Bu bölümdeki işlenmiş örneği kullanın:
-   BPE tokenizer'ının eğitim örneğinde bulunmayan `lowest` kelimesi, öğrenilmiş
-   birleştirmelerle `low + est` olarak parçalanır.
+**Ölçülen yetkinlik.** Tokenizer eğitimini ve yeni metne uygulamayı
+ayırmak; sözlük dışı kelimenin nasıl işlendiğini bilmek.
+
+**İdeal cevap.** Eğitimde başlangıç birimlerinden (karakter ya da bayt)
+başlanır, en sık komşu çift birleştirilir, sayımlar yenilenir ve hedef
+sözlük büyüklüğüne kadar tekrarlanır. Sonuç sıralı bir birleştirme
+listesidir. Yeni kelimeye bu liste aynı sırayla uygulanır. Bu bölümdeki dört
+kelimelik Türkçe derlemde (evler, eller, gölde, evde) on birleştirmeden sonra
+`evlerde`, `ev ler de</w>` olur. Alfabe kelimenin karakterlerini kapsıyorsa
+`<UNK>` gerekmez; en kötü durumda tek tek karakterler kalır. Bayt düzeyinde
+BPE ya da byte fallback, alfabe dışı karakterleri de baytlarıyla yazar.
+WordPiece'te ise eşleşme bulunamazsa bütün kelime `[UNK]` olabilir: çok
+dilli BERT bitişik yazılmış `çay😀`'yu tek bir `[UNK]` yapıyor.
+
+**Sık yapılan hata.** BPE'nin kökleri ve ekleri “bildiğini” söylemek. Aynı
+derlemde `ellerde`, `e l ler de</w>` oluyor; `el` kökü seyrek olduğu için
+öğrenilmedi.
+
+**Takip sorusu.** İki çift aynı sıklıktaysa hangisi birleşir? *Uygulamaya
+bağlı; bu bölümdeki kod ilk sayılanı seçer. Bu yüzden iki kütüphane aynı
+derlemden farklı birleştirme listesi çıkarabilir.*
+
+**Gerçek hayatta.** Müşteri mesajlarındaki yeni marka adları ve yazım
+hataları da `<UNK>`'ya düşmeden parçalanır. Ama çok parçaya bölünen bir
+kelime daha çok token demektir ve bu fark faturada görünür.
+:::
+
+::: {.callout-note collapse="true"}
+## 3. Llama 3'te Türkçe kelime başına 2,12, İngilizce 1,28 token. 8.000 token'lık bir bağlama iki dilde aynı içerik sığar mı? · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** Kelime başına token ile aynı içerik oranını ayırmak
+ve oranı doğru yönde uygulamak.
+
+**İdeal cevap.** Kelime başına token, farklı büyüklükteki birimleri
+karşılaştırır; 2,12 ÷ 1,28 = 1,66 bir maliyet oranı değildir. Doğru ölçü aynı
+içerik için token oranıdır: OPUS-100'den 1.157 çiftte Llama 3 için 1,23.
+8.000 token'a 8.000 ÷ 1,23 ≈ 6.500 İngilizce eşdeğeri token'lık Türkçe içerik
+sığar. Bu, %23 değil, yaklaşık %18,7 daha az içerik demektir. GPT-2'nin
+tokenizer'ında (1,98) aynı pencere yaklaşık 4.040 İngilizce eşdeğeri token
+taşır.
+
+**Sık yapılan hata.** 1,66'yı maliyet farkı diye okumak ya da pencereden
+doğrudan %23 düşmek.
+
+**Takip sorusu.** Bu oranı kendi alanınızda nasıl ölçersiniz? *Birkaç yüz
+cümle ve çevirisini modelin kendi tokenizer'ıyla sayıp toplamları bölerek;
+tek bir uzun cümlenin sonucu sürüklemediğini görmek için ortancayı da
+raporlayarak.*
+
+**Gerçek hayatta.** Bir erişim sisteminde parça (chunk) boyutunu token
+cinsinden belirlerken Türkçe belgelere aynı bütçede daha az içerik
+sığacağını hesaba katmak.
+:::
+
+::: {.callout-note collapse="true"}
+## 4. 2 trilyon token üzerinde 7B'lik bir model için hesabı ve GPU-saati kestirin. · *Orta · uygulama*
+
+**Ölçülen yetkinlik.** $6ND$'yi uygulamak, FLOP'u FLOP/s ve MFU üzerinden
+GPU-saate çevirmek ve kestirimin sınırını söylemek.
+
+**İdeal cevap.** $C \approx 6ND = 6 \times 7\times10^9 \times 2\times10^{12}
+\approx 8{,}4\times10^{22}$ FLOP. H100 SXM'in yoğun BF16 tepe değeri 989
+TFLOP/s; %25–40 MFU varsayımıyla bu yaklaşık 59.000–94.000 H100-saat eder.
+512 GPU'da bu, kesintisiz çalışmayla yaklaşık 5–8 gün demektir. Sonra
+sınırları söyleyin: $6ND$ attention'ı yok sayar. 32 katmanlı, 4096
+genişlikli bir 7B modelde bu ek yük 2K bağlamda kabaca %4, 4K'da %8, 8K'da
+%15'tir; uzun bağlamda çok daha fazladır. Takvimi çoğu zaman FLOP değil,
+kesintiler, yeniden başlatmalar ve checkpoint yüklemeleri sarsar.
+
+**Sık yapılan hata.** Tepe değeri seyreklikli rakamdan (1.979) almak, MFU'yu
+%100 varsaymak ya da FLOP ile FLOP/s'yi karıştırmak.
+
+**Takip sorusu.** Bir uzman karışımı modelinde $N$'e ne yazarsınız? *Aktif
+parametre sayısını; DeepSeek-V3'te toplamı yazmak $6ND$ terimini 18 kat
+büyütür.*
+
+**Gerçek hayatta.** Bütçe toplantısında süreyi ve maliyeti tek sayı olarak
+değil, MFU varsayımı ve kesinti payıyla birlikte bir aralık olarak vermek.
+:::
+
+::: {.callout-note collapse="true"}
+## 5. Hangi ön eğitim kararlarını sonradan değiştirmek pahalıdır? · *Orta · ödünleşim*
+
+**Ölçülen yetkinlik.** Eğitim sonrası aşamada neyin değişebileceğini, neyin
+ancak ayrı bir projeyle değişebileceğini ayırmak.
+
+**İdeal cevap.** Talimat davranışı, üslup, güvenlik ve alan uyarlaması
+eğitim sonrası aşamada değiştirilebilir (@sec-egitim-sonrasi). Tokenizer
+direnir: sözlüğü değiştirmek ya da genişletmek yeni embedding satırları ve
+geri kalan ağırlıkların da güncellendiği bir uyarlama eğitimi ister. Bu
+mümkündür, ama bir fine-tuning değil, bir projedir. Veri bileşimi, mimari ve
+temel kapasite de sonradan değiştirmesi pahalı kararlardır. Riski sayıyla
+gösterin: GPT-2'nin tokenizer'ında Türkçe yazan bir kullanıcı, aynı içerik
+için İngilizce yazan birinin **1,98 katı** token öder; BERTurk'te **0,58
+katı**. Aynı metin, eğitimden önce verilmiş bir karardan doğan 3,4 katlık bir
+yelpaze.
+
+**Sık yapılan hata.** “Fine-tuning her şeyi düzeltir” demek ya da tam tersine
+tokenizer'ın hiç değiştirilemeyeceğini söylemek.
+
+**Takip sorusu.** Llama 3 bu kararı nasıl verdi? *`tiktoken`'dan aldığı
+100.000 token'a İngilizce dışındaki diller için 28.000 token ekleyerek.*
+
+**Gerçek hayatta.** Türkçe bir asistan için temel model seçerken tokenizer'ın
+Türkçe oranı, sonradan kolayca değişmeyecek bir maliyet kalemi olarak karar
+tablosuna yazılır.
+:::
+
+::: {.callout-note collapse="true"}
+## 6. Ön eğitim verisi nereden geliyor ve neler atılıyor? Daha sert tekilleştirme her zaman daha mı iyi? · *Orta · kavramsal*
+
+**Ölçülen yetkinlik.** Veri işlem hattının adımlarını sıralamak ve bir filtrenin
+sertliğinin deneyle sınanması gerektiğini bilmek.
+
+**İdeal cevap.** Açık derlemlerin çoğu Common Crawl'dan başlar. Adımlar:
+metin çıkarma, URL kara listesi, dil filtresi, tekrar ve kalite kuralları,
+MinHash tekilleştirme, kişisel bilgi maskeleme. FineWeb'de ilk filtrelerden
+sonra kalan yaklaşık 36T token, anlık görüntü içi tekilleştirmeyle 20T'ye,
+yayımlanan veri kümesinde 15T'ye iniyor. Bütün taramalar arasında küresel
+tekilleştirme ise 4T bıraktı ve eşit token bütçeli ablasyonda daha kötü
+sonuç verdi. Mekanizma: tekilleştirme yeni taramadan geriye doğru yapıldığı
+için eski taramalarda kalan metinde düşük kaliteli içeriğin oranı yükseldi.
+
+**Sık yapılan hata.** “Kopyaları atmak her zaman iyidir” demek ya da küresel
+tekilleştirmenin iyi metni sildiğini sanmak; iyi metnin bir nüshası
+kalıyor, değişen şey oran.
+
+**Takip sorusu.** Türkçe bir sayfa FineWeb'in hangi adımında elenir? *İngilizce
+fastText dil filtresinde; Türkçe için FineWeb2 gibi dile göre ayarlanmış bir
+hat gerekir.*
+
+**Gerçek hayatta.** Kendi alan derleminizi temizlerken bir filtrenin
+sertliğini, aynı token bütçeli iki küçük eğitim koşusuyla sınamak.
+:::
+
+::: {.callout-note collapse="true"}
+## 7. Türkçe ürününüz İngilizce olandan istek başına çok daha pahalıya mal oluyor. Nasıl teşhis eder, nasıl çözersiniz? · *Orta · hata ayıklama*
+
+**Ölçülen yetkinlik.** Maliyet farkını bileşenlerine ayırmak ve çareleri emek
+sırasına koymak.
+
+**İdeal cevap.** Önce aynı içeriğin kullanılan tokenizer'da kaç token
+ürettiğini karşılaştırın. Bu bölümdeki kısa paralel metinde Türkçe/İngilizce
+oranı `cl100k_base` için 1,82, `o200k_base` için 1,39 çıktı; ürününüz için
+temsilî çok sayıda istekte ölçün. Sonra girdi ve çıktı uzunluklarını,
+sistem prompt'unu, erişilen belgeleri ve sohbet geçmişini ayrı ayrı inceleyin;
+model fiyatlarını ve varsa önbellek koşullarını da ekleyin. Çareler, artan
+emek sırasıyla: tokenizer'ı bu dilde daha az token üreten bir model seçmek,
+prompt'u kısaltmak, maliyeti istek başına değil görev başına ölçmek. Yeterli
+ölçek ve bütçe varsa Türkçeye uygun bir tokenizer ile uyumlu bir modeli
+eğitmek ya da mevcut modeli uyarlamak [@petrov2023language;
+@kudo2018sentencepiece].
+
+**Sık yapılan hata.** Farkın tamamını tokenizer'a bağlamak; her istekte
+tekrar gönderilen uzun bir sistem prompt'u ya da daha uzun üretilen cevaplar
+gibi sebepleri gözden kaçırmak.
+
+**Takip sorusu.** Tokenizer'ı değiştirip modeli aynen kullanabilir misiniz?
+*Hayır; token kimlikleri ve embedding'ler eski sözlüğe göre öğrenildi,
+uyarlama eğitimi gerekir.*
+
+**Gerçek hayatta.** Bir destek botunun faturasında Türkçe ve İngilizce
+kanalları ayrı izlemek ve token sayısını girdi, çıktı ve sistem prompt'u
+olarak ayrı raporlamak.
+:::
+
+::: {.callout-note collapse="true"}
+## 8. Bir model 128K bağlam penceresi olduğunu söylüyor. Neye şüpheyle yaklaşırsınız? · *İleri · sistem tasarımı*
+
+**Ölçülen yetkinlik.** Bildirilen bağlam uzunluğunu kalite ve bellek
+açısından ayrı ayrı sorgulamak.
+
+**İdeal cevap.** İki şeye: kalitenin bu pencere boyunca aynı olduğuna ve bunu
+karşılayabileceğinize. Kalite tarafında, eğitim nadiren baştan sona tam
+uzunlukta yapılır. Llama 3'te bağlam altı aşamada 8K'dan 128K'ya, yaklaşık
+800B token'la uzatıldı; son 100K token ilk 8K'ya göre çok daha az eğitim
+görmüş olabilir. Maliyet tarafında KV önbelleğini hesaplayın
+(@sec-attention-maliyeti). 32 katmanlı, 4096 genişlikli bir modelde (Llama 3
+8B'nin boyutları) 100.000 token'lık önbellek, 16 bit ve tek istek
+varsayımıyla, sıradan multi-head attention'da 52,4 GB tutar. Llama 3 8B'nin
+kullandığı grouped-query attention'da (8 KV head) aynı önbellek 13,1 GB'tır.
+Ağırlıkların kendisi 16 bit'te yaklaşık 16 GB (8 milyar parametre × 2 bayt).
+Reklamı yapılan pencere ile sizin bütçenizde kullanılabilir pencere farklı
+sayılardır.
+
+**Sık yapılan hata.** Karttaki rakamı “her uzunlukta aynı kalite” diye okumak
+ya da KV önbelleğini hesaba katmamak.
+
+**Takip sorusu.** Qwen3 kartındaki “32.768 yerel, YaRN ile 131.072” ne
+anlatıyor? *Modelin doğrudan desteklediği uzunluk ile bir konum ölçekleme
+yöntemiyle uzatılan uzunluk ayrıdır; kart YaRN'ı yalnız uzun girdilerde
+açmayı öneriyor, çünkü kısa metinlerde başarımı düşürebilir.*
+
+**Gerçek hayatta.** Uzun sözleşmeleri modele tek parça mı vereceğinize,
+erişimle parça parça mı vereceğinize, kendi belgelerinizde uzun bağlam
+kalitesini ve istek başına belleği ölçerek karar vermek.
+:::
+
+::: {.callout-note collapse="true"}
+## 9. Küçük ön eğitim koşuları neden büyüklere göre daha verimsiz görünüyor? · *İleri · hata ayıklama*
+
+**Ölçülen yetkinlik.** Bir verimlilik oranının payını ve paydasını
+sorgulamak; eksik veriyle aşırı yorumdan kaçınmak.
+
+**İdeal cevap.** Llama 3.1 için yayımlanan GPU-saatlerden yeniden kurulan
+MFU, attention eklenince 8B'de %15,8–17,2, 70B'de %27,4–29,0, 405B'de
+%36,0–37,1. Olası sebep: küçük bir model hızlandırıcıyı meşgul tutmakta
+zorlanır (iletişim birimi başına daha az aritmetik, gecikmeyi gizleyecek
+daha az iş). Sonra çekinceyi ekleyin: kart, GPU-saatlerin duruşları,
+değerlendirmeyi ya da checkpoint almayı kapsayıp kapsamadığını söylemiyor ve
+yayımlanmış anlık MFU'su olan tek model 405B. Bu yüzden etkenlerin payı
+belirlenemez ve 8B rakamı kernel kalitesinin ölçümü olarak okunmamalıdır.
+
+**Sık yapılan hata.** Farklı paydalarla hesaplanmış iki MFU'yu
+karşılaştırmak: biri yoğun, öbürü seyreklikli tepe değere göre; biri
+attention'ı sayıyor, öbürü saymıyor.
+
+**Takip sorusu.** Llama 3 makalesinin MFU'sunun yoğun tepe değere göre
+olduğunu nasıl anlarsınız? *Tablo 4'teki GPU başına 430 TFLOP/s'yi 989'a
+bölünce %43,5 çıkıyor; bu, makalenin bildirdiği %43 ile uyuşuyor.*
+
+**Gerçek hayatta.** Bir eğitim çerçevesinin verimlilik iddiasını, kendi küçük
+koşunuzda ölçtüğünüz saniyedeki token sayısından geri hesapladığınız MFU ile
+karşılaştırmak.
+:::
+
+::: {.callout-note collapse="true"}
+## 10. Açık ağırlıklı bir modelle eğitimi tekrarlayabilir ya da test kümenizin sızıp sızmadığını kontrol edebilir misiniz? · *Orta · kavramsal*
+
+**Ölçülen yetkinlik.** Bir yayımı ağırlık, veri, kod ve lisans açısından ayrı
+ayrı okumak.
+
+**İdeal cevap.** Ağırlıklar dağıtımı, veri denetimi, kod yordamı mümkün
+kılar; lisans kullanım koşullarını belirler. Llama 3.1'in ağırlıkları açık,
+ama eğitim verisi ve kodu yayımlanmadı. Bu yüzden eğitimi tekrarlayamaz,
+sızıntıyı da doğrudan araştıramazsınız; geriye dolaylı testler kalır. OLMo
+ise ağırlıkları ve kodu Apache 2.0, ön eğitim derlemi Dolma'yı ODC-BY ile
+yayımlıyor; hesap bütçeniz varsa kontrollü deneyler mümkün. Lisans ayrı bir
+sorudur: Llama 3.1'de 700 milyon aylık aktif kullanıcı sınırı, “Built with
+Llama” ibaresi ve türetilmiş modelin adının başına “Llama” ekleme koşulu
+var; Apache 2.0'da bu koşullar yok.
+
+**Sık yapılan hata.** “Açık ağırlık” ile “açık kaynak”ı aynı şey sanmak.
+
+**Takip sorusu.** Qwen 2.5'in bütün boyutları aynı lisansla mı geliyor?
+*Hayır; 7B Apache 2.0, 3B ticari olmayan kullanıma yönelik bir araştırma
+lisansı, 72B ise aylık 100 milyonun üstünde aktif kullanıcıda ayrı lisans
+isteyen kendi lisansıyla geliyor.*
+
+**Gerçek hayatta.** Kurum içi bir asistan için model seçerken hukuk biriminin
+ilk soracağı şeyler lisans ve verinin nerede işlendiğidir.
+:::
+
+::: {.callout-note collapse="true"}
+## 11. Türkçe bir ürün için sıfırdan ön eğitim mi, fine-tuning mi, API mi? Kararı hangi sayılar verir? · *İleri · ödünleşim*
+
+**Ölçülen yetkinlik.** Eleme koşullarını ve maliyet aritmetiğini birleştirip
+gerekçeli bir karar vermek; kararı değiştirecek varsayımı adlandırmak.
+
+**İdeal cevap.** Önce eleme koşulları: verinin nerede işlenebileceği, lisans
+ve hedef görevde kalite eşiği. Sonra üç sayı. Birincisi, gerçek Türkçe
+isteklerde ölçülen aynı içerik oranı; o tokenizer'ı kullandığınız sürece
+içerik başına maliyeti belirler. İkincisi, işe yarayabilecek en küçük model
+için $6ND$ bütçesi; çoğu zaman sıfırdan ön eğitimi tek başına eler.
+Üçüncüsü, başa baş ayı: öngördüğünüz trafikte API harcamasının eğitim,
+servis ve işletme maliyetini aştığı nokta. Bu “kendin yap ya da satın al”
+başa baş noktasıdır; @sec-on-egitim-hesap'teki çıkarım-optimal başa baş
+noktasıyla karıştırmayın. Cevap çoğu zaman *fine-tune et ya da satın al* çıkar; bunu
+varsayılan olarak değil, aritmetik ve kendi kalite ölçümünüzle gösterin.
+
+**Sık yapılan hata.** Benchmark tablosundan başlamak ya da “kendi modelimiz
+olsun” diye sıfırdan ön eğitimi varsayılan seçenek yapmak.
+
+**Takip sorusu.** Hangi tek değişiklik kararı API'den kendi barındırdığınız
+bir modele çevirir? *Örneğin verinin kurum dışına çıkamaması ve buna uygun
+bir API seçeneğinin olmaması: o durumda API satırı elenir ve açık ağırlıklı
+bir modeli fine-tune etmek öne çıkar.*
+
+**Gerçek hayatta.** Karar, üç sayıyı ve kararı tersine çevirecek varsayımı
+içeren bir sayfalık bir notla verilir; labın teslimi tam olarak budur.
+:::
+
+## Alıştırmalar
+
+Her alıştırmanın sonunda neyi teslim edeceğiniz ve işin ne zaman bitmiş
+sayılacağı yazıyor.
+
+1. **Aynı metin, iki tokenizer.** Açılıştaki cümle çiftini ve kendi
+   seçtiğiniz bir Türkçe–İngilizce cümle çiftini `tiktoken` ile
+   `cl100k_base` ve `o200k_base`'de sayın. Her cümle için karakter, UTF-8
+   baytı, kelime ve token sayısını; her tokenizer için de aynı içerik oranını
+   (Türkçe ÷ İngilizce token) ve kelime başına token'ı hesaplayın. Sonra ayda
+   bir milyon Türkçe mesaj işleyen bir ekip için, bu iki tokenizer'ı kullanan
+   modellerden birini tarihini belirttiğiniz bir fiyat listesiyle seçin.
+   **Teslim:** dört satırlık bir ölçüm tablosu, kullandığınız `tiktoken`
+   sürümü ve yarım sayfalık bir karar notu. **Başarı ölçütü:** açılıştaki
+   sayıları (55, 60, 8; 22 ve 14; İngilizcede 13 ve 12) yeniden ürettiniz.
+   Dil karşılaştırmasında paydayı (aynı içerik mi, kelime mi) açıkça
+   yazdınız. İki cümleden bütün trafiğe genel bir oran çıkarmadınız ve fiyatı
+   tarih ve birimle verdiniz.
+2. Bir açık model kartı ve bir kapalı model kartı alın. Her birinin, kendiniz
+   doğrulayabileceğiniz üç iddiasını ve doğrulayamayacağınız üç iddiasını
+   listeleyin. Sonra bu altı doğrulanamaz iddiadan hangisinin yanlış çıkması
+   hâlinde kararınızı en çok değiştireceğini belirtin. **Teslim:** iki
+   kartın bağlantısı, bakış tarihi ve on iki satırlık bir tablo. **Başarı
+   ölçütü:** her doğrulanabilir iddianın yanında nasıl doğrulanacağı
+   yazıyor; seçtiğiniz kritik iddia somut bir kullanım kararına bağlanıyor.
+3. FineWeb ekibi küresel tekilleştirmeyi iyi tasarlanmış bir deneyle test
+   etti. Tek bir eski 2013-48 anlık görüntüsünün içinde, küresel
+   tekilleştirmenin **tuttuğu** ~31B token ile **çıkardığı** ~460B token'ı
+   (bunlar kendi içinde yeniden tekilleştirilince 171B'ye iniyor) aldılar,
+   her biriyle bir model eğittiler ve *çıkarılan* veriyle eğitilen modelin
+   daha iyi olduğunu buldular. Mekanizmayı açıklayın; deneyin iki derlemi
+   değil, tek bir anlık görüntünün iki dilimini karşılaştırdığına dikkat
+   edin, onu temiz bir test yapan şey de bu. Sonra hunideki başka bir yerde
+   aynı şekilde bozulabilecek bir filtre adı verin ve bunu yakalamak için
+   neyi ölçeceğinizi söyleyin. **Teslim:** yarım sayfalık bir açıklama ve
+   bir deney tasarımı. **Başarı ölçütü:** tasarımda iki koşu aynı token
+   bütçesini kullanıyor ve tek değişken filtrenin sertliği.
+4. Llama 3 405B'nin yayımlanan koşusunun sonunda 40M token'lık bir tavlama
+   aşaması var: koşunun %0,00026'sı. Makale ayrıca, yüksek kaliteli kod ve
+   matematiğin ağırlığı artırılmış bir karışımla yapılan ayrı bir tavlama
+   deneyinde, 8B modelde GSM8k doğrulama kümesinde **%24,0** iyileşme, 405B'de
+   ise neredeyse hiç iyileşme olmadığını bildiriyor. Makale %24,0'ın göreli
+   bir iyileşme mi yoksa yüzde puan cinsinden bir kazanç mı olduğunu
+   söylemiyor; iki okumanın, ne kadar etkilenmeniz gerektiğini nasıl
+   değiştireceğini söyleyin. Bu ayrı deneyden yayımlanan 405B koşusuna hangi
+   sonuçların aktarılamayacağını belirtin. Sonra her iki sonuçla da tutarlı
+   bir açıklama verin; açıklamanız bir şey öngörmeli. **Teslim:** iki
+   okumanın sayısal karşılığı ve bir öngörü. **Başarı ölçütü:** öngörü
+   sınanabilir biçimde yazılmış ve hangi sonucun onu çürüteceği belli.
+5. Bir satıcı hızlandırıcısı için 1.979 TFLOP/s reklamı yapıyor. Siz kendi
+   eğitim işinizde sürekli 310 TFLOP/s ölçüyorsunuz. Aradaki farkı, her biri
+   için bu bölümün rakamlarını kullanarak adı konmuş üç adımda açıklayın ve
+   eksiğin ne kadarını daha iyi mühendislikle makul biçimde geri
+   kazanabileceğinizi, ne kadarının yapısal olduğunu belirtin. **Teslim:**
+   1.979'dan 310'a giden üç adımlı bir zincir. **Başarı ölçütü:** ilk adım
+   seyreklik payını (1.979 → 989) ayırıyor ve her adımın sayısı bölümdeki bir
+   kaynağa dayanıyor.
+6. 2T token üzerinde 3B'lik bir model için $6ND$'yi hesaplayın. Sonra %40
+   MFU'da kaç H100-saat gerektiğini ve bunun 64 GPU'da ne kadar süreceğini
+   hesaplayın. Aynı hesabı %25 MFU ile tekrarlayın; henüz ayarlanmamış bir
+   kümedeki ilk koşu için varsaymanız gereken değer bu. İki süre rakamını da
+   raporlayın ve hangisinin bir proje planına yazılacağını söyleyin.
+   **Teslim:** iki satırlık bir hesap tablosu. **Başarı ölçütü:** birimler
+   (FLOP, FLOP/s, GPU-saat, gün) her satırda doğru ve plana yazılan rakam
+   gerekçelendirilmiş.
+7. Derlem ölçümümüz, Qwen 2.5'in (sözlük 151.643) Türkçeyi İngilizcenin 1,40
+   katıyla tokenize ettiğini, Llama 3'ün ise (sözlük 128.000) 1,23 katı
+   başardığını buldu. Sözlük büyüklüğünün oranı tek başına açıklamadığını
+   gösterin. Ön tokenleştirme, tokenizer eğitim verisinin dil karışımı ve
+   sözlük içeriği için ayrı hipotezler kurun. **Teslim:** her hipotez için
+   neyi karşılaştıracağınız, en küçük deney ve onu çürütecek sonuç. **Başarı
+   ölçütü:** üç deneyin her biri tek bir etkeni değiştiriyor.
+8. `evlerinizden` için Llama 3 `ev|ler|iniz|den` üretiyor; bu, burada
+   seçtiğimiz çözümlemedeki dört biçimbirimle örtüşen dört token. Cosmos
+   GPT-2 ise `ev|lerinizden` üretiyor: iki token, yarı maliyet ve tek bir
+   biçimbirim olmayan ikinci bir token. Her birini ayrı ayrı daha iyi
+   tokenleştirme olarak savunun. Sonra meseleyi çözmek için neyi
+   ölçeceğinizi söyleyin ve görev konusunda somut olun, çünkü cevap her görev
+   için aynı değil. **Teslim:** iki kısa savunma ve bir ölçüm planı.
+   **Başarı ölçütü:** ölçüm planı belirli bir görevi, metriği ve veri kümesini
+   adlandırıyor.
+9. GPT-3 parametre başına 1,7 token kullandı; Llama 3.1'in 8B'si 1.868
+   kullandı. İkisi de akılcı kararlardı. Her birinin arkasındaki muhakemeyi
+   yeniden kurun ve hesap-optimal eğitimle düşük çıkarım maliyeti arasındaki
+   farkı açıklayın. Sonra iki *eşit kaliteli* model için eğitim ve token
+   başına servis maliyetleri olmadan trafik başa baş noktasının neden
+   hesaplanamayacağını gösterin; gereken verileri listeleyin ve açıkça
+   varsaydığınız değerlerle bir eşik hesaplayın. **Teslim:** formül,
+   varsayım tablosu ve tek bir eşik değeri. **Başarı ölçütü:** her varsayım
+   birimiyle yazılmış ve eşik pozitif çıkıyorsa nedeni açıklanmış.
+10. Size varsayımsal olarak 10.000 H100-saatlik sabit bir bütçe veriliyor.
+    Önce yoğun BF16 tepe değerini ve ulaşılabilir bir MFU aralığı seçin. Bu
+    bölümün aritmetiğiyle, Chinchilla çalışmasındaki yaklaşık
+    token/parametre oranını bir senaryo olarak kullanıp sıfırdan ön eğitimden
+    geçirebileceğiniz birkaç model boyutunu ve token bütçesini hesaplayın.
+    Sonra aynı tahsisi bunun yerine mevcut bir açık ağırlıklı modelin
+    sürdürülen ön eğitimine harcamayı sayılarla savunun; hedef görev
+    kalitesini ve veri erişimini de hesaba katın. Gerçekte hangisini
+    yapacağınızı ve nedenini belirtin. **Teslim:** iki seçeneği
+    karşılaştıran bir tablo ve bir paragraflık karar. **Başarı ölçütü:**
+    kararı değiştirecek varsayım açıkça yazılmış.
+11. Common Crawl'ın WET dosyaları "fazla miktarda kalıp metin ve menü metni
+    barındırdığı" için FineWeb, metni WARC'tan trafilatura ile yeniden
+    çıkardı. Kalıp metin son derece tekrarlıdır. Tekilleştirmenin bunu neden
+    öylece temizlemediğini ve bunun bir veri işlem hattındaki adım sırası hakkında
+    size ne anlattığını açıklayın. **Teslim:** bir paragraf ve iki adımlı
+    bir sıralama önerisi. **Başarı ölçütü:** açıklama, belge düzeyindeki
+    tekilleştirme ile satır düzeyindeki tekrarı ayırıyor.
+12. **Tokenizer ekonomisi.** Kendi yazdığınız teknik bir metinden Türkçe bir
+    paragraf ve onun İngilizce çevirisini alın. Tokenizer Playground ya da
+    `tiktoken` ile iki farklı tokenizer'da token sayın. Önce aynı içeriğin iki
+    dildeki token sayısı oranını hesaplayın. Ardından seçtiğiniz modelin,
+    tarihini belirttiğiniz birim fiyatlarıyla ayda 100.000 istek için yıllık
+    maliyeti kestirin. Girdi ve çıktı token'larını, ortak prompt'u ve varsa
+    önbellekli girdileri ayrı belirtin. **Teslim:** bir hesap tablosu.
+    **Başarı ölçütü:** tek paragrafın bütün istekleri temsil ettiği varsayımı
+    açıkça yazılmış ve fiyat tarih ve birimle verilmiş.
+13. **Türkçe morfoloji ve token sayısı.** `evlerimizden` örneğini gündelik
+    bir alanın kelimeleriyle tekrarlayın: bir e-ticaret kelimesi seçin
+    (`sipariş`, `kargo`, `iade`) ve bu kelimenin beş farklı çekimli biçimini
+    belirleyin. Her biçimin token sayısını aynı tokenizer ile, örneğin
+    `tiktoken` ile ölçün. Kelime başına token sayısı nasıl değişiyor?
+    Ardından Türkçe yazımı koruyan biçimlerle ASCII'ye indirgenmiş biçimlerin
+    (`siparişlerimizden` ile `siparislerimizden` gibi) token sayılarını
+    karşılaştırın. **Teslim:** on satırlık bir tablo ve üç cümlelik bir
+    yorum. **Başarı ölçütü:** sonuç bu örnekler ve bu tokenizer ile sınırlı
+    yorumlanmış; daha az token'ın daha doğru bir temsil anlamına gelmediği
+    belirtilmiş.
+14. **Türkçe token maliyetini çok sayıda örnekte ölçün.**
+    @sec-metin-veri-turkce'teki Bildirge ölçümü tek bir kısa metin çifti
+    üzerinde yapıldı ve oradaki 1,82 (`cl100k_base`) ile 1,39 (`o200k_base`)
+    oranları genel değil; @sec-tokenizer-butcesi ise başka tokenizer'larla
+    1.157 çiftlik ayrı bir ölçüm sunuyor. Elinizdeki paralel bir metinden
+    (İnsan Hakları Evrensel Bildirgesi'nin maddeleri, bir yazılımın iki
+    dildeki arayüz metinleri, kendi çift dilli raporlarınız) 50 ile 100 arası
+    cümle çifti toplayın. Her tokenizer için iki ayrı ölçüm yapın: eşleştirilmiş
+    her metin çiftinde Türkçe/İngilizce token sayısı oranı ve her dilde 1.000
+    Unicode kod noktası başına token sayısı. İlk ölçüm eş içerik için token
+    farkını, ikincisi yazı uzunluğuna göre token yoğunluğunu gösterir.
+    **Teslim:** ortanca, çeyrekler arası aralık ve toplam token sayıları.
+    **Başarı ölçütü:** tek metin çiftindeki ölçümün bu dağılımın neresine
+    düştüğü gösterilmiş; toplam maliyet kestirimi için beklenen istek
+    dağılımı ayrıca belirtilmiş.
+
+::: {.callout-note collapse="true"}
+## 12–14. alıştırmalar için beklenen gözlemler
+
+Alıştırmaların çözümü burada değil; ama neyi görmeniz beklendiğini bilmek
+kendinizi kontrol etmenizi kolaylaştırır.
+
+12. Türkçe paragraf bazı tokenizer'larda daha fazla token üretebilir. Farkın
+    yönünü ve büyüklüğünü ölçün; sonucu seçtiğiniz metin çifti ve tokenizer
+    sürümüyle birlikte raporlayın.
+13. Ek sayısı arttığında token sayısı artabilir; ancak öğrenilmiş parçalar
+    nedeniyle artış monoton olmak zorunda değildir. ASCII dönüşümü de her
+    örnekte token sayısını azaltmaz. Yazımsal ayrımların kaybını örnekleyin;
+    arama kalitesindeki değişimi ileri sürecekseniz bunu ayrıca ölçün.
+14. Her iki dilin token yoğunluğunu ve eş içerikli metin çiftlerinin token
+    oranlarını ayrı raporlayın. Farkın yönü ve yayılımı örneklere ve
+    tokenizer'a bağlıdır. Tek örnek, dağılımın içindeki bir gözlemdir;
+    dağılımın özeti değildir.
+:::
 
 ## Daha derine
 
-Makalelerden herhangi birini okumadan önce yapmaya değer iki şey var.
-[FineWeb'in etkileşimli raporunu](https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1)
-açın ve ablasyon grafiklerini okuyun — yayına alınan sürümün yanında
-başarısız varyantları da gösteren, kontrollü veri filtresi karşılaştırmalarını
-görebileceğiniz bir rapor. Sonra
-[tokenizer oyun alanını](https://huggingface.co/spaces/Xenova/the-tokenizer-playground)
-açın ve bildiğiniz en uzun Türkçe kelimeyi yapıştırın; tokenizer bütçesi
-kısmının (@sec-tokenizer-butcesi) ana fikrini, kelime bölünmelerini
-karşılaştırarak birkaç saniyede görürsünüz.
+**İlk önce bunlar**
 
-Sonra ön eğitimi gerçekten yapan birini izleyin: Karpathy'nin
+- **[FineWeb: decanting the web for the finest text data at scale](https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1)**
+  · Hugging Face FineWeb ekibi · etkileşimli rapor · başlangıç
+  [@penedo2024fineweb]. Veri kısmındaki huninin kaynağı. Ablasyon
+  grafiklerine bakın: yayına alınan sürümün yanında başarısız varyantlar da
+  var. Aynı ekibin çok dilli devamı FineWeb2, Türkçe dâhil binden fazla dili
+  kapsıyor [@penedo2025fineweb2].
+- **[The Tokenizer Playground](https://huggingface.co/spaces/Xenova/the-tokenizer-playground)**
+  · Xenova · etkileşimli araç · başlangıç. Açılıştaki cümleyi ve bildiğiniz
+  en uzun Türkçe kelimeyi yapıştırıp tokenizer değiştirin; odak sorusunun
+  cevabını birkaç saniyede görürsünüz.
+- **[Let's build the GPT Tokenizer](https://www.youtube.com/watch?v=zduSFxRajkE)**
+  · Andrej Karpathy · video (yaklaşık iki saat) · başlangıç-orta. Bayt
+  düzeyinde BPE'yi sıfırdan yazıyor; bu bölümdeki küçük BPE kodunun gerçek
+  bir tokenizer'a nasıl büyüdüğünü gösterir.
+
+**Uygulama yapmak isteyenler için**
+
+- **[Bölümün Türkçe Jupyter defteri](https://github.com/bbardakk/uygulamali-dogal-dil-isleme-notebooks/blob/main/tr/chapters/08-on-egitim/08-on-egitim.ipynb)**
+  · bu kitap · Jupyter defteri · başlangıç. Alt kelime kısmındaki kodları
+  çalıştırır ve çıktıları kitaptakiyle karşılaştırır.
+- **[Hugging Face LLM Course, 6. bölüm](https://huggingface.co/learn/llm-course/chapter6/1)**
+  · Hugging Face · ders · orta. BPE, WordPiece ve Unigram tokenizer'larını
+  sıfırdan kurar; [BPE dersi](https://huggingface.co/learn/llm-course/chapter6/5)
+  bu bölümdeki küçük uygulamanın doğrudan devamıdır.
+- **[minbpe](https://github.com/karpathy/minbpe)** · Andrej Karpathy · kod
+  deposu · orta [@karpathy2024minbpe]. GPT sınıfı bir tokenizer'ı birkaç yüz
+  satırda kuran temiz Python; videodan sonra satır satır okuyun. Ölçüm için
+  [tiktoken](https://github.com/openai/tiktoken), kendi tokenizer'ınızı
+  eğitmek için [sentencepiece](https://github.com/google/sentencepiece)
+  kullanılır.
+
+**Akademik olarak derinleşmek isteyenler için**
+
+- **[Neural Machine Translation of Rare Words with Subword Units](https://arxiv.org/abs/1508.07909)**
+  · Sennrich, Haddow ve Birch · makale · orta [@sennrich2016neural]. BPE'yi
+  alt kelime birimleri için öneren makale; bu bölümdeki İngilizce derlem
+  oradan.
+- **[Language Model Tokenizers Introduce Unfairness Between Languages](https://arxiv.org/abs/2305.15425)**
+  · Petrov ve ark. · makale · orta [@petrov2023language]. Aynı içeriğin
+  dillere göre farklı token tuttuğunu geniş bir dil kümesinde ölçüyor.
+- **[Impact of Tokenization on Language Models: An Analysis for Turkish](https://arxiv.org/abs/2204.08832)**
+  · Toraman ve ark. · makale · orta [@toraman2023impact]. Türkçe için
+  farklı tokenizer ve sözlük büyüklüklerini aynı model ailesinde
+  karşılaştırıyor.
+- **[The Llama 3 Herd of Models](https://arxiv.org/abs/2407.21783)** · Llama
+  ekibi, Meta · teknik rapor · ileri [@grattafiori2024llama3]. Veri
+  karışımı, tokenizer, hesap bütçesi, MFU ve kesintiler dâhil belgelenmiş
+  eksiksiz bir ön eğitim koşusu; bölümdeki sayıların çoğunun kaynağı.
+
+**Bu bölümdeki sayıların diğer kaynakları.** Karpathy'nin
 [Let's reproduce GPT-2 (124M)](https://www.youtube.com/watch?v=l8pRSuU81PU)
-videosunda dört saat boyunca küçük ölçekli gerçek bir ön eğitim uçtan uca
-yapılıyor (bölümdeki büyük ölçek sayılarını doğrulamaz, ama onları
-somutlaştırır);
-[Stanford CS336](https://stanford-cs336.github.io/spring2025/) ise tamamen
-bunu kendiniz yapmanız üzerine kurulmuş bir ders.
-
-**Tokenization, uygulamalı.**
-
-- **[Hugging Face LLM Course, 6. bölüm](https://huggingface.co/learn/llm-course/chapter6/1)**.
-  BPE, WordPiece ve Unigram tokenizer'larını sıfırdan kurar ve hangi
-  modelin hangisini kullandığını anlatır.
-  [BPE dersi](https://huggingface.co/learn/llm-course/chapter6/5) bizim
-  buradaki küçük uygulamamızın doğrudan devamıdır.
-- **[minbpe](https://github.com/karpathy/minbpe)** ve eşlik eden
-  [iki saatlik video](https://www.youtube.com/watch?v=zduSFxRajkE), Andrej
-  Karpathy [@karpathy2024minbpe]. GPT sınıfı bir tokenizer'ı sıfırdan
-  kuran birkaç yüz satır temiz Python. Videoyu izledikten sonra kodu satır
-  satır okuyun; ikisi birlikte tasarlanmış.
-- **[The Tokenizer Playground](https://huggingface.co/spaces/Xenova/the-tokenizer-playground)**.
-  Metni yapıştırın, tokenizer değiştirin, bölünmeyi izleyin. Kendi
-  adınızı, şirketinizin parça numaralarını ve bir paragraf Türkçe deneyin.
-- **[tiktoken](https://github.com/openai/tiktoken)**. Bu bölümdeki maliyet
-  ölçümlerinde kullanılan kütüphane.
-- **[sentencepiece](https://github.com/google/sentencepiece)**
-  [@kudo2018sentencepiece]. Kendi tokenizer'ınızı eğitmeniz gerektiğinde —
-  örneğin Türkçe ağırlıklı bir derlem için — BPE ve Unigram modelleri eğitmekte
-  kullanılan açık kaynak araçlardan biri.
-
-Aşağıdaki makaleler, bu bölümdeki sayıların geldiği kaynaklar. Kabaca şu sırayla
-okuyun:
+videosu küçük ölçekli gerçek bir ön eğitimi uçtan uca gösterir;
+[Stanford CS336](https://stanford-cs336.github.io/spring2025/) (Bahar 2025)
+ise bunu kendiniz yapmanız üzerine kurulmuş bir ders. Aşağıdaki tablo,
+bölümdeki diğer sayıların geldiği makaleleri konuya göre listeliyor.
 
 | konu | kaynak |
 |:--|:--|
-| belgelenmiş, eksiksiz bir ön eğitim koşusu | @grattafiori2024llama3 |
-| veri pipeline'ının ne yaptığı, ablasyonlarla | @penedo2024fineweb; @penedo2023refinedweb |
+| veri işlem hattının ne yaptığı, ablasyonlarla | @penedo2024fineweb; @penedo2023refinedweb |
 | açıkça yayımlanmış derlemler | @gao2020pile; @soldaini2024dolma |
-| baştan sona açık bir model — ağırlıklar, veri ve kod | @groeneveld2024olmo |
+| baştan sona açık bir model: ağırlıklar, veri ve kod | @groeneveld2024olmo |
 | tekrar ve tekilleştirmenin etkisi; eğitim verisinden ezberlenmiş pasaj çıkarımı | @lee2022deduplicating; @carlini2021extracting |
 | veri kısıtlı koşulda epoch tekrarı | @muennighoff2023scaling |
 | hesap-optimal sınır | @kaplan2020scaling; @hoffmann2022chinchilla |
-| alt kelime tokenleştirmesi, kaynağından | @sennrich2016neural; @kudo2018sentencepiece |
-| tokenizer'ların diğer dillerin konuşucularına maliyeti | @petrov2023language |
+| alt kelime tokenleştirmesi, kütüphane ve algoritmalar | @kudo2018sentencepiece; @kudo2018subword |
 | verinin gerçekte nereden geldiği ve lisansları | @longpre2024audit; @dodge2021documenting |
 | kartlar ve veri sayfaları | @mitchell2019model; @gebru2021datasheets |
 | model çıktısı üzerinde eğitim | @shumailov2024curse |
 | hesapla ölçeklenen genel yöntemlerin elle kodlanmış bilgiyi yendiği savı | @sutton2019bitter |
 
-## Alıştırmalar
+: Bölümdeki diğer sayıların kaynakları {tbl-colwidths="[50,50]"}
 
-1. Bir açık model kartı ve bir kapalı model kartı alın. Her birinin, kendiniz
-   doğrulayabileceğiniz üç iddiasını ve doğrulayamayacağınız üç iddiasını
-   listeleyin. Sonra bu altı doğrulanamaz iddiadan hangisinin yanlış çıkması
-   hâlinde kararınızı en çok değiştireceğini belirtin.
-2. FineWeb ekibi küresel tekilleştirmeyi iyi tasarlanmış bir deneyle test etti. Tek bir
-   eski 2013-48 anlık görüntüsünün içinde, küresel tekilleştirmenin **tuttuğu** ~31B
-   token ile **çıkardığı** ~460B token'ı (bunlar kendi içinde yeniden
-   tekilleştirilince 171B'ye iniyor) aldılar, her biriyle bir model
-   eğittiler ve *çıkarılan*
-   veriyle eğitilen modelin daha iyi olduğunu buldular. Mekanizmayı açıklayın —
-   deneyin iki derlemi değil, tek bir anlık görüntünün iki dilimini
-   karşılaştırdığına dikkat edin; onu temiz bir test yapan şey de bu. Sonra
-   hunideki başka bir yerde aynı şekilde bozulabilecek bir filtre
-   adı verin ve bunu yakalamak için neyi ölçeceğinizi söyleyin.
-3. Llama 3 405B'nin yayımlanan koşusunun sonunda 40M token'lık bir tavlama
-   aşaması var: koşunun %0,00026'sı. Makale ayrıca, yüksek kaliteli kod ve
-   matematiğin ağırlığı artırılmış bir karışımla yapılan ayrı bir tavlama
-   deneyinde, 8B modelde GSM8k doğrulama kümesinde **%24,0** iyileşme, 405B'de
-   ise neredeyse hiç iyileşme olmadığını bildiriyor. Makale
-   %24,0'ın göreli bir iyileşme mi yoksa yüzde puan cinsinden bir kazanç mı
-   olduğunu söylemiyor; iki okumanın, ne kadar etkilenmeniz gerektiğini nasıl
-   değiştireceğini söyleyin. Bu ayrı deneyden yayımlanan 405B koşusuna hangi
-   sonuçların aktarılamayacağını belirtin. Sonra her iki sonuçla da tutarlı bir
-   açıklama verin. Açıklamanız bir şey
-   öngörmeli — ne öngördüğünü söyleyin.
-4. Bir satıcı hızlandırıcısı için 1.979 TFLOP/s reklamı yapıyor. Siz kendi
-   eğitim işinizde sürekli 310 TFLOP/s ölçüyorsunuz. Aradaki farkı, her biri
-   için bu bölümün rakamlarını kullanarak adı konmuş üç adımda açıklayın ve
-   eksiğin ne kadarını daha iyi mühendislikle makul biçimde geri
-   kazanabileceğinizi, ne kadarının yapısal olduğunu belirtin.
-5. 2T token üzerinde 3B'lik bir model için $6ND$'yi hesaplayın. Sonra %40 MFU'da
-   kaç H100-saat gerektiğini ve bunun 64 GPU'da ne kadar süreceğini hesaplayın.
-   Şimdi aynı hesabı %25 MFU ile tekrarlayın — henüz ayarlanmamış bir
-   kümedeki ilk koşu için varsaymanız gereken değer bu. İki wall-clock süresi
-   rakamını da raporlayın ve hangisinin bir proje planına yazılacağını söyleyin.
-6. Derlem ölçümümüz, Qwen 2.5'in (sözlük 151.643) Türkçeyi İngilizcenin 1,40
-   katıyla tokenize ettiğini, Llama 3'ün ise (sözlük 128.000) 1,23 katı
-   başardığını buldu. Sözlük büyüklüğünün oranı tek başına açıklamadığını
-   gösterin. Ön tokenleştirme, tokenizer eğitim verisinin dil karışımı ve
-   sözlük içeriği için ayrı hipotezler kurun; her biri için neyi
-   karşılaştırmanız gerektiğini, açıklamanızı doğrulayacak en küçük deneyi ve
-   hangi sonucun onu çürüteceğini söyleyin.
-7. `evlerinizden` için Llama 3 `ev|ler|iniz|den` üretiyor — burada seçtiğimiz
-   çözümlemedeki dört biçimbirimle örtüşen dört token — Cosmos GPT-2 ise
-   `ev|lerinizden` üretiyor: iki token, yarı maliyet ve tek bir biçimbirim
-   olmayan ikinci bir token. Her birini ayrı ayrı daha iyi tokenleştirme olarak
-   savunun. Sonra
-   meseleyi çözmek için neyi ölçeceğinizi söyleyin ve görev konusunda somut
-   olun, çünkü cevap her görev için aynı değil.
-8. GPT-3 parametre başına 1,7 token kullandı; Llama 3.1'in 8B'si 1.868 kullandı.
-   İkisi de akılcı kararlardı. Her birinin arkasındaki muhakemeyi yeniden
-   kurun ve hesap-optimal eğitimle düşük çıkarım maliyeti arasındaki farkı
-   açıklayın. Sonra iki *eşit kaliteli* model için eğitim ve token başına
-   servis maliyetleri olmadan trafik başa baş noktasının neden
-   hesaplanamayacağını gösterin; gereken verileri listeleyin ve açıkça
-   varsaydığınız değerlerle bir eşik hesaplayın.
-9. Size varsayımsal olarak 10.000 H100-saatlik sabit bir bütçe veriliyor.
-   Önce yoğun BF16 tepe değerini ve ulaşılabilir bir MFU aralığı seçin. Bu
-   bölümün aritmetiğiyle, Chinchilla çalışmasındaki yaklaşık token/parametre
-   oranını bir senaryo olarak kullanıp sıfırdan ön eğitimden
-   geçirebileceğiniz birkaç model boyutunu ve token bütçesini hesaplayın. Sonra aynı tahsisi bunun yerine mevcut bir
-   açık ağırlıklı modelin sürdürülen ön eğitimine harcamayı sayılarla
-   savunun; hedef görev kalitesini ve veri erişimini de hesaba katın. Gerçekte
-   hangisini yapacağınızı ve nedenini belirtin.
-10. Common Crawl'ın WET dosyaları "fazla miktarda kalıp metin ve menü metni
-    barındırdığı" için FineWeb, metni WARC'tan trafilatura ile yeniden çıkardı.
-    Kalıp metin son derece tekrarlıdır. Tekilleştirmenin bunu neden öylece
-    temizlemediğini ve bunun bir veri pipeline'ındaki işlem sırası hakkında size
-    ne anlattığını açıklayın.
-11. **Tokenizer ekonomisi.** Kendi yazdığınız teknik bir metinden
-    Türkçe bir paragraf ve onun İngilizce çevirisini alın. Tokenizer Playground ya da
-    `tiktoken` ile iki farklı tokenizer'da token sayın. Önce aynı
-    içeriğin iki dildeki token sayısı oranını hesaplayın. Ardından seçtiğiniz
-    modelin, tarihini belirttiğiniz birim fiyatlarıyla ayda 100.000 istek için
-    yıllık maliyeti kestirin. Girdi ve çıktı token'larını, ortak istemi ve varsa
-    önbellekli girdileri ayrı belirtin; tek paragrafın bütün istekleri temsil
-    ettiği varsayımını açıkça yazın.
-12. **Türkçe morfoloji ve token sayısı.** `evlerimizden` örneğini
-    kendi alanınızın terimleriyle tekrarlayın: bir teknik terim seçin (`basınç`,
-    `sıcaklık`, `dayanım`) ve bu terimin beş farklı çekimli biçimini belirleyin.
-    Her biçimin token sayısını aynı tokenizer ile, örneğin `tiktoken` ile ölçün.
-    Kelime başına token sayısı nasıl değişiyor? Ardından Türkçe yazımı koruyan
-    biçimlerle ASCII'ye indirgenmiş biçimlerin token sayılarını karşılaştırın.
-    Sonucu bu örnekler ve bu tokenizer ile sınırlı yorumlayın: dönüşüm yazımı ve
-    ayırt edici bilgiyi değiştirir; daha az token üretmek daha doğru veya daha
-    yararlı bir temsil anlamına gelmez.
-13. **Türkçe token maliyetini çok sayıda örnekte ölçün.**
-    @sec-metin-veri-turkce'teki Bildirge ölçümü tek bir kısa metin çifti
-    üzerinde yapıldı ve oradaki 1,82 (`cl100k_base`) ile 1,39 (`o200k_base`)
-    oranları genel değil; @sec-tokenizer-butcesi ise başka tokenizer'larla
-    1.157 çiftlik ayrı bir ölçüm sunuyor. Elinizdeki paralel bir metinden — İnsan Hakları
-    Evrensel Bildirgesi'nin maddeleri, bir yazılımın iki dildeki arayüz
-    metinleri, kendi çift dilli raporlarınız — 50 ile 100 arası cümle çifti
-    toplayın. Her tokenizer için iki ayrı ölçüm yapın: eşleştirilmiş her metin
-    çiftinde Türkçe/İngilizce token sayısı oranı ve her dilde 1.000 Unicode kod
-    noktası başına token sayısı. İlk ölçüm eş içerik için token farkını,
-    ikincisi yazı uzunluğuna göre token yoğunluğunu gösterir. Medyanı ve
-    çeyrekler arası aralığı raporlayın; toplam maliyet kestirimi için ayrıca
-    bütün örneklerdeki toplam token sayılarını ve beklenen istek dağılımını
-    kullanın. Tek metin çiftindeki ölçüm bu dağılımın neresine düşüyordu?
+## Akılda kalması gerekenler
 
-::: {.callout-note collapse="true"}
-## 11–13. alıştırmalar için beklenen gözlemler
+- Ön eğitim tek bir döngüdür: sonraki token'ı tahmin et, hatayı ölç,
+  parametreleri azıcık düzelt. Rastgele bir modelin kaybı
+  $\ln 128.256 \approx 11{,}76$ nat civarında başlar; bilginin büyük kısmı bu
+  aşamada yüklenir. GPT-3'ün ön eğitim token'ı, InstructGPT'nin SFT
+  prompt'larının kabaca 58.000 katı.
+- Veri işlem hattında asıl iş atmaktır. FineWeb'de 36T token 15T'ye iniyor ve en
+  sert tekilleştirme (4T) eşit bütçeli denemede daha kötü model verdi. Bir
+  filtrenin sertliğini küçük bir koşuyla sınayın.
+- BPE en sık komşu çifti birleştirir ve listeyi yeni kelimeye aynı sırayla
+  uygular. Parçaları sıklık belirler: `evlerde` `ev ler de</w>` olur,
+  seyrek `el` kökü ise öğrenilmez.
+- Aynı metin iki modelde farklı yer kaplar, çünkü her model kendi
+  tokenizer'ıyla okur. Sipariş cümlesi `cl100k_base`'de 22, `o200k_base`'de
+  14 token; karakter (55) ve bayt (60) sayısı aynı.
+- Diller arası karşılaştırmada kelime başına token değil, aynı içerik için
+  token oranı kullanılır. Llama 3'te 1,23×, GPT-2'de 1,98×, BERTurk'te 0,58×.
+  1,23× ek ücret, sabit bir pencereye %18,7 daha az içerik demektir.
+- $C \approx 6ND$ kısa bağlamlı yoğun ön eğitim için iyi bir kestirimdir;
+  MoE'de aktif parametre yazılır. GPU-saate çevirmek için yoğun tepe değer ve
+  bir MFU varsayımı gerekir; Llama 3.1 405B'de etkin MFU %34,5–37,1.
+- “Açık” tek bir şey değildir: ağırlık, veri, kod ve lisans ayrı okunur. Model
+  seçimine benchmark'tan değil, verinin nerede işlenebileceğinden ve
+  lisanstan başlayın; sonra kendi Türkçe verinizde ölçün.
 
-Alıştırmaların çözümü burada değil; ama neyi görmeniz beklendiğini bilmek
-kendinizi kontrol etmenizi kolaylaştırır.
+Bölümün başındaki *kedi sütü* örneğine dönün. Ön eğitimden çıkan temel model
+bu ifadeyi artık makul biçimde devam ettirir; ama açılıştaki müşteri
+mesajına cevap vermez, onu devam ettirir. Bir soruya cevap vermesi, talimata
+uyması ve “bilmiyorum” diyebilmesi için ön eğitimden çok daha küçük, özenle
+seçilmiş bir veriyle ikinci bir eğitim gerekir. @sec-egitim-sonrasi bu adımı
+anlatıyor: denetimli fine-tuning, tercih optimizasyonu, LoRA gibi
+parametre-verimli yöntemler ve Türkçe için sürdürülen ön eğitim. Ön eğitimin
+yüklediği bilginin nasıl kullanılabilir bir asistana dönüştüğünü ve bu
+dönüşümün neyi değiştirip neyi değiştirmediğini orada göreceğiz.
 
-11. Türkçe paragraf bazı tokenizer'larda daha fazla token üretebilir. Farkın
-    yönünü ve büyüklüğünü ölçün; sonucu seçtiğiniz metin çifti ve tokenizer
-    sürümüyle birlikte raporlayın.
-12. Ek sayısı arttığında token sayısı artabilir; ancak öğrenilmiş parçalar
-    nedeniyle artış monoton olmak zorunda değildir. ASCII dönüşümü de her örnekte
-    token sayısını azaltmaz. Yazımsal ayrımların kaybını örnekleyin; arama
-    kalitesindeki değişimi ileri sürecekseniz bunu ayrıca ölçün.
-13. Her iki dilin token yoğunluğunu ve eş içerikli metin çiftlerinin token
-    oranlarını ayrı raporlayın. Farkın yönü ve yayılımı örneklere ve tokenizer'a
-    bağlıdır. Tek örnek, dağılımın içindeki bir gözlemdir; dağılımın özeti
-    değildir.
-:::
+*Bu bölümün İngilizce sürümü: [Chapter 8 — Pretraining and the Model Landscape](../../en/chapters/08-pretraining-landscape.html).*

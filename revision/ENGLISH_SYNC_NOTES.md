@@ -139,6 +139,24 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 - **Bölümde toplam 10 kenar notu var (bütçenin üst sınırı).** Liste: self-attention, multi-head attention, residual connection, layer normalization, feed-forward network, positional encoding, causal mask, KV cache, prefill, mixture of experts.
 - Önerilen tek not: glossary.csv'de “puan” (attention score) için TR karşılığı açıkça “puan” olarak yazılırsa, bölümler arası “skor/puan” tutarlılığı sağlanır.
 
+### 08 · Ön Eğitim ve Model Manzarası
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|---|---|---|---|---|---|
+| Açılış / `#sec-on-egitim` | Aynı metnin iki tokenizer'da farklı yer kaplamasını sayıyla açıklamak | “Siparişim teslim edilmiş görünüyor ama paket bende yok.” 55/60/8, 22 vs 14 | Yeni sözlük TR'de büyük, EN'de küçük kazanç | EN cümlesi 13/12 (`tiktoken` 0.13.0) | Şerit SVG |
+| `#sec-metin-veri-bpe` | BPE'nin parçaları sıklıkla seçtiğini görmek | evler/eller/gölde/evde, 10 birleştirme | Ekler kökten önce birleşir; seyrek kök öğrenilmez | Gerekmez (deterministik) | BPE SVG + iki derlemli widget |
+| `#sec-tokenizer-butcesi` | Kelime başına token ile aynı içerik oranını ayırmak | 8.000 token → ≈6.500 TR içerik | %23 fazla token = %18,7 az içerik | Yok | Şerit SVG |
+| `#sec-on-egitim-veri` | Bir sayfanın filtre hunisindeki yolculuğu | Çaydanlık ürün sayfası, fastText'te elenir | İngilizce dil filtresi dışı diller için FineWeb2 | Yok | Yok |
+| `#sec-model-manzarasi` | Güncel manzarayı tarihli okumak | 8 satırlı tablo, Aralık 2026 | Bağlam sütunları karşılaştırılamaz (yerel / YaRN) | Kart değerleri yayım anında | Yok |
+| `#sec-on-egitim-sezgi` 1. soru | Kazancın dile göre değiştiğini görmek | TR %36, EN %8; Bildirge TR 60→46, EN 33→33 | Kazanç oranı dile bağlı | EN değerleri aynı | Yok |
+| `#sec-on-egitim-mulakat` | §9 biçiminde 11 soru | 22/14; 6.500 / 4.040; 59.000–94.000 H100-saat | Ağırlık 16 GB (8B × 2 bayt) | KV 52,4 / 13,1 GB | Yok |
+
+**Sözlük önerileri.** - **byte fallback** (bayt geri dönüşü): sözlükte olmayan karakteri UTF-8 baytlarıyla yazmak. Mülakat 2. soru, gövde.
+- **snapshot (Common Crawl)** (anlık görüntü): bölümde sık geçiyor, sözlükte yok.
+- **same-content token ratio / tokenizer parity** (aynı içerik oranı): dil karşılaştırmasının ana ölçüsü.
+- **YaRN** (konum ölçekleme yöntemi): manzara tablosu ve mülakat 8. soru.
+- **grouped-query attention (GQA)** (gruplanmış sorgu attention'ı): sözlükte yok; 7. bölümle ortak.
+
 ### Ek C · Sözlük · Glossary (TR ↔ EN)
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
