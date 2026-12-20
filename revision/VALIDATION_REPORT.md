@@ -764,6 +764,21 @@ Yalnız gerçekten çalıştırılan kontroller "geçti" olarak yazılır.
 - **Ölçülmeyenler.** Yük altında kuyruk, eşzamanlı batch, gerçek GPU ve sağlayıcı önbelleğinin tahliye davranışı ölçülmedi. Yöntem notunda ve sınırlar kutularında yazıyor.
 - **Kopyala düğmesi.** `echo: false` OJS hücrelerinde dar ekranda görünür kalıyor. Kitap genelinde ortak; tema işi.
 
+### 32 · Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim
+
+- `make -k check`: **kendi dosyama ait satır yok** (`grep -c 32-gecit` = 0). Kalan hatalar başka bölümlerin: check-links (33 ve 35'te eksik bib anahtarları), check-markdown (33:85, 35:779, 35:996), check-suffixes (33:1179, 33:1363). check-glossary-use, check-ojs, check-tables, check-themes geçti. 10. bölüm (L2046) ve 33. bölüm (`@sec-gecit-surum`, `@sec-gecit-devretme`) atıfları çözülüyor.
+- `qa_chapter.py 32`: status_box=False, method_note=True, short_path=True, goals=True, sezgi=True, mulakat_q=11, exercises=True, deeper_links=10, deeper_groups=3, takeaways=True, en_link=True, svg=2, domain_hits=0 (eski 4 “tavana⊃vana” yanlış pozitifi yeniden ifade edildi), todo=0, dash_per_1k=0,6, not_but_per_1k=1,2.
+- Sandbox render (quarto 1.11.9): başarılı. Uyarılar yalnız tek bölüm render'ında beklenen bölümler arası `@sec-…` çapraz başvuruları; `sec-gecit-*` ve kaynakça uyarısı yok; kaynakçada 6 anahtar çıktı. Sandbox silindi.
+- SVG XML ayrıştırma (ElementTree): 2/2 iyi biçimli; marker kimlikleri benzersiz (`ch32-ok-a/-b/-c/-r`).
+- Çapalar: özgün 15 `{#sec-…}` çapasıyla birebir aynı küme (fig/tbl çapası yoktu).
+
+**Bekleyen / doğrulanamayan.**
+
+- Özgün ölçümün model digest'i kayıtlı değil; 0.24.0 ile 0.40.21 koşularının aynı ağırlıkları kullandığı sayıların örtüşmesiyle destekleniyor, kanıtlanmıyor (metinde böyle yazıldı).
+- `/api/tokenize` 0.40.21'de 404; token kimlikleri kaydedilemedi, büyük harf mekanizması “uyumlu ama kanıtlanmamış” olarak bırakıldı.
+- Kapsam kapısının (kişiye özel soru tanıma) hata oranı ölçülmedi; sınırlar kutusunda belirtildi.
+- Tam kitap render'ı yapılmadı (yalnız bölüm render'ı); bölümler arası numaralı başvurular check-links ve check-suffixes ile doğrulandı.
+
 ### Ek A · Ortam Kurulumu
 
 - `make check`: çıkış 0. Bu dosyaya ait satır yok. Kalan tek uyarı başka bir bölümde (ch35, elle kontrol edilecek sonek).

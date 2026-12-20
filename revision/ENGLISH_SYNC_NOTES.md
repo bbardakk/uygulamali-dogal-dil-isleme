@@ -637,6 +637,22 @@ Not: Hiçbir dosya, PDF, veri kümesi, model ağırlığı veya paket indirilmed
 - **PagedAttention / paged KV cache** → “sayfalı KV belleği”.
 - **goodput** → DistServe ile birlikte gelecekte gerekebilir.
 
+### 32 · Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim
+
+| Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |
+|:--|:--|:--|:--|:--|:--|
+| 32 · sec-gateway (açılış), -caching | yeniden kullanım kararını yönlendirme kararından ayırmak; kişiye özel soruyu önbellek dışında tutmak | “iade edilebilir mi?” / “iade edildi mi?”; aynı metin iki müşteriden | niyet farkı olan çift > aynı anlamdaki çift; aynı metin = 1,0; kapsam kapısı benzerlikten önce | İngilizce eşdeğer çiftler (“can my order be returned?” / “has my order been returned?”) aynı protokolle, beklenti önceden yazılarak | SVG 1 ve 2, OJS eşik aracı (EN verisiyle) |
+| 32 · -caching (deney kaydı) | ölçüm aletini sınamak | özgün 15 çift + 0.40.21 yeniden sınama | 0.24.0 hatası, 0.40.21'de küçük harfe çevirme ve işaret atma | yok (özgün değerler aynen) | “re-tested December 2026” paragrafı |
+| 32 · -budget | ayır, sonra kesinleştir; atomik kontrol | destek asistanı bütçesi | rezervasyonun sığabilecek isteği reddetmesi; atomik olmayan kontrolde eksi bakiye | yok (temsilî birimler) | iki kısa Python bloğu |
+| 32 · -failover | model çağrısı ile yazma aracını yeniden denemek ayrımı | `iade_talebi_ac` | idempotency 33'e devir | yok | — |
+| 32 · -versioning | sürüm = ağırlık + tokenizer + servis yazılımı | ollama 0.24.0 → 0.40.21 | aynı digest, farklı vektör | yok | kayıt kontrol listesi tablosu |
+
+**Sözlük önerileri.** - **semantic cache / anlamsal önbellek**: gelen isteğe embedding benzerliğiyle en yakın saklı isteğin yanıtını döndüren önbellek; eşik tek başına yanlış isabeti önlemez.
+- **exact-match cache / tam eşleşmeli önbellek**: bayt bayt aynı istek için saklı yanıtı döndüren önbellek; anahtar model sürümü, parametreler, kiracı, yetki ve veri sürümünü kapsamalı.
+- **virtual key / sanal anahtar**: gerçek sağlayıcı anahtarına eşlenen, takım ya da servis başına sınır taşıyan kimlik bilgisi.
+- **retry budget / yeniden deneme bütçesi**: yeniden denemelerin trafiğe oranına konan tavan (örnek: %10).
+- **circuit breaker / devre kesici**: arıza eşiği aşılınca bir bağımlılığa istek göndermeyi soğuma süresi boyunca durduran düzenek.
+
 ### Ek A · Ortam Kurulumu
 
 | Bölüm ve çapa | Yeni öğrenme hedefi | TR örneği | EN için korunacak ilişki | Yeniden ölçülecek sayı | Görsel ve test |

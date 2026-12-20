@@ -538,6 +538,15 @@ aynen kullanır. Ekleme yapılabilir, var olanlar değiştirilmez.
 - **Bölüm 07.** KV önbelleği gloss'u 07'de de var. 31'deki gloss aynı `#gloss-kv-cache` sözlük girdisine bağlanıyor ve `check-glossary-use` geçiyor.
 - **Bölüm 33.** Mülakat 9'da SLO'nun zaman aşımı ve yeniden denemeye bağlanması @sec-dagitim'e bırakıldı.
 
+### 32 · Geçit Katmanı: Yönlendirme, Maliyet ve Yönetişim
+
+- **31 (servis):** 32, `@sec-servis-onbellek`'i yalnız parantez içinde, eksiz kullanıyor; çapa adı değişirse 32 güncellenmeli. 31'deki “@sec-gecit TR-42 konuşmasının çağrılarını…” cümleleri yeni çerçeveyle uyumlu.
+- **33 (dağıtım):** 32.5 `iade_talebi_ac`'ın idempotency anahtarını ve çok örnekli/çok bölgeli geçidi açıkça 33'e devrediyor; alıştırma 9 paylaşılan önbelleği 33'e bağlıyor. 33'ün `@sec-gecit-surum` ve `@sec-gecit-devretme` atıfları çözülüyor.
+- **38 (yönetişim):** 38'deki araç tablosu `litellm` 1.99.0 diyor, 32'de 1.106.6 (3 Kasım 2026 PyPI); iki bölüm aynı tarihe hizalanmalı.
+- **10:** `@sec-gecit-yonlendirme'teki` eki için yönlendirme 32.3'te kalmalı.
+- **12, 3, 14, 2:** 32'nin kullandığı sayılar (AUROC 0,667/0,843; 0,881/0,880; rouge-score; Türkçe küçük harf) bu bölümlerde hâlâ mevcut.
+- Embedding kullanan bölümler (3, 19–21): `nomic-embed-text` 0.40.21'de Türkçe işaretli harfleri birleştiriyor (göl=gol, kâr=kar); bu bölümlerde aynı model ve sunucuyla yeni ölçüm yapılacaksa bu not dikkate alınmalı.
+
 ### Ek A · Ortam Kurulumu
 
 - **Kök `requirements-chapters.txt`.** `ollama==0.24.0` satırı dosyanın kurulmasını engelliyor. Önerim: satırı yorum olarak bırakmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltilince Ek A'daki uyarı kutusu ve `grep -v` adımı sadeleştirilmeli; adım düzeltmeden sonra da zararsız.
