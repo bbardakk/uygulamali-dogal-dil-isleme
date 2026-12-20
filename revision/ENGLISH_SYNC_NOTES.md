@@ -16,6 +16,7 @@ korunacak ilişki · Yeniden ölçülecek sayı · Görsel ve test
 | `tr/references.bib` (yeni) | Yalnız TR'de atıf yapılan girdiler | İngilizce baskı bu girdileri kullanacaksa `en/references.bib`'e taşınmalı. |
 | `en/appendices/glossary.csv` | Değiştirilmedi | Bölüm raporlarındaki terim önerileri aşağıda toplanıyor. |
 | `tr/_includes/tr-styles.html` (yeni) | Dar ekranda tablo ve blok formül taşmasını önleyen küçük CSS; tema SCSS'leri değişmedi | EN'de de aynı taşma varsa aynı kurallar `en/_includes/` altına eklenebilir. |
+| `tr/_includes/tr-styles.html` (kopyalama düğmesi) | `echo: false` hücrelerinde gizli kodun yanında kalan "Panoya Kopyala" düğmesi `:has()` seçicisiyle gizlendi; kutu içi `pre` taşması için `min-width: 0` | Aynı Quarto ayarı (`code-copy: true`) EN'de de var; aynı kurallar EN'e eklenebilir. |
 | `requirements-chapters.txt` (kök, değiştirilmedi) | Ek A, dosyanın olduğu gibi kurulamadığını belgeledi: 31. satırdaki `ollama==0.24.0` PyPI paketi değil, ollama sunucusunun sürümü (PyPI'da en yeni `ollama` 0.6.5). Ek A'ya bu satırı ayıklayan `grep -v '^ollama=='` adımı kondu. | İki baskıyı birden etkilediği için dokunulmadı. Öneri: satırı yorum yapmak (`# ollama sunucusu 0.24.0; PyPI paketi değil`). Düzeltildikten sonra Ek A'daki uyarı kutusu sadeleştirilebilir; EN Appendix A aynı dosyayı kurduğu için aynı uyarı orada da gerekli. |
 
 ## Bölümler
